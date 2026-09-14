@@ -1,6 +1,6 @@
 # MarketLens
 
-Cross-market trend and correlation analysis for stocks, ETFs, crypto, commodities, forex, and macro indicators. Explore rolling correlations, lead-lag relationships, and cointegration across assets — without paying for Bloomberg.
+Cross-market trend and correlation analysis for stocks, ETFs, crypto, commodities, forex, and macro indicators. Explore rolling correlations, lead-lag relationships, and cointegration across assets : without paying for Bloomberg.
 
 ---
 
@@ -24,17 +24,17 @@ docker compose up --build
 ```
 
 This starts:
-- **TimescaleDB** on port 5432 — time-series price storage
-- **Redis** on port 6379 — cache and Celery broker
-- **Backend** on [localhost:8000](http://localhost:8000) — FastAPI + auto docs at `/docs`
-- **Worker** — Celery worker for async data ingestion
-- **Frontend** on [localhost:5173](http://localhost:5173) — React dashboard
+- **TimescaleDB** on port 5432 : time-series price storage
+- **Redis** on port 6379 : cache and Celery broker
+- **Backend** on [localhost:8000](http://localhost:8000)
+- **Worker** : Celery worker for async data ingestion
+- **Frontend** on [localhost:5173](http://localhost:5173)
 
 First boot takes ~2 minutes while images download and Python packages install.
 
 ### 4. Load data
 
-Click **Load Preset** in the top bar to ingest the default watchlist (SPY, GLD, TLT, BTC-USD, DXY, crude oil). Ingestion runs in the background via Celery. The heatmap populates as data arrives — refresh after ~30 seconds.
+Click **Load Preset** in the top bar to ingest the default watchlist (SPY, GLD, TLT, BTC-USD, DXY, crude oil). Ingestion runs in the background via Celery. The heatmap populates as data arrives.
 
 ---
 
@@ -45,7 +45,7 @@ Click **Load Preset** in the top bar to ingest the default watchlist (SPY, GLD, 
 3. The **correlation heatmap** shows the most recent rolling Pearson correlation across all selected assets. Red = negative, white = zero, blue = positive.
 4. **Click any cell** to open the pair detail panel:
    - Normalized price overlay (base 100)
-   - Cross-correlation function (CCF) — shows lead/lag structure
+   - Cross-correlation function (CCF) : shows lead/lag structure
    - Cointegration test result with plain-English interpretation
 
 ---
@@ -68,8 +68,8 @@ Click **Load Preset** in the top bar to ingest the default watchlist (SPY, GLD, 
 FastAPI auto-generates interactive docs at [localhost:8000/docs](http://localhost:8000/docs).
 
 Key endpoints:
-- `GET /assets/search?q=spy` — search tickers
-- `POST /assets/load` — enqueue ingestion jobs
+- `GET /assets/search?q=spy` : search tickers
+- `POST /assets/load` : enqueue ingestion jobs
 - `GET /correlations/matrix?tickers=SPY,GLD&start=2022-01-01&end=2024-12-31&window=90`
 - `GET /pairs/chart?a=SPY&b=GLD&start=...&end=...`
 - `GET /pairs/ccf?a=SPY&b=GLD&start=...&end=...`
@@ -80,5 +80,5 @@ Key endpoints:
 ## Notes
 
 - This is an analysis tool only. No content in this app constitutes investment advice or a recommendation to buy or sell any asset.
-- Data is sourced from Yahoo Finance (`yfinance`) and the FRED API — both free for personal use.
+- Data is sourced from Yahoo Finance (`yfinance`) and the FRED API
 - Correlation matrix results are cached in Redis for 1 hour. Asset search results are cached for 24 hours.
