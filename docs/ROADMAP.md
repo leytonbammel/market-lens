@@ -122,3 +122,6 @@ Watchlists save portfolio weights; all-zero weights footer and share link say so
 
 ### Task 19: Portfolio benchmark and weight presets
 Benchmark comparison (growth overlay, beta, tracking difference) and presets inverse-volatility and long-only minimum-variance beside "Equal weight", labelled as in-sample historical, not advice.
+
+### Task 20: Honest preset labels
+In PortfolioView: (1) compare the applied preset's fit start/end/frequency with the displayed portfolio's first/last date and frequency; if they differ show "Partly in-sample" tag and wording instead of "In-sample". (2) Keep the applied preset in the zustand store (not persisted) so it survives view switches. (3) `/portfolio` and `/portfolio/preset` return `data_version` (short hash of the ticker version keys); when they differ show "Data changed since these weights were fitted - reapply".

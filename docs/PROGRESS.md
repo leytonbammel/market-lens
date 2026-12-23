@@ -62,3 +62,5 @@ The roadmap is complete; the branch is not merged or pushed.
 - [x] Task 17 small UX items, with review fixes
 - [x] Task 18 first-load speed (28.4 s to 4.7 s for 25 new assets)
 - [x] Task 19 portfolio benchmark and presets
+
+- [ ] Task 20 honest preset labels
