@@ -32,6 +32,10 @@ describe('command palette utilities', () => {
     const pair = baseItems.find((i) => i.id === 'view:pair')
     expect(pair?.badge).toBeUndefined()
 
+    const portfolio = baseItems.find((i) => i.id === 'view:portfolio')
+    expect(portfolio?.title).toBe('Switch to Portfolio')
+    expect(portfolio?.shortcut).toBe('5')
+
     const theme = baseItems.find((i) => i.id === 'action:toggle-theme')
     expect(theme?.title).toBe('Switch to Light theme')
 

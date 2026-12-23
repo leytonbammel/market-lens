@@ -1,0 +1,671 @@
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { usePortfolio } from '../api/marketApi.ts'
+import { useChartTokens } from '../hooks/useTheme.ts'
+import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
+import {
+  formatPercent,
+  formatSignedPercent,
+  formatSignedRatio,
+  getSignedTone,
+} from '../utils/assetStats.ts'
+import {
+  buildRiskContributionRows,
+  buildWeightDrafts,
+  computeNormalizedShares,
+  computePortfolioDrawdownYRange,
+  computeRiskBarXRange,
+  formatPortfolioExclusionReason,
+  formatPortfolioReason,
+  formatWeightForInput,
+  hasPositiveWeight,
+  materializeWeightsOnEdit,
+  parseWeightInput,
+  PortfolioChartMode,
+  resolvePortfolioWeights,
+  shouldHidePortfolioWeekends,
+  toPortfolioDrawdownPercent,
+} from '../utils/portfolio.ts'
+import Card from './Card.tsx'
+import Plot from './Plot.tsx'
+
+const WEIGHT_DEBOUNCE_MS = 350
+
+function weightsMapsEqual(
+  a: Readonly<Record<string, number>> | null,
+  b: Readonly<Record<string, number>>
+): boolean {
+  if (!a) return false
+  const keysA = Object.keys(a)
+  const keysB = Object.keys(b)
+  if (keysA.length !== keysB.length) return false
+  for (const key of keysA) {
+    if (a[key] !== b[key]) return false
+  }
+  return true
+}
+
+function toneClass(value: number | null | undefined): string {
+  const tone = getSignedTone(value)
+  if (tone === 'positive') return 'tone-positive'
+  if (tone === 'negative') return 'tone-negative'
+  return 'tone-neutral'
+}
+
+export default function PortfolioView() {
+  const selectedTickers = useMarketStore((s) => s.selectedTickers)
+  const tickerNames = useMarketStore((s) => s.tickerNames)
+  const portfolioWeights = useMarketStore((s) => s.portfolioWeights)
+  const setPortfolioWeights = useMarketStore((s) => s.setPortfolioWeights)
+  const resetPortfolioWeights = useMarketStore((s) => s.resetPortfolioWeights)
+  const dateRange = useResolvedDateRange()
+  const tokens = useChartTokens()
+
+  const baseId = useId()
+  const [chartMode, setChartMode] = useState<PortfolioChartMode>('index')
+  const [drafts, setDrafts] = useState<Record<string, string>>(() =>
+    buildWeightDrafts(selectedTickers, portfolioWeights)
+  )
+  const [invalidTickers, setInvalidTickers] = useState<Record<string, boolean>>({})
+
+  const debounceTimerRef = useRef<number | null>(null)
+  const pendingWeightsRef = useRef<Record<string, number> | null>(null)
+  const lastCommittedRef = useRef<Record<string, number> | null>(null)
+
+  const clearPendingDebounce = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current)
+      debounceTimerRef.current = null
+    }
+  }, [])
+
+  // Sync local input drafts when basket changes or store weights change externally
+  // (e.g. URL restore, preset load, Equal weight reset), without clobbering active typing.
+  const tickersKey = selectedTickers.join('\u0000')
+  const prevTickersKeyRef = useRef(tickersKey)
+  useEffect(() => {
+    const tickersChanged = prevTickersKeyRef.current !== tickersKey
+    prevTickersKeyRef.current = tickersKey
+    if (!tickersChanged && weightsMapsEqual(lastCommittedRef.current, portfolioWeights)) {
+      lastCommittedRef.current = null
+      return
+    }
+    clearPendingDebounce()
+    pendingWeightsRef.current = null
+    lastCommittedRef.current = null
+    setInvalidTickers({})
+    setDrafts(buildWeightDrafts(selectedTickers, portfolioWeights))
+  }, [tickersKey, portfolioWeights, selectedTickers, clearPendingDebounce])
+
+  useEffect(() => () => clearPendingDebounce(), [clearPendingDebounce])
+
+  const commitPendingWeights = useCallback(() => {
+    clearPendingDebounce()
+    const pending = pendingWeightsRef.current
+    if (!pending) return
+    pendingWeightsRef.current = null
+    lastCommittedRef.current = pending
+    setPortfolioWeights(pending)
+  }, [clearPendingDebounce, setPortfolioWeights])
+
+  const handleWeightChange = (ticker: string, raw: string) => {
+    setDrafts((prev) => ({ ...prev, [ticker]: raw }))
+    const parsed = parseWeightInput(raw)
+    if (parsed === null) {
+      setInvalidTickers((prev) => ({ ...prev, [ticker]: true }))
+      return
+    }
+
+    setInvalidTickers((prev) => {
+      if (!prev[ticker]) return prev
+      const { [ticker]: _cleared, ...rest } = prev
+      return rest
+    })
+
+    const baseWeights = pendingWeightsRef.current ?? portfolioWeights
+    const nextWeights = materializeWeightsOnEdit(selectedTickers, baseWeights, ticker, parsed)
+    pendingWeightsRef.current = nextWeights
+
+    clearPendingDebounce()
+    debounceTimerRef.current = window.setTimeout(() => {
+      debounceTimerRef.current = null
+      const latest = pendingWeightsRef.current
+      if (!latest) return
+      pendingWeightsRef.current = null
+      lastCommittedRef.current = latest
+      setPortfolioWeights(latest)
+    }, WEIGHT_DEBOUNCE_MS)
+  }
+
+  const handleWeightBlur = (ticker: string) => {
+    if (!invalidTickers[ticker]) {
+      const currentRaw = drafts[ticker] ?? ''
+      const parsed = parseWeightInput(currentRaw)
+      if (parsed !== null) {
+        setDrafts((prev) => ({ ...prev, [ticker]: formatWeightForInput(parsed) }))
+      }
+    }
+    commitPendingWeights()
+  }
+
+  const handleEqualWeight = () => {
+    clearPendingDebounce()
+    pendingWeightsRef.current = null
+    lastCommittedRef.current = null
+    setInvalidTickers({})
+    resetPortfolioWeights()
+    setDrafts(buildWeightDrafts(selectedTickers, {}))
+  }
+
+  // Committed weights drive the API query (debounced via store commit).
+  const committedWeights = useMemo(
+    () => resolvePortfolioWeights(selectedTickers, portfolioWeights),
+    [selectedTickers, portfolioWeights]
+  )
+  const hasValidPositiveWeights = useMemo(
+    () => hasPositiveWeight(committedWeights),
+    [committedWeights]
+  )
+
+  // Live preview weights reflect immediate keystrokes for share % display.
+  const previewWeights = useMemo(() => {
+    return selectedTickers.map((ticker, idx) => {
+      const parsed = parseWeightInput(drafts[ticker] ?? '')
+      return parsed !== null ? parsed : committedWeights[idx] ?? 0
+    })
+  }, [selectedTickers, drafts, committedWeights])
+
+  const previewTotal = useMemo(
+    () => previewWeights.reduce((acc, w) => acc + w, 0),
+    [previewWeights]
+  )
+  const hasAnyInvalidDraft = Object.keys(invalidTickers).length > 0
+
+  const { data, isLoading, isPlaceholderData, isError, error, refetch } = usePortfolio(
+    selectedTickers,
+    committedWeights,
+    dateRange.start,
+    dateRange.end
+  )
+
+  const excludedList = isPlaceholderData ? [] : data?.excluded ?? []
+  const excludedMap = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const item of excludedList) {
+      map.set(item.ticker, formatPortfolioExclusionReason(item.reason))
+    }
+    return map
+  }, [excludedList])
+
+  const previewShares = useMemo(
+    () => computeNormalizedShares(selectedTickers, previewWeights, new Set(excludedMap.keys())),
+    [selectedTickers, previewWeights, excludedMap]
+  )
+
+  const hasSeries = Boolean(data && !data.reason && data.dates.length >= 2)
+  const actualStart = hasSeries && data ? data.dates[0] : null
+  const actualEnd = hasSeries && data ? data.dates[data.dates.length - 1] : null
+
+  const { valuePlotData, valuePlotLayout } = useMemo(() => {
+    if (!data || !hasSeries) {
+      return { valuePlotData: [], valuePlotLayout: {} }
+    }
+
+    const isDrawdown = chartMode === 'drawdown'
+    const yValues = isDrawdown ? toPortfolioDrawdownPercent(data.drawdown) : data.index
+    const hideWeekends = shouldHidePortfolioWeekends(data.dates)
+
+    const trace = {
+      x: data.dates,
+      y: yValues,
+      name: isDrawdown ? 'Portfolio drawdown' : 'Portfolio (base 100)',
+      type: 'scatter',
+      mode: 'lines',
+      line: {
+        color: isDrawdown ? tokens.series[1] : tokens.series[0],
+        width: 2,
+      },
+      connectgaps: false,
+      hovertemplate: isDrawdown
+        ? '%{x}<br>Drawdown: %{y:.2f}%<extra></extra>'
+        : '%{x}<br>Value: %{y:.2f}<extra></extra>',
+    }
+
+    const xaxis: Record<string, unknown> = {
+      type: 'date',
+      showgrid: true,
+      zeroline: false,
+    }
+    if (hideWeekends) {
+      xaxis.rangebreaks = [{ bounds: ['sat', 'mon'] }]
+    }
+
+    const yaxis: Record<string, unknown> = isDrawdown
+      ? {
+          range: computePortfolioDrawdownYRange(data.drawdown),
+          ticksuffix: '%',
+          title: {
+            text: 'Drawdown (%)',
+            font: { size: 11, color: tokens.textMuted },
+          },
+          showgrid: true,
+          zeroline: true,
+          zerolinewidth: 1,
+        }
+      : {
+          title: {
+            text: 'Base 100',
+            font: { size: 11, color: tokens.textMuted },
+          },
+          showgrid: true,
+          zeroline: false,
+        }
+
+    const shapes: Record<string, unknown>[] = isDrawdown
+      ? []
+      : [
+          {
+            type: 'line',
+            xref: 'paper',
+            x0: 0,
+            x1: 1,
+            y0: 100,
+            y1: 100,
+            line: { color: tokens.axis, width: 1, dash: 'dot' },
+          },
+        ]
+
+    return {
+      valuePlotData: [trace],
+      valuePlotLayout: {
+        margin: { l: 56, r: 16, t: 12, b: 36 },
+        xaxis,
+        yaxis,
+        shapes,
+        showlegend: false,
+        hovermode: 'x unified',
+      },
+    }
+  }, [data, hasSeries, chartMode, tokens])
+
+  const riskRows = useMemo(
+    () => buildRiskContributionRows(data, selectedTickers),
+    [data, selectedTickers]
+  )
+  const hasRiskData = useMemo(
+    () => riskRows.some((row) => row.riskPct !== null),
+    [riskRows]
+  )
+  const hasNegativeRisk = useMemo(
+    () => riskRows.some((row) => row.riskPct !== null && row.riskPct < 0),
+    [riskRows]
+  )
+
+  const { riskPlotData, riskPlotLayout, riskChartHeight } = useMemo(() => {
+    if (!hasSeries || !hasRiskData || riskRows.length === 0) {
+      return { riskPlotData: [], riskPlotLayout: {}, riskChartHeight: 240 }
+    }
+
+    // Reverse order so the first selected ticker appears at the top of the horizontal bar chart.
+    const displayRows = [...riskRows].reverse()
+    const yTickers = displayRows.map((row) => row.ticker)
+    const xRange = computeRiskBarXRange(displayRows)
+    const height = Math.max(220, displayRows.length * 42 + 68)
+
+    const weightTrace = {
+      type: 'bar',
+      orientation: 'h',
+      name: 'Weight (%)',
+      y: yTickers,
+      x: displayRows.map((row) => row.weightPct),
+      marker: { color: tokens.series[0] },
+      hovertemplate: '%{y}<br>Weight: %{x:.1f}%<extra></extra>',
+    }
+
+    const riskTrace = {
+      type: 'bar',
+      orientation: 'h',
+      name: 'Risk share (%)',
+      y: yTickers,
+      x: displayRows.map((row) => row.riskPct),
+      marker: { color: tokens.series[1] },
+      hovertemplate: '%{y}<br>Risk share: %{x:.1f}%<extra></extra>',
+    }
+
+    return {
+      riskPlotData: [weightTrace, riskTrace],
+      riskChartHeight: height,
+      riskPlotLayout: {
+        barmode: 'group',
+        bargap: 0.25,
+        bargroupgap: 0.1,
+        margin: { l: 88, r: 20, t: 36, b: 36 },
+        xaxis: {
+          range: xRange,
+          ticksuffix: '%',
+          title: {
+            text: 'Share (%)',
+            font: { size: 11, color: tokens.textMuted },
+          },
+          showgrid: true,
+          zeroline: true,
+          zerolinecolor: tokens.axis,
+          zerolinewidth: 1.5,
+        },
+        yaxis: {
+          showgrid: false,
+          zeroline: false,
+          tickfont: { family: tokens.fontMono, size: 11, color: tokens.textPrimary },
+        },
+        showlegend: true,
+        legend: {
+          orientation: 'h',
+          x: 0,
+          y: 1.04,
+          yanchor: 'bottom',
+          font: { family: tokens.fontSans, size: 11, color: tokens.textPrimary },
+        },
+        hovermode: 'y unified',
+      },
+    }
+  }, [hasSeries, hasRiskData, riskRows, tokens])
+
+  let valueCardStatus: 'ready' | 'loading' | 'empty' | 'error' = 'ready'
+  let valueEmptyMessage = 'Add assets and assign positive weights to view portfolio history.'
+  if (selectedTickers.length === 0) {
+    valueCardStatus = 'empty'
+  } else if (!hasValidPositiveWeights) {
+    valueCardStatus = 'empty'
+    valueEmptyMessage =
+      'All weights are zero. Enter at least one positive weight or click Equal weight.'
+  } else if (isLoading) {
+    valueCardStatus = 'loading'
+  } else if (isError) {
+    valueCardStatus = 'error'
+  } else if (data?.reason) {
+    valueCardStatus = 'empty'
+    valueEmptyMessage = formatPortfolioReason(data.reason, data.excluded)
+  } else if (!hasSeries) {
+    valueCardStatus = 'empty'
+    valueEmptyMessage = 'Not enough overlapping price history in the selected date range.'
+  }
+
+  let riskCardStatus: 'ready' | 'loading' | 'empty' | 'error' = valueCardStatus
+  let riskEmptyMessage = valueEmptyMessage
+  if (valueCardStatus === 'ready' && !hasRiskData) {
+    riskCardStatus = 'empty'
+    riskEmptyMessage =
+      'Variance risk contributions are unavailable because portfolio volatility is zero over this period.'
+  }
+
+  const valueSubtitle =
+    hasSeries && actualStart && actualEnd && data
+      ? `Actual period: ${actualStart} to ${actualEnd} (${data.dates.length} common days)${data.limited_by ? ` · limited by ${data.limited_by}` : ''}`
+      : `Requested: ${dateRange.start} to ${dateRange.end}`
+
+  return (
+    <div className="portfolio-grid">
+      <div className="portfolio-weights-column">
+        <Card
+          title="Portfolio Weights"
+          subtitle="Daily-rebalanced · renormalised across usable assets"
+          actions={
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={handleEqualWeight}
+              disabled={selectedTickers.length === 0}
+            >
+              Equal weight
+            </button>
+          }
+          status={selectedTickers.length === 0 ? 'empty' : 'ready'}
+          emptyMessage="Add assets above to configure portfolio weights."
+        >
+          <div className="weight-table-head" aria-hidden="true">
+            <span>Asset</span>
+            <span className="weight-col-num">Weight</span>
+            <span className="weight-col-num">Share</span>
+          </div>
+
+          <div className="weight-list">
+            {selectedTickers.map((ticker) => {
+              const inputId = `${baseId}-w-${ticker}`
+              const excludedReason = excludedMap.get(ticker)
+              const isExcluded = Boolean(excludedReason)
+              const isInvalid = Boolean(invalidTickers[ticker])
+              const effectiveShare = isExcluded
+                ? null
+                : previewShares[ticker] ?? data?.weights?.[ticker] ?? 0
+              const name = tickerNames[ticker]
+
+              return (
+                <div
+                  key={ticker}
+                  className={isExcluded ? 'weight-row is-excluded' : 'weight-row'}
+                >
+                  <div className="weight-asset-meta">
+                    <label htmlFor={inputId} className="weight-ticker mono">
+                      {ticker}
+                    </label>
+                    {isExcluded ? (
+                      <span className="weight-excluded-pill" title={excludedReason}>
+                        Excluded
+                      </span>
+                    ) : name ? (
+                      <span className="weight-asset-name" title={name}>
+                        {name}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <input
+                    id={inputId}
+                    type="text"
+                    inputMode="decimal"
+                    className={
+                      isInvalid ? 'weight-input mono is-invalid' : 'weight-input mono'
+                    }
+                    value={drafts[ticker] ?? '0'}
+                    aria-label={`Weight for ${ticker}`}
+                    aria-invalid={isInvalid || undefined}
+                    onChange={(e) => handleWeightChange(ticker, e.target.value)}
+                    onBlur={() => handleWeightBlur(ticker)}
+                  />
+
+                  <span className="weight-share mono">
+                    {isExcluded ? '—' : formatPercent(effectiveShare, 1)}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+
+          {hasAnyInvalidDraft && (
+            <div className="notice-banner notice-banner--error" role="alert">
+              <span className="notice-banner-tag notice-banner-tag--critical">Invalid</span>
+              <span>Weights must be non-negative numbers.</span>
+            </div>
+          )}
+
+          {!hasAnyInvalidDraft && previewTotal <= 0 && (
+            <div className="notice-banner" role="status">
+              <span className="notice-banner-tag">Zero total</span>
+              <span>Enter at least one positive weight or reset to equal weight.</span>
+            </div>
+          )}
+
+          <div className="weight-footer">
+            <span className="mono">
+              Input sum: {formatWeightForInput(previewTotal)}
+            </span>
+            <span>Renormalised to 100%</span>
+          </div>
+
+          <p className="descriptive-note">
+            Zero-weight assets do not shorten the common history. Weights persist locally and sync
+            to the URL (<span className="mono">w_p=</span>).
+          </p>
+        </Card>
+      </div>
+
+      <div className="portfolio-charts-column">
+        {excludedList.length > 0 && (
+          <div className="notice-banner" role="status">
+            <span className="notice-banner-tag">Excluded</span>
+            <span className="notice-banner-text">
+              Omitted from portfolio:{' '}
+              {excludedList.map((item, idx) => (
+                <React.Fragment key={item.ticker}>
+                  {idx > 0 ? ', ' : ''}
+                  <span className="mono">{item.ticker}</span> (
+                  {formatPortfolioExclusionReason(item.reason)})
+                </React.Fragment>
+              ))}
+              . Remaining weights are renormalised.
+            </span>
+          </div>
+        )}
+
+        {hasSeries && data?.limited_by && actualStart && !isPlaceholderData && (
+          <div className="notice-banner" role="status">
+            <span className="notice-banner-tag">History Cut</span>
+            <span className="notice-banner-text">
+              Actual start is <span className="mono">{actualStart}</span> (requested{' '}
+              <span className="mono">{dateRange.start}</span>) — limited by{' '}
+              <span className="mono">{data.limited_by}</span>, the shortest held series.
+            </span>
+          </div>
+        )}
+
+        <Card
+          title={
+            chartMode === 'drawdown' ? 'Portfolio Drawdown' : 'Portfolio Growth of 100'
+          }
+          subtitle={valueSubtitle}
+          actions={
+            valueCardStatus === 'ready' ? (
+              <div className="segmented" role="group" aria-label="Portfolio chart mode">
+                <button
+                  type="button"
+                  className="segmented-btn"
+                  aria-pressed={chartMode === 'index'}
+                  onClick={() => setChartMode('index')}
+                >
+                  Growth of 100
+                </button>
+                <button
+                  type="button"
+                  className="segmented-btn"
+                  aria-pressed={chartMode === 'drawdown'}
+                  onClick={() => setChartMode('drawdown')}
+                >
+                  Drawdown
+                </button>
+              </div>
+            ) : null
+          }
+          status={valueCardStatus}
+          loadingMessage="Computing portfolio history…"
+          emptyMessage={valueEmptyMessage}
+          errorMessage={
+            error instanceof Error ? error.message : 'Failed to load portfolio data.'
+          }
+          onRetry={() => void refetch()}
+          updating={isPlaceholderData}
+        >
+          {data && hasSeries && (
+            <>
+              <div className="metrics-grid portfolio-metrics-grid">
+                <div className="metric-box">
+                  <span className="metric-label">Ann. Return</span>
+                  <span className={`metric-value ${toneClass(data.ann_return)}`}>
+                    {formatSignedPercent(data.ann_return)}
+                  </span>
+                </div>
+                <div className="metric-box">
+                  <span className="metric-label">Ann. Volatility</span>
+                  <span className="metric-value">{formatPercent(data.ann_vol)}</span>
+                </div>
+                <div className="metric-box">
+                  <span className="metric-label">Sharpe (rf = 0)</span>
+                  <span className={`metric-value ${toneClass(data.sharpe)}`}>
+                    {formatSignedRatio(data.sharpe)}
+                  </span>
+                </div>
+                <div className="metric-box">
+                  <span className="metric-label">Max Drawdown</span>
+                  <span className={`metric-value ${toneClass(data.max_drawdown)}`}>
+                    {formatSignedPercent(data.max_drawdown)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="portfolio-span-strip">
+                <span>
+                  Actual start: <strong className="mono">{actualStart}</strong>
+                </span>
+                <span>
+                  End: <strong className="mono">{actualEnd}</strong>
+                </span>
+                <span>
+                  Common dates: <strong className="mono">{data.dates.length}</strong>
+                </span>
+                {data.limited_by ? (
+                  <span>
+                    Limited by: <strong className="mono">{data.limited_by}</strong>
+                  </span>
+                ) : null}
+              </div>
+
+              <Plot
+                data={valuePlotData}
+                layout={valuePlotLayout}
+                className="ml-plot-wrap--portfolio"
+                revision={`port-val-${chartMode}-${actualStart}-${actualEnd}-${data.dates.length}-${committedWeights.join(',')}`}
+              />
+
+              <p className="descriptive-note">
+                Daily-rebalanced historical simulation on common dates, before trading costs,
+                financing, or cash; Sharpe uses rf = 0. Analytical summary only, not investment
+                advice.
+              </p>
+            </>
+          )}
+        </Card>
+
+        <Card
+          title="Risk Contribution vs. Weight"
+          subtitle="Share of portfolio return variance compared with asset weight"
+          status={riskCardStatus}
+          loadingMessage="Computing risk contributions…"
+          emptyMessage={riskEmptyMessage}
+          errorMessage={
+            error instanceof Error ? error.message : 'Failed to load risk contributions.'
+          }
+          onRetry={() => void refetch()}
+          updating={isPlaceholderData}
+        >
+          {hasSeries && hasRiskData && (
+            <>
+              <div style={{ height: `${riskChartHeight}px` }}>
+                <Plot
+                  data={riskPlotData}
+                  layout={riskPlotLayout}
+                  className="ml-plot-wrap--risk"
+                  revision={`port-risk-${riskRows.map((r) => `${r.ticker}:${r.weightPct.toFixed(2)}:${r.riskPct?.toFixed(2) ?? 'n'}`).join(',')}`}
+                />
+              </div>
+              <p className="descriptive-note">
+                Variance risk share equals wᵢ · Cov(rᵢ, rₚ) / Var(rₚ) and sums to 100%.
+                {hasNegativeRisk
+                  ? ' Negative bars mark assets that historically offset portfolio moves over this period.'
+                  : ' Values can be negative when an asset historically offsets portfolio moves.'}{' '}
+                Historical observation only.
+              </p>
+            </>
+          )}
+        </Card>
+      </div>
+    </div>
+  )
+}

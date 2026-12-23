@@ -7,7 +7,10 @@ export interface ShortcutsHelpModalProps {
 
 const SHORTCUTS: Array<{ keys: string[]; description: string }> = [
   { keys: ['Ctrl/⌘', 'K'], description: 'Open command palette' },
-  { keys: ['1', '2', '3', '4'], description: 'Switch views (Overview, Pair, Scanner, Stats)' },
+  {
+    keys: ['1', '2', '3', '4', '5'],
+    description: 'Switch views (Overview, Pair, Scanner, Stats, Portfolio)',
+  },
   { keys: ['/'], description: 'Focus asset search' },
   { keys: ['t'], description: 'Toggle light / dark theme' },
   { keys: ['s'], description: 'Swap active pair (A ↔ B)' },

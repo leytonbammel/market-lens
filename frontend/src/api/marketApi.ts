@@ -153,6 +153,61 @@ export interface DiversificationResponse {
   reason: 'too_few_assets' | 'missing_overlap' | 'too_few_observations' | null
 }
 
+export type PortfolioExclusionReason = 'not_investable' | 'no_data' | 'non_positive_price'
+export type PortfolioReason = 'no_assets' | 'no_common_dates' | null
+
+export interface PortfolioExcludedAsset {
+  ticker: string
+  reason: PortfolioExclusionReason
+}
+
+export interface PortfolioResponse {
+  dates: string[]
+  index: (number | null)[]
+  drawdown: (number | null)[]
+  ann_return: number | null
+  ann_vol: number | null
+  sharpe: number | null
+  max_drawdown: number | null
+  risk_contribution: Record<string, number | null>
+  excluded: PortfolioExcludedAsset[]
+  weights: Record<string, number>
+  reason: PortfolioReason
+  limited_by: string | null
+}
+
+export type StressExclusionReason = 'no_data' | 'low_frequency'
+export type StressReason =
+  | 'too_few_stress_days'
+  | 'benchmark_no_data'
+  | 'benchmark_low_frequency'
+  | 'benchmark_constant'
+  | null
+
+export interface StressExcludedAsset {
+  ticker: string
+  reason: StressExclusionReason
+}
+
+export interface StressCorrelationsResponse {
+  benchmark: string
+  benchmark_kind: 'price' | 'rate'
+  stress_direction: 'rise' | 'fall'
+  threshold: number | null
+  n_stress: number
+  n_calm: number
+  tickers: string[]
+  excluded: StressExcludedAsset[]
+  stress: Record<string, Record<string, number | null>> | null
+  calm: Record<string, Record<string, number | null>> | null
+  observations: {
+    stress: Record<string, Record<string, number>>
+    calm: Record<string, Record<string, number>>
+  } | null
+  reason: StressReason
+  note: string
+}
+
 export interface LoadJobEntry {
   ticker: string
   job_id: string
@@ -383,6 +438,50 @@ export function useDiversification(
         { signal }
       ),
     enabled: tickers.length >= 2,
+    placeholderData: keepForSameBasket(tickers),
+  })
+}
+
+export function useStressCorrelations(
+  tickers: string[],
+  start: string,
+  end: string,
+  benchmark: string,
+  enabled = true
+) {
+  const cleanBenchmark = benchmark.trim()
+  return useQuery<StressCorrelationsResponse>({
+    queryKey: ['stressCorrelations', tickers, start, end, cleanBenchmark],
+    queryFn: ({ signal }) =>
+      fetchJson(
+        `${BASE}/correlations/stress?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&benchmark=${encodeURIComponent(cleanBenchmark)}`,
+        { signal }
+      ),
+    enabled: enabled && tickers.length >= 2 && cleanBenchmark.length > 0,
+    placeholderData: keepForSameBasket(tickers),
+  })
+}
+
+export function usePortfolio(
+  tickers: string[],
+  weights: number[],
+  start: string,
+  end: string
+) {
+  const validWeights =
+    tickers.length >= 1 &&
+    weights.length === tickers.length &&
+    weights.every((w) => Number.isFinite(w) && w >= 0) &&
+    weights.reduce((sum, w) => sum + w, 0) > 0
+
+  return useQuery<PortfolioResponse>({
+    queryKey: ['portfolio', tickers, weights, start, end],
+    queryFn: ({ signal }) =>
+      fetchJson(
+        `${BASE}/portfolio?tickers=${encodeURIComponent(tickers.join(','))}&weights=${encodeURIComponent(weights.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+        { signal }
+      ),
+    enabled: validWeights,
     placeholderData: keepForSameBasket(tickers),
   })
 }

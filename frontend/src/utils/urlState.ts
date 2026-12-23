@@ -5,6 +5,12 @@ import {
   resolvePresetRange,
   todayIso,
 } from './dates.ts'
+import {
+  formatWeightForUrl,
+  hasCustomWeights,
+  parseUrlWeightsParam,
+  resolvePortfolioWeights,
+} from './portfolio.ts'
 import { sanitizeTickers, TICKER_RE } from './presets.ts'
 import type { DashboardView } from './views.ts'
 import { parseViewParam } from './views.ts'
@@ -22,6 +28,9 @@ export interface ParsedUrlState {
   window?: number
   focusPair?: FocusPair | null
   activeView?: DashboardView
+  portfolioWeights?: Record<string, number>
+  /** Positional weights parsed from `w_p=` when `t=` is not present in the URL. */
+  portfolioWeightsList?: number[]
 }
 
 export interface SerializableUrlState {
@@ -31,6 +40,7 @@ export interface SerializableUrlState {
   window: number
   focusPair: FocusPair | null
   activeView?: DashboardView
+  portfolioWeights?: Record<string, number>
 }
 
 const VALID_MIN_WINDOW = 10
@@ -108,6 +118,32 @@ export function parseUrlState(search: string, today: string = todayIso()): Parse
     result.activeView = parsedView
   }
 
+  const rawWeights = params.get('w_p')
+  if (rawWeights !== null) {
+    const parsedWeights = parseUrlWeightsParam(rawWeights)
+    if (parsedWeights) {
+      if (result.selectedTickers !== undefined) {
+        if (parsedWeights.length === result.selectedTickers.length) {
+          result.hasParams = true
+          const mapped: Record<string, number> = {}
+          for (let i = 0; i < result.selectedTickers.length; i += 1) {
+            mapped[result.selectedTickers[i]] = parsedWeights[i]
+          }
+          result.portfolioWeights = mapped
+        } else {
+          result.portfolioWeights = {}
+        }
+      } else {
+        result.hasParams = true
+        result.portfolioWeightsList = parsedWeights
+      }
+    } else if (result.selectedTickers !== undefined) {
+      result.portfolioWeights = {}
+    }
+  } else if (result.selectedTickers !== undefined) {
+    result.portfolioWeights = {}
+  }
+
   return result
 }
 
@@ -130,6 +166,17 @@ export function serializeUrlState(state: SerializableUrlState): string {
   }
   if (state.activeView !== undefined) {
     parts.push(`view=${encodeURIComponent(state.activeView)}`)
+  }
+  if (
+    state.selectedTickers.length > 0 &&
+    state.portfolioWeights &&
+    hasCustomWeights(state.selectedTickers, state.portfolioWeights)
+  ) {
+    const resolved = resolvePortfolioWeights(state.selectedTickers, state.portfolioWeights)
+    const sum = resolved.reduce((acc, value) => acc + value, 0)
+    if (sum > 0) {
+      parts.push(`w_p=${resolved.map((v) => encodeURIComponent(formatWeightForUrl(v))).join(',')}`)
+    }
   }
   return `?${parts.join('&')}`
 }

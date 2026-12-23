@@ -1,0 +1,268 @@
+import type {
+  PortfolioExcludedAsset,
+  PortfolioExclusionReason,
+  PortfolioReason,
+  PortfolioResponse,
+} from '../api/marketApi.ts'
+
+export type PortfolioChartMode = 'index' | 'drawdown'
+
+export interface RiskContributionRow {
+  ticker: string
+  weightPct: number
+  riskPct: number | null
+}
+
+/** Round a non-negative weight cleanly to avoid float noise like 33.333333333333336. */
+export function roundWeight(value: number, decimals = 4): number {
+  if (!Number.isFinite(value) || value <= 0) return 0
+  const factor = 10 ** decimals
+  return Math.round(value * factor) / factor
+}
+
+/** Format a weight for compact URL query serialization (`w_p=`). */
+export function formatWeightForUrl(value: number): string {
+  const clean = roundWeight(value, 4)
+  return String(clean)
+}
+
+/** Format a weight for display inside a numeric input field. */
+export function formatWeightForInput(value: number): string {
+  const clean = roundWeight(value, 2)
+  return String(clean)
+}
+
+/** Parse a user-typed weight string into a finite non-negative number, or null if invalid. */
+export function parseWeightInput(raw: string): number | null {
+  const trimmed = raw.trim()
+  if (trimmed === '') return 0
+  if (!/^(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) return null
+  const num = Number(trimmed)
+  if (!Number.isFinite(num) || num < 0) return null
+  return num
+}
+
+/** Parse a positional `w_p=` query parameter string into finite non-negative numbers. */
+export function parseUrlWeightsParam(raw: string | null | undefined): number[] | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const parts = trimmed.split(',')
+  const parsed: number[] = []
+  let total = 0
+  for (const part of parts) {
+    const token = part.trim()
+    if (!token || !/^(?:\d+\.?\d*|\.\d+)$/.test(token)) return null
+    const value = Number(token)
+    if (!Number.isFinite(value) || value < 0) return null
+    parsed.push(roundWeight(value, 4))
+    total += value
+  }
+  if (parsed.length === 0 || total <= 0) return null
+  return parsed
+}
+
+/** Whether the store holds custom weights for at least one currently selected ticker. */
+export function hasCustomWeights(
+  tickers: readonly string[],
+  storedWeights: Readonly<Record<string, number>>
+): boolean {
+  return tickers.some((ticker) => {
+    const value = storedWeights[ticker]
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0
+  })
+}
+
+/** Equal-weight value per asset on a 0-100 scale (e.g. 25 for 4 assets, 33.33 for 3). */
+export function equalWeightValue(count: number): number {
+  if (count <= 0) return 0
+  return roundWeight(100 / count, 2)
+}
+
+/**
+ * Resolve positional weights matching `tickers` 1-to-1.
+ * When no custom weights are set for the basket, every ticker gets equal weight (100 / N).
+ * When custom weights are set, tickers without an explicit weight default to 0.
+ */
+export function resolvePortfolioWeights(
+  tickers: readonly string[],
+  storedWeights: Readonly<Record<string, number>>
+): number[] {
+  if (tickers.length === 0) return []
+  if (!hasCustomWeights(tickers, storedWeights)) {
+    const eq = equalWeightValue(tickers.length)
+    return tickers.map(() => eq)
+  }
+  return tickers.map((ticker) => {
+    const value = storedWeights[ticker]
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0
+  })
+}
+
+/** Build a ticker -> string draft map for controlled weight inputs. */
+export function buildWeightDrafts(
+  tickers: readonly string[],
+  storedWeights: Readonly<Record<string, number>>
+): Record<string, string> {
+  const resolved = resolvePortfolioWeights(tickers, storedWeights)
+  const drafts: Record<string, string> = {}
+  for (let i = 0; i < tickers.length; i += 1) {
+    drafts[tickers[i]] = formatWeightForInput(resolved[i])
+  }
+  return drafts
+}
+
+/**
+ * Materialize a full weights map when the user edits one ticker's weight so
+ * untouched tickers keep their current (possibly equal-weight) values.
+ */
+export function materializeWeightsOnEdit(
+  tickers: readonly string[],
+  storedWeights: Readonly<Record<string, number>>,
+  editedTicker: string,
+  nextValue: number
+): Record<string, number> {
+  const resolved = resolvePortfolioWeights(tickers, storedWeights)
+  const next: Record<string, number> = {}
+  for (let i = 0; i < tickers.length; i += 1) {
+    const ticker = tickers[i]
+    next[ticker] = ticker === editedTicker ? roundWeight(nextValue, 4) : roundWeight(resolved[i], 4)
+  }
+  return next
+}
+
+/** Whether a positional weight array has at least one strictly positive finite weight. */
+export function hasPositiveWeight(weights: readonly number[]): boolean {
+  let sum = 0
+  for (const w of weights) {
+    if (!Number.isFinite(w) || w < 0) return false
+    sum += w
+  }
+  return sum > 0 && Number.isFinite(sum)
+}
+
+/** Compute normalized share (0..1) per ticker for UI preview before/during API response. */
+export function computeNormalizedShares(
+  tickers: readonly string[],
+  weights: readonly number[],
+  excludedTickers: ReadonlySet<string> = new Set()
+): Record<string, number> {
+  let total = 0
+  for (let i = 0; i < tickers.length; i += 1) {
+    if (excludedTickers.has(tickers[i])) continue
+    const w = weights[i] ?? 0
+    if (Number.isFinite(w) && w > 0) total += w
+  }
+  const shares: Record<string, number> = {}
+  for (let i = 0; i < tickers.length; i += 1) {
+    const ticker = tickers[i]
+    if (excludedTickers.has(ticker) || total <= 0) {
+      shares[ticker] = 0
+    } else {
+      shares[ticker] = (weights[i] ?? 0) / total
+    }
+  }
+  return shares
+}
+
+export function formatPortfolioExclusionReason(reason: PortfolioExclusionReason): string {
+  switch (reason) {
+    case 'not_investable':
+      return 'not investable (rate, spread, or macro index)'
+    case 'no_data':
+      return 'no data in selected range'
+    case 'non_positive_price':
+      return 'non-positive price in range (return undefined)'
+    default:
+      return String(reason)
+  }
+}
+
+export function formatPortfolioReason(
+  reason: PortfolioReason,
+  excluded: readonly PortfolioExcludedAsset[] = []
+): string {
+  if (reason === 'no_assets') {
+    if (excluded.length > 0) {
+      return 'No investable assets with positive weight remain after exclusions. Adjust weights or add price assets.'
+    }
+    return 'No usable assets have positive weight. Enter at least one positive weight.'
+  }
+  if (reason === 'no_common_dates') {
+    return 'Held assets share fewer than 2 overlapping trading dates in this date range. Try a wider range or set zero weight on shorter series.'
+  }
+  return 'Portfolio history is unavailable for the current selection.'
+}
+
+export function buildRiskContributionRows(
+  data: Pick<PortfolioResponse, 'weights' | 'risk_contribution'> | null | undefined,
+  tickerOrder: readonly string[]
+): RiskContributionRow[] {
+  if (!data) return []
+  const usable = Object.keys(data.weights)
+  if (usable.length === 0) return []
+
+  const ordered = [
+    ...tickerOrder.filter((t) => Object.prototype.hasOwnProperty.call(data.weights, t)),
+    ...usable.filter((t) => !tickerOrder.includes(t)),
+  ]
+
+  return ordered.map((ticker) => {
+    const w = data.weights[ticker]
+    const rc = data.risk_contribution[ticker]
+    return {
+      ticker,
+      weightPct: typeof w === 'number' && Number.isFinite(w) ? w * 100 : 0,
+      riskPct: typeof rc === 'number' && Number.isFinite(rc) ? rc * 100 : null,
+    }
+  })
+}
+
+export function computeRiskBarXRange(rows: readonly RiskContributionRow[]): [number, number] {
+  let minVal = 0
+  let maxVal = 0
+  for (const row of rows) {
+    if (row.weightPct < minVal) minVal = row.weightPct
+    if (row.weightPct > maxVal) maxVal = row.weightPct
+    if (row.riskPct !== null) {
+      if (row.riskPct < minVal) minVal = row.riskPct
+      if (row.riskPct > maxVal) maxVal = row.riskPct
+    }
+  }
+  const span = Math.max(maxVal - minVal, 10)
+  const pad = Math.max(4, span * 0.12)
+  const lo = minVal < 0 ? Math.floor(minVal - pad) : 0
+  const hi = Math.ceil(Math.max(maxVal + pad, 10))
+  return [lo, hi]
+}
+
+export function toPortfolioDrawdownPercent(
+  values: readonly (number | null)[]
+): (number | null)[] {
+  return values.map((v) => (v !== null && Number.isFinite(v) ? v * 100 : null))
+}
+
+export function computePortfolioDrawdownYRange(
+  values: readonly (number | null)[]
+): [number, number] {
+  let minPct = 0
+  for (const v of values) {
+    if (v !== null && Number.isFinite(v)) {
+      const pct = v * 100
+      if (pct < minPct) minPct = pct
+    }
+  }
+  if (minPct >= -0.05) return [-5, 0.5]
+  const pad = Math.max(1, Math.abs(minPct) * 0.08)
+  return [minPct - pad, Math.max(0.5, pad * 0.25)]
+}
+
+export function shouldHidePortfolioWeekends(dates: readonly string[]): boolean {
+  if (dates.length === 0) return false
+  for (const iso of dates) {
+    const dt = new Date(`${iso}T00:00:00Z`)
+    const day = dt.getUTCDay()
+    if (day === 0 || day === 6) return false
+  }
+  return true
+}

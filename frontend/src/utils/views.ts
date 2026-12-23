@@ -1,11 +1,11 @@
-export type DashboardView = 'overview' | 'pair' | 'scanner' | 'stats'
+export type DashboardView = 'overview' | 'pair' | 'scanner' | 'stats' | 'portfolio'
 
 export const DEFAULT_VIEW: DashboardView = 'overview'
 
 export interface ViewTabMeta {
   id: DashboardView
   label: string
-  shortcut: '1' | '2' | '3' | '4'
+  shortcut: '1' | '2' | '3' | '4' | '5'
   description: string
 }
 
@@ -14,7 +14,7 @@ export const VIEW_TABS: readonly ViewTabMeta[] = [
     id: 'overview',
     label: 'Overview',
     shortcut: '1',
-    description: 'Correlation matrix, highlights, diversification, and performance',
+    description: 'Correlation matrix, stress/calm regimes, highlights, and performance',
   },
   {
     id: 'pair',
@@ -33,6 +33,12 @@ export const VIEW_TABS: readonly ViewTabMeta[] = [
     label: 'Stats',
     shortcut: '4',
     description: 'Sortable per-asset return, volatility, Sharpe, and drawdown table',
+  },
+  {
+    id: 'portfolio',
+    label: 'Portfolio',
+    shortcut: '5',
+    description: 'Weighted portfolio value, drawdown, and variance risk contributions',
   },
 ] as const
 

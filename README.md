@@ -6,8 +6,8 @@ Cross-market trend and correlation analysis for stocks, ETFs, crypto, commoditie
 
 ## Features
 
-- **Focused Tabbed Views**: Sticky tab bar splits the workspace into four dedicated views — **Overview** (correlation heatmap, insights, performance), **Pair** (series, rolling correlation & beta, scatter, CCF, cointegration, with inline pair switcher), **Scanner** (lead/lag scanner), and **Stats** (sortable asset summary table). Selecting a pair anywhere switches straight to **Pair**; inactive views stay unmounted and do not fetch.
-- **Correlation Heatmap**: Rolling Pearson correlation matrix across up to 25 assets with hierarchical clustering toggle, correlation vs. Δ-prior-window view, keyboard navigation, CSV export, and PNG export.
+- **Focused Tabbed Views**: Sticky tab bar splits the workspace into five dedicated views — **Overview** (correlation heatmap with stress/calm regime toggle, insights, performance), **Pair** (series, rolling correlation & beta, scatter, CCF, cointegration, with inline pair switcher), **Scanner** (lead/lag scanner), **Stats** (sortable asset summary table), and **Portfolio** (custom-weighted portfolio simulation and variance risk contributions). Selecting a pair anywhere switches straight to **Pair**; inactive views stay unmounted and do not fetch.
+- **Correlation Heatmap**: Rolling Pearson correlation matrix across up to 25 assets with hierarchical clustering toggle, correlation vs. Δ-prior-window view, **All / Stress / Calm / Stress−Calm** benchmark regime split (showing the benchmark's adverse move direction, threshold, per-pair observations, exclusions, and selection-bias method note), keyboard navigation, CSV export, and PNG export.
 - **Pair Analytics**: Click any matrix cell, insight highlight, or scanner row to inspect:
   - **Normalized Price / Rate Overlay** (rebased to 100 for price series; raw levels for yield/spread rate series).
   - **Rolling Correlation & Beta** over the active rolling window.
@@ -15,10 +15,11 @@ Cross-market trend and correlation analysis for stocks, ETFs, crypto, commoditie
   - **Cross-Correlation Function (CCF)** with 95% significance bounds and plain-English lead/lag summary (positive lag = asset A leads asset B).
   - **Engle-Granger Cointegration** with p-value, hedge ratio, mean-reversion half-life, and standardized spread z-score chart.
 - **Portfolio & Cross-Market Views**:
+  - **Custom-Weight Portfolio Simulation**: Debounced per-asset weight inputs with Equal weight reset, URL-shareable (`w_p=`) and persisted weights, excluded asset explanations, actual start date and `limited_by` history notice, Growth of 100 / Drawdown toggle chart, annualised return/volatility/Sharpe (`rf = 0`)/max drawdown stats, and horizontal grouped Risk Contribution vs. Weight bars.
   - **Normalized Performance & Drawdown** comparing all selected price assets rebased to 100 or as peak-to-trough drawdowns.
   - **Lead/Lag Scanner** across all selected pairs showing tested pair count, Bonferroni-significance filter, and click-to-inspect rows (historical, not predictive).
   - **Asset Statistics & Automated Insights**: Sortable per-asset summary table (return, annualized volatility, Sharpe ratio, max drawdown, CSV export) and highlights (strongest positive, most negative, largest regime shift, and effective-bets diversification tile).
-- **Workflow & UX**: Themed presets (Cross-Asset, US Sectors, Crypto, Macro, Global Equities), saved watchlists (`localStorage`), URL-shareable state (including `view=`), command palette (`Ctrl/Cmd+K` to add assets, apply presets, switch views, toggle theme, or copy link), keyboard shortcuts (`1`–`4` views, `/` search, `t` theme, `s` swap, `?` help), WAI-ARIA tablist arrow-key navigation, background Celery ingestion with per-ticker job status, responsive layout, light/dark theme, and lazy-loaded Plotly charts.
+- **Workflow & UX**: Themed presets (Cross-Asset, US Sectors, Crypto, Macro, Global Equities), saved watchlists (`localStorage`), URL-shareable state (including `view=` and `w_p=`), command palette (`Ctrl/Cmd+K` to add assets, apply presets, switch views, toggle theme, or copy link), keyboard shortcuts (`1`–`5` views, `/` search, `t` theme, `s` swap, `?` help), WAI-ARIA tablist arrow-key navigation, background Celery ingestion with per-ticker job status, responsive layout, light/dark theme, and lazy-loaded Plotly charts.
 
 ---
 

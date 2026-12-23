@@ -20,6 +20,8 @@ import {
 
 const DATA_QUERY_KEYS = [
   ['correlationMatrix'],
+  ['stressCorrelations'],
+  ['portfolio'],
   ['pairChart'],
   ['ccf'],
   ['cointegration'],

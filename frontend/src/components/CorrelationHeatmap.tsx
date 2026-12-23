@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { useCorrelationMatrix } from '../api/marketApi.ts'
+import { useCorrelationMatrix, useStressCorrelations } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import { buildMatrixCsv, triggerCsvDownload } from '../utils/csv.ts'
@@ -11,11 +11,28 @@ import {
   getOrderedTickers,
   hasAnyOffDiagonalValue,
   HeatmapCellCoord,
-  HeatmapViewMode,
   moveHeatmapCursor,
 } from '../utils/heatmap.ts'
+import {
+  formatStressDefinition,
+  formatStressExclusionReason,
+  formatStressReason,
+  getStressActiveValues,
+  getStressBenchmarkOptions,
+  getStressCsvCorner,
+  getStressOrderedTickers,
+  getStressRegimeTitle,
+  HeatmapRegime,
+} from '../utils/stress.ts'
 import Card from './Card.tsx'
 import Plot, { downloadPlotPng } from './Plot.tsx'
+
+const REGIME_OPTIONS: ReadonlyArray<{ id: HeatmapRegime; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'stress', label: 'Stress' },
+  { id: 'calm', label: 'Calm' },
+  { id: 'stress_diff', label: 'Stress−Calm' },
+]
 
 export interface CorrelationHeatmapProps {
   isAnyLoading: boolean
@@ -31,8 +48,14 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
   const setClustered = useMarketStore((s) => s.setHeatmapClustered)
   const viewMode = useMarketStore((s) => s.heatmapViewMode)
   const setViewMode = useMarketStore((s) => s.setHeatmapViewMode)
+  const regime = useMarketStore((s) => s.heatmapRegime)
+  const setRegime = useMarketStore((s) => s.setHeatmapRegime)
+  const stressBenchmark = useMarketStore((s) => s.stressBenchmark)
+  const setStressBenchmark = useMarketStore((s) => s.setStressBenchmark)
   const dateRange = useResolvedDateRange()
   const tokens = useChartTokens()
+
+  const isStressRegime = regime !== 'all'
 
   const { data, isLoading, isPlaceholderData, isError, error, refetch } = useCorrelationMatrix(
     selectedTickers,
@@ -40,6 +63,15 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
     dateRange.end,
     windowDays
   )
+
+  const stressQuery = useStressCorrelations(
+    selectedTickers,
+    dateRange.start,
+    dateRange.end,
+    stressBenchmark,
+    isStressRegime
+  )
+  const stressData = stressQuery.data
 
   const [isExportingPng, setIsExportingPng] = useState(false)
   const [pngError, setPngError] = useState<string | null>(null)
@@ -55,12 +87,33 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
 
   const selectAId = useId()
   const selectBId = useId()
+  const benchmarkSelectId = useId()
 
-  const orderedTickers = useMemo(() => getOrderedTickers(data, clustered), [data, clustered])
-  const activeValues = useMemo(() => getHeatmapMatrixValues(data, viewMode), [data, viewMode])
+  const benchmarkOptions = useMemo(
+    () => getStressBenchmarkOptions(selectedTickers, stressBenchmark),
+    [selectedTickers, stressBenchmark]
+  )
+
+  const orderedTickers = useMemo(() => {
+    if (isStressRegime) {
+      return getStressOrderedTickers(stressData, data?.order, clustered)
+    }
+    return getOrderedTickers(data, clustered)
+  }, [isStressRegime, stressData, data, clustered])
+
+  const activeValues = useMemo(() => {
+    if (isStressRegime) {
+      return getStressActiveValues(stressData, regime)
+    }
+    return getHeatmapMatrixValues(data, viewMode)
+  }, [isStressRegime, stressData, regime, data, viewMode])
+
+  const isSignedScale = isStressRegime ? regime === 'stress_diff' : viewMode === 'change'
+  const cellFormatMode = isSignedScale ? 'change' : 'corr'
+
   const hasChangesData = useMemo(
-    () => (viewMode === 'change' ? hasAnyOffDiagonalValue(orderedTickers, activeValues) : true),
-    [viewMode, orderedTickers, activeValues]
+    () => (!isStressRegime && viewMode === 'change' ? hasAnyOffDiagonalValue(orderedTickers, activeValues) : true),
+    [isStressRegime, viewMode, orderedTickers, activeValues]
   )
 
   // Measure container width/height so cell labels hide or shrink cleanly on narrow viewports (e.g. 390px)
@@ -121,7 +174,9 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
   )
 
   const plotData = useMemo(() => {
-    if (!data || orderedTickers.length < 2) return []
+    if (orderedTickers.length < 2) return []
+    if (isStressRegime && (!stressData || !stressData.stress || !stressData.calm)) return []
+    if (!isStressRegime && !data) return []
 
     const z: (number | null)[][] = orderedTickers.map((rowTicker) =>
       orderedTickers.map((colTicker) => activeValues[rowTicker]?.[colTicker] ?? null)
@@ -129,9 +184,25 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
 
     const hoverText: string[][] = orderedTickers.map((rowTicker) =>
       orderedTickers.map((colTicker) => {
-        const rho = data.matrix[rowTicker]?.[colTicker]
-        const obs = data.observations?.[rowTicker]?.[colTicker] ?? 0
-        const delta = data.changes?.[rowTicker]?.[colTicker]
+        if (isStressRegime && stressData && stressData.stress && stressData.calm) {
+          const sVal = stressData.stress[rowTicker]?.[colTicker]
+          const cVal = stressData.calm[rowTicker]?.[colTicker]
+          const diffVal =
+            sVal !== null && sVal !== undefined && cVal !== null && cVal !== undefined
+              ? sVal - cVal
+              : null
+          const sObs = stressData.observations?.stress?.[rowTicker]?.[colTicker] ?? 0
+          const cObs = stressData.observations?.calm?.[rowTicker]?.[colTicker] ?? 0
+          const sStr = sVal !== null && sVal !== undefined ? sVal.toFixed(3) : 'n/a'
+          const cStr = cVal !== null && cVal !== undefined ? cVal.toFixed(3) : 'n/a'
+          const dStr =
+            diffVal !== null ? `${diffVal > 0 ? '+' : ''}${diffVal.toFixed(3)}` : 'n/a'
+          return `${rowTicker} × ${colTicker}<br>Stress ρ = ${sStr} (n = ${sObs})<br>Calm ρ = ${cStr} (n = ${cObs})<br>Stress − Calm = ${dStr}`
+        }
+
+        const rho = data?.matrix[rowTicker]?.[colTicker]
+        const obs = data?.observations?.[rowTicker]?.[colTicker] ?? 0
+        const delta = data?.changes?.[rowTicker]?.[colTicker]
         const rhoStr = rho !== null && rho !== undefined ? rho.toFixed(3) : 'n/a'
         const deltaStr =
           delta !== null && delta !== undefined
@@ -141,10 +212,9 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
       })
     )
 
-    const tickText =
-      viewMode === 'change'
-        ? ['≤−1', '−0.5', '0', '+0.5', '≥+1']
-        : ['-1', '-0.5', '0', '0.5', '1']
+    const tickText = isSignedScale
+      ? ['≤−1', '−0.5', '0', '+0.5', '≥+1']
+      : ['-1', '-0.5', '0', '0.5', '1']
 
     return [
       {
@@ -178,10 +248,21 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
         },
       },
     ]
-  }, [data, orderedTickers, activeValues, viewMode, tokens, containerSize.width])
+  }, [
+    isStressRegime,
+    stressData,
+    data,
+    orderedTickers,
+    activeValues,
+    isSignedScale,
+    tokens,
+    containerSize.width,
+  ])
 
   const plotLayout = useMemo(() => {
-    if (!data || orderedTickers.length < 2) return {}
+    if (orderedTickers.length < 2) return {}
+    if (isStressRegime && (!stressData || !stressData.stress || !stressData.calm)) return {}
+    if (!isStressRegime && !data) return {}
 
     const colorScale = {
       neg: tokens.corrNeg,
@@ -199,7 +280,7 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
           annotations.push({
             x: colTicker,
             y: rowTicker,
-            text: formatHeatmapCellText(val, viewMode),
+            text: formatHeatmapCellText(val, cellFormatMode),
             showarrow: false,
             font: {
               family: tokens.fontMono,
@@ -252,22 +333,26 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
         zeroline: false,
         tickangle: -35,
         side: 'bottom',
+        automargin: true,
         tickfont: { size: tickFontSize },
       },
       yaxis: {
         showgrid: false,
         zeroline: false,
         autorange: 'reversed',
+        automargin: true,
         tickfont: { size: tickFontSize },
       },
       annotations,
       shapes,
     }
   }, [
+    isStressRegime,
+    stressData,
     data,
     orderedTickers,
     activeValues,
-    viewMode,
+    cellFormatMode,
     tokens,
     labelSpec,
     selectedCoord,
@@ -276,8 +361,24 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
     containerSize.width,
   ])
 
+  const activePlaceholder = isStressRegime ? stressQuery.isPlaceholderData : isPlaceholderData
+
   const handleExportCsv = () => {
     if (orderedTickers.length < 2) return
+    const benchSlug = (stressData?.benchmark ?? stressBenchmark).replace(/[^A-Za-z0-9_-]/g, '_')
+    if (isStressRegime) {
+      const csv = buildMatrixCsv(
+        orderedTickers,
+        activeValues,
+        cellFormatMode,
+        getStressCsvCorner(regime, stressData?.benchmark ?? stressBenchmark)
+      )
+      triggerCsvDownload(
+        `marketlens-${regime}-${benchSlug}-${dateRange.start}-to-${dateRange.end}.csv`,
+        csv
+      )
+      return
+    }
     const csv = buildMatrixCsv(orderedTickers, activeValues, viewMode)
     const modeSlug = viewMode === 'change' ? 'changes' : 'correlations'
     triggerCsvDownload(
@@ -295,11 +396,11 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
     setPngError(null)
     setIsExportingPng(true)
     try {
-      const modeSlug = viewMode === 'change' ? 'changes' : 'correlations'
-      await downloadPlotPng(
-        graphDivRef.current,
-        `marketlens-${modeSlug}-${windowDays}d-${dateRange.start}-to-${dateRange.end}`
-      )
+      const benchSlug = (stressData?.benchmark ?? stressBenchmark).replace(/[^A-Za-z0-9_-]/g, '_')
+      const baseName = isStressRegime
+        ? `marketlens-${regime}-${benchSlug}-${dateRange.start}-to-${dateRange.end}`
+        : `marketlens-${viewMode === 'change' ? 'changes' : 'correlations'}-${windowDays}d-${dateRange.start}-to-${dateRange.end}`
+      await downloadPlotPng(graphDivRef.current, baseName)
     } catch (err) {
       const detail = err instanceof Error && err.message ? err.message : 'Unable to generate PNG image.'
       setPngError(detail)
@@ -331,11 +432,22 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
   }
 
   const missingTickers = isPlaceholderData ? [] : data?.missing ?? []
+  const stressExcluded = stressQuery.isPlaceholderData ? [] : stressData?.excluded ?? []
+  const hasStressMatrices = Boolean(
+    stressData && stressData.stress !== null && stressData.calm !== null
+  )
+  const canRenderPlot = isStressRegime
+    ? hasStressMatrices && orderedTickers.length >= 2
+    : orderedTickers.length >= 2
 
   let cardStatus: 'ready' | 'loading' | 'empty' | 'error' = 'ready'
   let emptyMessage = 'Add at least 2 assets to compute a correlation matrix.'
   if (selectedTickers.length < 2) {
     cardStatus = 'empty'
+  } else if (isStressRegime) {
+    // Keep cardStatus 'ready' so the benchmark selector and verbatim note remain visible
+    // alongside loading/error/reason states for stress splits.
+    cardStatus = 'ready'
   } else if (isLoading) {
     cardStatus = 'loading'
   } else if (isError) {
@@ -354,8 +466,16 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
           const b = orderedTickers[cursor.col]
           const val = activeValues[a]?.[b]
           const valLabel =
-            val !== null && val !== undefined ? formatHeatmapCellText(val, viewMode) : 'unavailable'
-          const metricName = viewMode === 'change' ? 'change versus prior window' : 'correlation'
+            val !== null && val !== undefined
+              ? formatHeatmapCellText(val, cellFormatMode)
+              : 'unavailable'
+          const metricName = isStressRegime
+            ? regime === 'stress_diff'
+              ? 'stress minus calm correlation difference'
+              : `${regime}-day correlation`
+            : viewMode === 'change'
+              ? 'change versus prior window'
+              : 'correlation'
           return a === b
             ? `${a} diagonal cell. Move to an off-diagonal cell and press Enter to inspect a pair.`
             : `${a} versus ${b}, ${metricName} ${valLabel}. Press Enter to inspect pair.`
@@ -364,22 +484,41 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
 
   const orderLabel = clustered ? 'Clustered order' : 'Selected order'
   const viewLabel = viewMode === 'change' ? 'Δ vs prior window' : 'Correlation (ρ)'
+  const activeBenchmark = stressData?.benchmark ?? stressBenchmark
+
+  const cardTitle = isStressRegime
+    ? getStressRegimeTitle(regime, activeBenchmark)
+    : viewMode === 'change'
+      ? `Correlation Shift vs Prior ${windowDays}-Day Window`
+      : `Rolling ${windowDays}-Day Correlation Matrix`
+
+  const cardSubtitle = isStressRegime
+    ? `${orderLabel} · ${dateRange.start} to ${dateRange.end}${canRenderPlot && !labelSpec.showLabels ? ' · hover cells for values' : ''}`
+    : orderedTickers.length >= 2
+      ? `${orderLabel} · ${viewLabel} · ${dateRange.start} to ${dateRange.end}${!labelSpec.showLabels ? ' · hover cells for values' : ''}`
+      : undefined
 
   return (
     <Card
-      title={
-        viewMode === 'change'
-          ? `Correlation Shift vs Prior ${windowDays}-Day Window`
-          : `Rolling ${windowDays}-Day Correlation Matrix`
-      }
-      subtitle={
-        orderedTickers.length >= 2
-          ? `${orderLabel} · ${viewLabel} · ${dateRange.start} to ${dateRange.end}${!labelSpec.showLabels ? ' · hover cells for values' : ''}`
-          : undefined
-      }
+      title={cardTitle}
+      subtitle={cardSubtitle}
       actions={
-        cardStatus === 'ready' ? (
+        selectedTickers.length >= 2 && (cardStatus === 'ready' || isStressRegime) ? (
           <div className="heatmap-toolbar" role="toolbar" aria-label="Heatmap display and export controls">
+            <div className="segmented" role="group" aria-label="Correlation regime">
+              {REGIME_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className="segmented-btn"
+                  aria-pressed={regime === opt.id}
+                  onClick={() => setRegime(opt.id)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
             <div className="segmented" role="group" aria-label="Matrix axis order">
               <button
                 type="button"
@@ -399,30 +538,32 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
               </button>
             </div>
 
-            <div className="segmented" role="group" aria-label="Heatmap value view">
-              <button
-                type="button"
-                className="segmented-btn"
-                aria-pressed={viewMode === 'corr'}
-                onClick={() => setViewMode('corr')}
-              >
-                ρ
-              </button>
-              <button
-                type="button"
-                className="segmented-btn"
-                aria-pressed={viewMode === 'change'}
-                onClick={() => setViewMode('change')}
-              >
-                Δ Prior
-              </button>
-            </div>
+            {!isStressRegime && (
+              <div className="segmented" role="group" aria-label="Heatmap value view">
+                <button
+                  type="button"
+                  className="segmented-btn"
+                  aria-pressed={viewMode === 'corr'}
+                  onClick={() => setViewMode('corr')}
+                >
+                  ρ
+                </button>
+                <button
+                  type="button"
+                  className="segmented-btn"
+                  aria-pressed={viewMode === 'change'}
+                  onClick={() => setViewMode('change')}
+                >
+                  Δ Prior
+                </button>
+              </div>
+            )}
 
             <button
               type="button"
               className="btn btn-sm"
               onClick={handleExportCsv}
-              disabled={isPlaceholderData}
+              disabled={activePlaceholder || !canRenderPlot}
               aria-label="Export matrix as CSV"
             >
               CSV
@@ -430,7 +571,7 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
             <button
               type="button"
               className="btn btn-sm"
-              disabled={isExportingPng || isPlaceholderData}
+              disabled={isExportingPng || activePlaceholder || !canRenderPlot}
               onClick={() => void handleExportPng()}
               aria-label="Export heatmap as PNG image"
             >
@@ -444,7 +585,7 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
       emptyMessage={emptyMessage}
       errorMessage={error instanceof Error ? error.message : 'Failed to load correlation matrix.'}
       onRetry={() => void refetch()}
-      updating={isPlaceholderData}
+      updating={activePlaceholder}
     >
       {pngError && (
         <div className="notice-banner notice-banner--error" role="alert">
@@ -461,7 +602,48 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
         </div>
       )}
 
-      {missingTickers.length > 0 && (
+      {isStressRegime && (
+        <div className="stress-control-bar">
+          <span className="pair-field">
+            <label htmlFor={benchmarkSelectId} className="control-label">
+              Benchmark
+            </label>
+            <select
+              id={benchmarkSelectId}
+              className="select-input"
+              value={stressBenchmark}
+              onChange={(e) => setStressBenchmark(e.target.value)}
+            >
+              {benchmarkOptions.selected.length > 0 && (
+                <optgroup label="Selected basket">
+                  {benchmarkOptions.selected.map((ticker) => (
+                    <option key={ticker} value={ticker}>
+                      {ticker}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {benchmarkOptions.common.length > 0 && (
+                <optgroup label="Common benchmarks">
+                  {benchmarkOptions.common.map((ticker) => (
+                    <option key={ticker} value={ticker}>
+                      {ticker}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+          </span>
+
+          {stressData && (!stressData.reason || stressData.reason === 'too_few_stress_days') && (
+            <span className="stress-definition mono">
+              {formatStressDefinition(stressData)}
+            </span>
+          )}
+        </div>
+      )}
+
+      {!isStressRegime && missingTickers.length > 0 && (
         <div className="notice-banner" role="status">
           <span className="notice-banner-tag">Missing</span>
           <span>
@@ -472,7 +654,24 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
         </div>
       )}
 
-      {viewMode === 'change' && !hasChangesData && (
+      {isStressRegime && stressExcluded.length > 0 && (
+        <div className="notice-banner" role="status">
+          <span className="notice-banner-tag">Excluded</span>
+          <span className="notice-banner-text">
+            Omitted from daily stress/calm split:{' '}
+            {stressExcluded.map((item, idx) => (
+              <React.Fragment key={item.ticker}>
+                {idx > 0 ? ', ' : ''}
+                <span className="mono">{item.ticker}</span> (
+                {formatStressExclusionReason(item.reason)})
+              </React.Fragment>
+            ))}
+            .
+          </span>
+        </div>
+      )}
+
+      {!isStressRegime && viewMode === 'change' && !hasChangesData && (
         <div className="notice-banner" role="status">
           <span className="notice-banner-tag">Prior Window</span>
           <span>
@@ -482,105 +681,152 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
         </div>
       )}
 
-      <div
-        ref={containerRef}
-        className="heatmap-interactive"
-        tabIndex={0}
-        role="application"
-        aria-label="Correlation matrix heatmap. Use arrow keys to navigate cells and press Enter to select a pair."
-        onFocus={() => setHasKeyboardFocus(true)}
-        onBlur={() => setHasKeyboardFocus(false)}
-        onKeyDown={handleHeatmapKeyDown}
-      >
-        <Plot
-          data={plotData}
-          layout={plotLayout}
-          className="ml-plot-wrap--heatmap"
-          onGraphDiv={handleGraphDiv}
-          revision={`${orderedTickers.join(',')}-${viewMode}-${clustered}-${focusPair?.a ?? ''}-${focusPair?.b ?? ''}-${labelSpec.showLabels}-${labelSpec.fontSize}-${hasKeyboardFocus ? `${cursor?.row},${cursor?.col}` : ''}`}
-          onClick={(event) => {
-            const pt = (event as { points?: Array<{ x?: unknown; y?: unknown }> })?.points?.[0]
-            if (
-              pt &&
-              typeof pt.x === 'string' &&
-              typeof pt.y === 'string' &&
-              pt.x !== pt.y
-            ) {
-              selectPair({ a: pt.y, b: pt.x })
-            }
-          }}
-        />
-      </div>
+      {isStressRegime && stressQuery.isLoading ? (
+        <div className="card-state" role="status" aria-live="polite">
+          <span className="spinner spinner--lg" aria-hidden="true" />
+          <span>Computing stress and calm correlation matrices…</span>
+        </div>
+      ) : isStressRegime && stressQuery.isError ? (
+        <div className="card-state card-state--error" role="alert">
+          <span className="card-state-badge">
+            <span className="status-dot status-dot--critical" aria-hidden="true" />
+            Error
+          </span>
+          <span>
+            {stressQuery.error instanceof Error
+              ? stressQuery.error.message
+              : 'Failed to load stress correlations.'}
+          </span>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => void stressQuery.refetch()}
+          >
+            Retry
+          </button>
+        </div>
+      ) : isStressRegime && stressData && (!hasStressMatrices || stressData.reason) ? (
+        <div className="card-state" role="status">
+          <span>
+            {formatStressReason(stressData.reason, stressData.benchmark, stressData.n_stress)}
+          </span>
+        </div>
+      ) : isStressRegime && orderedTickers.length < 2 ? (
+        <div className="card-state" role="status">
+          <span>
+            Fewer than 2 daily assets remain for stress/calm correlations in this date range.
+          </span>
+        </div>
+      ) : (
+        <div
+          ref={containerRef}
+          className="heatmap-interactive"
+          tabIndex={0}
+          role="application"
+          aria-label="Correlation matrix heatmap. Use arrow keys to navigate cells and press Enter to select a pair."
+          onFocus={() => setHasKeyboardFocus(true)}
+          onBlur={() => setHasKeyboardFocus(false)}
+          onKeyDown={handleHeatmapKeyDown}
+        >
+          <Plot
+            data={plotData}
+            layout={plotLayout}
+            className="ml-plot-wrap--heatmap"
+            onGraphDiv={handleGraphDiv}
+            revision={`${orderedTickers.join(',')}-${regime}-${activeBenchmark}-${viewMode}-${clustered}-${focusPair?.a ?? ''}-${focusPair?.b ?? ''}-${labelSpec.showLabels}-${labelSpec.fontSize}-${hasKeyboardFocus ? `${cursor?.row},${cursor?.col}` : ''}`}
+            onClick={(event) => {
+              const pt = (event as { points?: Array<{ x?: unknown; y?: unknown }> })?.points?.[0]
+              if (
+                pt &&
+                typeof pt.x === 'string' &&
+                typeof pt.y === 'string' &&
+                pt.x !== pt.y
+              ) {
+                selectPair({ a: pt.y, b: pt.x })
+              }
+            }}
+          />
+        </div>
+      )}
+
+      {isStressRegime && stressData?.note && (
+        <div className="stress-note-banner" role="note">
+          <span className="stress-note-label">Method note</span>
+          <span className="stress-note-text">{stressData.note}</span>
+        </div>
+      )}
 
       <span className="sr-only" aria-live="polite">
         {cursorAnnouncement}
       </span>
 
-      <div className="heatmap-footer">
-        <span>Click any cell or focus matrix and use arrow keys + Enter.</span>
-        <div className="pair-picker">
-          <span className="pair-field">
-            <label htmlFor={selectAId} className="control-label">
-              Pair A
-            </label>
-            <select
-              id={selectAId}
-              className="select-input"
-              value={focusPair?.a ?? ''}
-              onChange={(e) => {
-                const nextA = e.target.value
-                const fallbackB =
-                  focusPair?.b && focusPair.b !== nextA
-                    ? focusPair.b
-                    : orderedTickers.find((t) => t !== nextA) ?? ''
-                handleSelectPairDropdown(nextA, fallbackB)
-              }}
-            >
-              <option value="">Select…</option>
-              {orderedTickers.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-          </span>
+      {canRenderPlot && (
+        <div className="heatmap-footer">
+          <span>Click any cell or focus matrix and use arrow keys + Enter.</span>
+          <div className="pair-picker">
+            <span className="pair-field">
+              <label htmlFor={selectAId} className="control-label">
+                Pair A
+              </label>
+              <select
+                id={selectAId}
+                className="select-input"
+                value={focusPair?.a ?? ''}
+                onChange={(e) => {
+                  const nextA = e.target.value
+                  const fallbackB =
+                    focusPair?.b && focusPair.b !== nextA
+                      ? focusPair.b
+                      : orderedTickers.find((t) => t !== nextA) ?? ''
+                  handleSelectPairDropdown(nextA, fallbackB)
+                }}
+              >
+                <option value="">Select…</option>
+                {orderedTickers.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </span>
 
-          <span className="pair-field">
-            <label htmlFor={selectBId} className="control-label">
-              Pair B
-            </label>
-            <select
-              id={selectBId}
-              className="select-input"
-              value={focusPair?.b ?? ''}
-              onChange={(e) => {
-                const nextB = e.target.value
-                const fallbackA =
-                  focusPair?.a && focusPair.a !== nextB
-                    ? focusPair.a
-                    : orderedTickers.find((t) => t !== nextB) ?? ''
-                handleSelectPairDropdown(fallbackA, nextB)
-              }}
-            >
-              <option value="">Select…</option>
-              {orderedTickers.map((t) => (
-                <option key={t} value={t} disabled={t === focusPair?.a}>
-                  {t}
-                </option>
-              ))}
-            </select>
-          </span>
+            <span className="pair-field">
+              <label htmlFor={selectBId} className="control-label">
+                Pair B
+              </label>
+              <select
+                id={selectBId}
+                className="select-input"
+                value={focusPair?.b ?? ''}
+                onChange={(e) => {
+                  const nextB = e.target.value
+                  const fallbackA =
+                    focusPair?.a && focusPair.a !== nextB
+                      ? focusPair.a
+                      : orderedTickers.find((t) => t !== nextB) ?? ''
+                  handleSelectPairDropdown(fallbackA, nextB)
+                }}
+              >
+                <option value="">Select…</option>
+                {orderedTickers.map((t) => (
+                  <option key={t} value={t} disabled={t === focusPair?.a}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </span>
 
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={!focusPair}
-            onClick={() => focusPair && selectPair(focusPair)}
-          >
-            Open pair
-          </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={!focusPair}
+              onClick={() => focusPair && selectPair(focusPair)}
+            >
+              Open pair
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </Card>
   )
 }

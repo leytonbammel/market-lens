@@ -9,11 +9,13 @@ import {
   todayIso,
 } from '../utils/dates.ts'
 import type { HeatmapViewMode } from '../utils/heatmap.ts'
+import { roundWeight } from '../utils/portfolio.ts'
 import { getKnownTickerName, MAX_TICKERS, PresetAsset, sanitizeTickers, TICKER_RE } from '../utils/presets.ts'
+import type { HeatmapRegime } from '../utils/stress.ts'
 import { FocusPair, parseUrlState } from '../utils/urlState.ts'
 import { DashboardView, DEFAULT_VIEW, isDashboardView } from '../utils/views.ts'
 
-export type { FocusPair, DateRange, DatePreset, DatePresetMode, DashboardView }
+export type { FocusPair, DateRange, DatePreset, DatePresetMode, DashboardView, HeatmapRegime }
 
 export type ThemeMode = 'system' | 'dark' | 'light'
 
@@ -26,11 +28,14 @@ interface PersistedSlice {
   focusPair: FocusPair | null
   activeView: DashboardView
   themeMode: ThemeMode
+  portfolioWeights: Record<string, number>
 }
 
 export interface MarketStore extends PersistedSlice {
   heatmapClustered: boolean
   heatmapViewMode: HeatmapViewMode
+  heatmapRegime: HeatmapRegime
+  stressBenchmark: string
   scannerMaxLag: number
   scannerShowNonSignificant: boolean
 
@@ -51,8 +56,13 @@ export interface MarketStore extends PersistedSlice {
   setActiveView: (view: DashboardView) => void
   setThemeMode: (mode: ThemeMode) => void
 
+  setPortfolioWeights: (weights: Record<string, number>) => void
+  resetPortfolioWeights: () => void
+
   setHeatmapClustered: (clustered: boolean) => void
   setHeatmapViewMode: (mode: HeatmapViewMode) => void
+  setHeatmapRegime: (regime: HeatmapRegime) => void
+  setStressBenchmark: (benchmark: string) => void
   setScannerMaxLag: (maxLag: number) => void
   setScannerShowNonSignificant: (show: boolean) => void
 }
@@ -79,6 +89,22 @@ function isPairSelected(pair: FocusPair, tickers: string[]): boolean {
   return tickers.includes(pair.a) && tickers.includes(pair.b)
 }
 
+function sanitizeWeightsMap(
+  raw: unknown,
+  tickers: readonly string[]
+): Record<string, number> {
+  if (!raw || typeof raw !== 'object') return {}
+  const allowed = new Set(tickers)
+  const clean: Record<string, number> = {}
+  for (const [ticker, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!allowed.has(ticker)) continue
+    if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+      clean[ticker] = roundWeight(val, 4)
+    }
+  }
+  return clean
+}
+
 function applyUrlOverrides(base: PersistedSlice): PersistedSlice {
   if (typeof window === 'undefined') return base
   const parsed = parseUrlState(window.location.search, todayIso())
@@ -90,6 +116,20 @@ function applyUrlOverrides(base: PersistedSlice): PersistedSlice {
   let focusPair = parsed.focusPair !== undefined ? parsed.focusPair : base.focusPair
   if (focusPair && !isPairSelected(focusPair, selectedTickers)) focusPair = null
 
+  let portfolioWeights = sanitizeWeightsMap(base.portfolioWeights, selectedTickers)
+  if (parsed.portfolioWeights !== undefined) {
+    portfolioWeights = sanitizeWeightsMap(parsed.portfolioWeights, selectedTickers)
+  } else if (
+    parsed.portfolioWeightsList &&
+    parsed.portfolioWeightsList.length === selectedTickers.length
+  ) {
+    const mapped: Record<string, number> = {}
+    for (let i = 0; i < selectedTickers.length; i += 1) {
+      mapped[selectedTickers[i]] = parsed.portfolioWeightsList[i]
+    }
+    portfolioWeights = mapped
+  }
+
   return {
     ...base,
     selectedTickers,
@@ -99,6 +139,7 @@ function applyUrlOverrides(base: PersistedSlice): PersistedSlice {
     window: parsed.window ?? base.window,
     focusPair,
     activeView: parsed.activeView ?? base.activeView,
+    portfolioWeights,
   }
 }
 
@@ -111,6 +152,7 @@ const initialPersisted: PersistedSlice = applyUrlOverrides({
   focusPair: null,
   activeView: DEFAULT_VIEW,
   themeMode: 'system',
+  portfolioWeights: {},
 })
 
 export const useMarketStore = create<MarketStore>()(
@@ -119,6 +161,8 @@ export const useMarketStore = create<MarketStore>()(
       ...initialPersisted,
       heatmapClustered: true,
       heatmapViewMode: 'corr',
+      heatmapRegime: 'all',
+      stressBenchmark: 'SPY',
       scannerMaxLag: 10,
       scannerShowNonSignificant: false,
 
@@ -139,9 +183,11 @@ export const useMarketStore = create<MarketStore>()(
       removeTicker: (ticker) =>
         set((state) => {
           const { [ticker]: _removed, ...remainingNames } = state.tickerNames
+          const { [ticker]: _removedWeight, ...remainingWeights } = state.portfolioWeights
           return {
             selectedTickers: state.selectedTickers.filter((t) => t !== ticker),
             tickerNames: remainingNames,
+            portfolioWeights: remainingWeights,
             focusPair:
               state.focusPair?.a === ticker || state.focusPair?.b === ticker
                 ? null
@@ -164,6 +210,7 @@ export const useMarketStore = create<MarketStore>()(
           return {
             selectedTickers: uniqueTickers,
             tickerNames: names,
+            portfolioWeights: {},
             focusPair: null,
           }
         }),
@@ -172,6 +219,7 @@ export const useMarketStore = create<MarketStore>()(
         set({
           selectedTickers: [],
           tickerNames: {},
+          portfolioWeights: {},
           focusPair: null,
         }),
 
@@ -219,8 +267,21 @@ export const useMarketStore = create<MarketStore>()(
 
       setThemeMode: (themeMode) => set({ themeMode }),
 
+      setPortfolioWeights: (weights) =>
+        set((state) => ({
+          portfolioWeights: sanitizeWeightsMap(weights, state.selectedTickers),
+        })),
+
+      resetPortfolioWeights: () => set({ portfolioWeights: {} }),
+
       setHeatmapClustered: (heatmapClustered) => set({ heatmapClustered }),
       setHeatmapViewMode: (heatmapViewMode) => set({ heatmapViewMode }),
+      setHeatmapRegime: (heatmapRegime) => set({ heatmapRegime }),
+      setStressBenchmark: (benchmark) => {
+        const clean = benchmark.trim()
+        if (!clean || !TICKER_RE.test(clean)) return
+        set({ stressBenchmark: clean })
+      },
       setScannerMaxLag: (scannerMaxLag) => set({ scannerMaxLag }),
       setScannerShowNonSignificant: (scannerShowNonSignificant) =>
         set({ scannerShowNonSignificant }),
@@ -236,13 +297,15 @@ export const useMarketStore = create<MarketStore>()(
         focusPair: state.focusPair,
         activeView: state.activeView,
         themeMode: state.themeMode,
+        portfolioWeights: state.portfolioWeights,
       }),
       merge: (persistedState, currentState) => {
         const persisted = (persistedState ?? {}) as Partial<PersistedSlice>
+        const selectedTickers = Array.isArray(persisted.selectedTickers)
+          ? sanitizeTickers(persisted.selectedTickers)
+          : currentState.selectedTickers
         const combined: PersistedSlice = {
-          selectedTickers: Array.isArray(persisted.selectedTickers)
-            ? sanitizeTickers(persisted.selectedTickers)
-            : currentState.selectedTickers,
+          selectedTickers,
           tickerNames:
             persisted.tickerNames && typeof persisted.tickerNames === 'object'
               ? persisted.tickerNames
@@ -255,6 +318,7 @@ export const useMarketStore = create<MarketStore>()(
             ? persisted.activeView
             : currentState.activeView,
           themeMode: persisted.themeMode ?? currentState.themeMode,
+          portfolioWeights: sanitizeWeightsMap(persisted.portfolioWeights, selectedTickers),
         }
         if (combined.focusPair && !isPairSelected(combined.focusPair, combined.selectedTickers)) {
           combined.focusPair = null

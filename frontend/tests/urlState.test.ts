@@ -132,4 +132,45 @@ describe('urlState utilities', () => {
     expect(reparsed.activeView).toBe('pair')
     expect(reparsed.focusPair).toEqual({ a: 'SPY', b: 'GLD' })
   })
+
+  it('parses, validates, and round-trips portfolio view and w_p= weights parameter', () => {
+    const qs = serializeUrlState({
+      selectedTickers: ['SPY', 'GLD', 'TLT'],
+      datePreset: '2Y',
+      dateRange: { start: '2024-12-23', end: '2026-12-23' },
+      window: 90,
+      focusPair: null,
+      activeView: 'portfolio',
+      portfolioWeights: { SPY: 60, GLD: 25, TLT: 15 },
+    })
+    expect(qs).toBe('?t=SPY,GLD,TLT&range=2Y&w=90&view=portfolio&w_p=60,25,15')
+
+    const parsed = parseUrlState(qs, '2026-12-23')
+    expect(parsed.activeView).toBe('portfolio')
+    expect(parsed.portfolioWeights).toEqual({ SPY: 60, GLD: 25, TLT: 15 })
+
+    // Mismatched or invalid w_p falls back to empty (equal weights)
+    const mismatched = parseUrlState('?t=SPY,GLD&w_p=50,30,20', '2026-12-23')
+    expect(mismatched.portfolioWeights).toEqual({})
+
+    const invalidWp = parseUrlState('?t=SPY,GLD&w_p=-10,50', '2026-12-23')
+    expect(invalidWp.portfolioWeights).toEqual({})
+
+    // w_p without t= is returned as portfolioWeightsList for store alignment
+    const weightsOnly = parseUrlState('?w_p=70,30&view=portfolio', '2026-12-23')
+    expect(weightsOnly.hasParams).toBe(true)
+    expect(weightsOnly.portfolioWeightsList).toEqual([70, 30])
+
+    // Default equal weights ({}) omit w_p=
+    const noWeightsQs = serializeUrlState({
+      selectedTickers: ['SPY', 'GLD'],
+      datePreset: '2Y',
+      dateRange: { start: '2024-12-23', end: '2026-12-23' },
+      window: 90,
+      focusPair: null,
+      activeView: 'portfolio',
+      portfolioWeights: {},
+    })
+    expect(noWeightsQs).toBe('?t=SPY,GLD&range=2Y&w=90&view=portfolio')
+  })
 })

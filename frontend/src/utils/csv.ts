@@ -33,9 +33,11 @@ export function serializeCsvRows(rows: Array<Array<string | number | null | unde
 export function buildMatrixCsv(
   tickers: string[],
   values: Record<string, Record<string, number | null>>,
-  mode: HeatmapViewMode = 'corr'
+  mode: HeatmapViewMode = 'corr',
+  customCorner?: string
 ): string {
-  const corner = mode === 'change' ? 'Ticker (Delta vs Prior)' : 'Ticker (Correlation)'
+  const corner =
+    customCorner ?? (mode === 'change' ? 'Ticker (Delta vs Prior)' : 'Ticker (Correlation)')
   const header: Array<string | number | null> = [corner, ...tickers]
   const rows: Array<Array<string | number | null>> = [header]
 

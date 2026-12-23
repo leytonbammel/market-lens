@@ -14,6 +14,7 @@ import PairChart from '../components/PairChart.tsx'
 import PairScatterCard from '../components/PairScatterCard.tsx'
 import PairSelectorBar from '../components/PairSelectorBar.tsx'
 import PerformanceCard from '../components/PerformanceCard.tsx'
+import PortfolioView from '../components/PortfolioView.tsx'
 import PresetsMenu from '../components/PresetsMenu.tsx'
 import RollingPairCard from '../components/RollingPairCard.tsx'
 import ShortcutsHelpModal from '../components/ShortcutsHelpModal.tsx'
@@ -160,6 +161,12 @@ export default function Dashboard() {
       if (action === 'view-stats') {
         event.preventDefault()
         setActiveView('stats')
+        return
+      }
+
+      if (action === 'view-portfolio') {
+        event.preventDefault()
+        setActiveView('portfolio')
       }
     }
 
@@ -284,6 +291,14 @@ export default function Dashboard() {
       return (
         <div className="workspace-stack">
           <LeadLagScannerCard />
+        </div>
+      )
+    }
+
+    if (activeView === 'portfolio') {
+      return (
+        <div className="workspace-stack">
+          <PortfolioView />
         </div>
       )
     }
