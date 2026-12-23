@@ -78,4 +78,26 @@ describe('urlState utilities', () => {
     expect(parsed.window).toBeUndefined()
     expect(parsed.focusPair).toBeNull()
   })
+
+  it('round-trips tickers containing an ampersand', () => {
+    const qs = serializeUrlState({
+      selectedTickers: ['M&M.NS', 'SPY'],
+      datePreset: '1Y',
+      dateRange: { start: '2025-12-23', end: '2026-12-23' },
+      window: 90,
+      focusPair: { a: 'M&M.NS', b: 'SPY' },
+    })
+    const parsed = parseUrlState(qs, '2026-12-23')
+    expect(parsed.selectedTickers).toEqual(['M&M.NS', 'SPY'])
+    expect(parsed.focusPair).toEqual({ a: 'M&M.NS', b: 'SPY' })
+  })
+
+  it('caps a future end date at today and ignores unusable ranges', () => {
+    const range = (start: string, end: string) =>
+      parseUrlState(`?t=SPY&start=${start}&end=${end}`, '2026-12-23').customDateRange
+    expect(range('2024-01-01', '9999-12-31')).toEqual({ start: '2024-01-01', end: '2026-12-23' })
+    expect(range('0001-01-01', '2024-01-01')).toBeUndefined()
+    expect(range('2027-01-01', '2028-01-01')).toBeUndefined()
+    expect(range('2024-02-31', '2024-03-01')).toBeUndefined()
+  })
 })

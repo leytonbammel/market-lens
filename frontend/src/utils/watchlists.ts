@@ -1,4 +1,4 @@
-import { getKnownTickerName, MAX_TICKERS } from './presets.ts'
+import { getKnownTickerName, sanitizeTickers } from './presets.ts'
 import type { PresetAsset } from './presets.ts'
 
 export const WATCHLISTS_STORAGE_KEY = 'marketlens-watchlists-v1'
@@ -40,15 +40,7 @@ export function parseWatchlists(raw: string | null | undefined): SavedWatchlist[
       const name = typeof rec.name === 'string' ? normalizeWatchlistName(rec.name) : ''
       if (!id || !name || !Array.isArray(rec.tickers)) continue
 
-      const tickers: string[] = []
-      for (const t of rec.tickers) {
-        if (typeof t !== 'string') continue
-        const clean = t.trim()
-        if (clean && !tickers.includes(clean)) {
-          tickers.push(clean)
-        }
-        if (tickers.length >= MAX_TICKERS) break
-      }
+      const tickers = sanitizeTickers(rec.tickers)
       if (tickers.length === 0) continue
 
       const rawNames =
@@ -85,9 +77,7 @@ export function upsertWatchlist(
   nowIso = new Date().toISOString()
 ): SavedWatchlist[] {
   const name = normalizeWatchlistName(rawName)
-  const cleanTickers = Array.from(
-    new Set(tickers.map((t) => t.trim()).filter(Boolean))
-  ).slice(0, MAX_TICKERS)
+  const cleanTickers = sanitizeTickers(tickers)
   if (!name || cleanTickers.length === 0) return existing
 
   const cleanNames: Record<string, string> = {}

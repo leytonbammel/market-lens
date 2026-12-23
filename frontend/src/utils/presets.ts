@@ -11,8 +11,21 @@ export interface ThemedPreset {
   assets: PresetAsset[]
 }
 
-export const TICKER_RE = /^(FRED:)?[A-Za-z0-9.\-=^]{1,20}$/
+// Keep in sync with TICKER_RE in backend/routers/params.py.
+export const TICKER_RE = /^(FRED:)?[A-Za-z0-9.\-=^&_]{1,20}$/
 export const MAX_TICKERS = 25
+
+/** Valid, trimmed, unique tickers up to the limit; the API rejects a whole batch otherwise. */
+export function sanitizeTickers(raw: readonly unknown[]): string[] {
+  const out: string[] = []
+  for (const item of raw) {
+    const clean = typeof item === 'string' ? item.trim() : ''
+    if (!TICKER_RE.test(clean) || out.includes(clean)) continue
+    out.push(clean)
+    if (out.length >= MAX_TICKERS) break
+  }
+  return out
+}
 
 export const FRED_SERIES: PresetAsset[] = [
   { ticker: 'FRED:DGS10', name: '10-Year Treasury Yield', type: 'macro' },

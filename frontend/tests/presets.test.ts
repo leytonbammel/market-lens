@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FRED_SERIES, THEMED_PRESETS, TICKER_RE } from '../src/utils/presets.ts'
+import { FRED_SERIES, sanitizeTickers, THEMED_PRESETS, TICKER_RE } from '../src/utils/presets.ts'
 
 describe('presets and FRED catalogue', () => {
   it('matches the 5 required themed presets and exact tickers', () => {
@@ -21,5 +21,12 @@ describe('presets and FRED catalogue', () => {
     ]) {
       expect(item.ticker).toMatch(TICKER_RE)
     }
+  })
+
+  it('keeps every loadable ticker and drops malformed ones, repeats and overflow', () => {
+    expect(
+      sanitizeTickers(['M&M.NS', ' ^GSPC ', 'NIFTY_FIN_SERVICE.NS', 'A B', 'SPY/x', '', 7, 'M&M.NS'])
+    ).toEqual(['M&M.NS', '^GSPC', 'NIFTY_FIN_SERVICE.NS'])
+    expect(sanitizeTickers(Array.from({ length: 40 }, (_, i) => `T${i}`))).toHaveLength(25)
   })
 })

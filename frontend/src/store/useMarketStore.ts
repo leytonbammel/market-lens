@@ -8,7 +8,7 @@ import {
   resolvePresetRange,
   todayIso,
 } from '../utils/dates.ts'
-import { getKnownTickerName, MAX_TICKERS, PresetAsset } from '../utils/presets.ts'
+import { getKnownTickerName, MAX_TICKERS, PresetAsset, sanitizeTickers, TICKER_RE } from '../utils/presets.ts'
 import { FocusPair, parseUrlState } from '../utils/urlState.ts'
 
 export type { FocusPair, DateRange, DatePreset, DatePresetMode }
@@ -60,6 +60,10 @@ function enrichNames(
   return next
 }
 
+function isPairSelected(pair: FocusPair, tickers: string[]): boolean {
+  return tickers.includes(pair.a) && tickers.includes(pair.b)
+}
+
 function applyUrlOverrides(base: PersistedSlice): PersistedSlice {
   if (typeof window === 'undefined') return base
   const parsed = parseUrlState(window.location.search, todayIso())
@@ -69,12 +73,7 @@ function applyUrlOverrides(base: PersistedSlice): PersistedSlice {
   const tickerNames = enrichNames(selectedTickers, base.tickerNames)
 
   let focusPair = parsed.focusPair !== undefined ? parsed.focusPair : base.focusPair
-  if (
-    focusPair &&
-    (!selectedTickers.includes(focusPair.a) || !selectedTickers.includes(focusPair.b))
-  ) {
-    focusPair = null
-  }
+  if (focusPair && !isPairSelected(focusPair, selectedTickers)) focusPair = null
 
   return {
     ...base,
@@ -105,7 +104,7 @@ export const useMarketStore = create<MarketStore>()(
       addTicker: (ticker, name) =>
         set((state) => {
           const clean = ticker.trim()
-          if (!clean || state.selectedTickers.includes(clean)) return state
+          if (!TICKER_RE.test(clean) || state.selectedTickers.includes(clean)) return state
           if (state.selectedTickers.length >= MAX_TICKERS) return state
           const resolvedName = name ?? getKnownTickerName(clean)
           return {
@@ -135,7 +134,7 @@ export const useMarketStore = create<MarketStore>()(
           const names: Record<string, string> = {}
           for (const item of assets) {
             const clean = item.ticker.trim()
-            if (!clean || uniqueTickers.includes(clean)) continue
+            if (!TICKER_RE.test(clean) || uniqueTickers.includes(clean)) continue
             uniqueTickers.push(clean)
             const resolvedName = item.name || getKnownTickerName(clean)
             if (resolvedName) names[clean] = resolvedName
@@ -169,7 +168,11 @@ export const useMarketStore = create<MarketStore>()(
 
       setWindow: (window) => set({ window }),
 
-      setFocusPair: (focusPair) => set({ focusPair }),
+      // A card may still show the previous basket while the new one loads.
+      setFocusPair: (focusPair) =>
+        set((state) =>
+          focusPair && !isPairSelected(focusPair, state.selectedTickers) ? state : { focusPair }
+        ),
 
       swapFocusPair: () =>
         set((state) =>
@@ -195,7 +198,7 @@ export const useMarketStore = create<MarketStore>()(
         const persisted = (persistedState ?? {}) as Partial<PersistedSlice>
         const combined: PersistedSlice = {
           selectedTickers: Array.isArray(persisted.selectedTickers)
-            ? persisted.selectedTickers.slice(0, MAX_TICKERS)
+            ? sanitizeTickers(persisted.selectedTickers)
             : currentState.selectedTickers,
           tickerNames:
             persisted.tickerNames && typeof persisted.tickerNames === 'object'
@@ -206,6 +209,9 @@ export const useMarketStore = create<MarketStore>()(
           window: typeof persisted.window === 'number' ? persisted.window : currentState.window,
           focusPair: persisted.focusPair ?? currentState.focusPair,
           themeMode: persisted.themeMode ?? currentState.themeMode,
+        }
+        if (combined.focusPair && !isPairSelected(combined.focusPair, combined.selectedTickers)) {
+          combined.focusPair = null
         }
         const resolved = applyUrlOverrides(combined)
         return {

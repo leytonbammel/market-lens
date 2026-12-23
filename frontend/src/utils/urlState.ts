@@ -1,11 +1,11 @@
 import type { DatePreset, DatePresetMode, DateRange } from './dates.ts'
 import {
   DATE_PRESETS,
-  isValidIsoDate,
+  normalizeCustomRange,
   resolvePresetRange,
   todayIso,
 } from './dates.ts'
-import { MAX_TICKERS, TICKER_RE } from './presets.ts'
+import { sanitizeTickers, TICKER_RE } from './presets.ts'
 
 export interface FocusPair {
   a: string
@@ -36,19 +36,6 @@ function isDatePreset(value: string): value is DatePreset {
   return (DATE_PRESETS as readonly string[]).includes(value)
 }
 
-function parseTickerList(raw: string): string[] {
-  const unique: string[] = []
-  for (const part of raw.split(',')) {
-    const trimmed = part.trim()
-    if (!trimmed || !TICKER_RE.test(trimmed)) continue
-    if (!unique.includes(trimmed)) {
-      unique.push(trimmed)
-      if (unique.length >= MAX_TICKERS) break
-    }
-  }
-  return unique
-}
-
 export function parseUrlState(search: string, today: string = todayIso()): ParsedUrlState {
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search)
   const result: ParsedUrlState = { hasParams: false }
@@ -56,7 +43,7 @@ export function parseUrlState(search: string, today: string = todayIso()): Parse
   const rawTickers = params.get('t')
   if (rawTickers !== null) {
     result.hasParams = true
-    result.selectedTickers = parseTickerList(rawTickers)
+    result.selectedTickers = sanitizeTickers(rawTickers.split(','))
   }
 
   // Prefer relative `range=1Y` preset over absolute `start`/`end` when present and valid.
@@ -67,16 +54,13 @@ export function parseUrlState(search: string, today: string = todayIso()): Parse
     result.hasParams = true
     result.datePreset = rawRange
     result.customDateRange = resolvePresetRange(rawRange, today)
-  } else if (
-    rawStart &&
-    rawEnd &&
-    isValidIsoDate(rawStart) &&
-    isValidIsoDate(rawEnd) &&
-    rawStart <= rawEnd
-  ) {
-    result.hasParams = true
-    result.datePreset = 'custom'
-    result.customDateRange = { start: rawStart, end: rawEnd }
+  } else if (rawStart && rawEnd) {
+    const custom = normalizeCustomRange(rawStart, rawEnd, today)
+    if (custom) {
+      result.hasParams = true
+      result.datePreset = 'custom'
+      result.customDateRange = custom
+    }
   }
 
   const rawWindow = params.get('w')

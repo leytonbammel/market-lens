@@ -1,6 +1,8 @@
-import React, { useEffect, useId, useState } from 'react'
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import { DATE_PRESETS, isCommitableDateRange, todayIso } from '../utils/dates.ts'
+
+const COMMIT_DELAY_MS = 500
 
 export default function DateRangePicker() {
   const datePreset = useMarketStore((s) => s.datePreset)
@@ -15,12 +17,19 @@ export default function DateRangePicker() {
   const endId = useId()
   const today = todayIso()
 
+  // Typing or spinning a date fires a change per step; only the settled value is loaded.
+  const commitTimer = useRef<number | undefined>(undefined)
+  const cancelCommit = useCallback(() => window.clearTimeout(commitTimer.current), [])
+  useEffect(() => cancelCommit, [cancelCommit])
+
   useEffect(() => {
+    cancelCommit()
     setDraftStart(dateRange.start)
     setDraftEnd(dateRange.end)
-  }, [dateRange.start, dateRange.end])
+  }, [dateRange.start, dateRange.end, cancelCommit])
 
   const commitDraft = (nextStart: string, nextEnd: string) => {
+    cancelCommit()
     if (isCommitableDateRange(nextStart, nextEnd, today)) {
       if (nextStart !== dateRange.start || nextEnd !== dateRange.end) {
         setCustomDateRange({ start: nextStart, end: nextEnd })
@@ -30,14 +39,22 @@ export default function DateRangePicker() {
     return false
   }
 
+  const scheduleCommit = (nextStart: string, nextEnd: string) => {
+    cancelCommit()
+    commitTimer.current = window.setTimeout(
+      () => commitDraft(nextStart, nextEnd),
+      COMMIT_DELAY_MS
+    )
+  }
+
   const handleStartChange = (nextStart: string) => {
     setDraftStart(nextStart)
-    commitDraft(nextStart, draftEnd)
+    scheduleCommit(nextStart, draftEnd)
   }
 
   const handleEndChange = (nextEnd: string) => {
     setDraftEnd(nextEnd)
-    commitDraft(draftStart, nextEnd)
+    scheduleCommit(draftStart, nextEnd)
   }
 
   const handleBlur = () => {
@@ -67,7 +84,10 @@ export default function DateRangePicker() {
               type="button"
               className={active ? 'segmented-btn is-active' : 'segmented-btn'}
               aria-pressed={active}
-              onClick={() => setDatePreset(preset)}
+              onClick={() => {
+                cancelCommit()
+                setDatePreset(preset)
+              }}
             >
               {preset}
             </button>

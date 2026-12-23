@@ -72,14 +72,9 @@ export function resolveDateRange(
   customRange: DateRange | null | undefined,
   today: string = todayIso()
 ): DateRange {
-  if (
-    preset === 'custom' &&
-    customRange &&
-    isValidIsoDate(customRange.start) &&
-    isValidIsoDate(customRange.end) &&
-    customRange.start <= customRange.end
-  ) {
-    return customRange
+  if (preset === 'custom' && customRange) {
+    const normalized = normalizeCustomRange(customRange.start, customRange.end, today)
+    if (normalized) return normalized
   }
   const activePreset: DatePreset = preset === 'custom' ? '2Y' : preset
   return resolvePresetRange(activePreset, today)
@@ -97,6 +92,17 @@ export function isCommitableDateRange(
   if (start > end) return false
   if (maxDate && isValidIsoDate(maxDate) && end > maxDate) return false
   return true
+}
+
+/** A usable custom range with a future end pulled back to today, or null. */
+export function normalizeCustomRange(
+  start: string,
+  end: string,
+  today: string = todayIso()
+): DateRange | null {
+  if (!isValidIsoDate(end)) return null
+  const cappedEnd = end > today ? today : end
+  return isCommitableDateRange(start, cappedEnd, today) ? { start, end: cappedEnd } : null
 }
 
 export function inferPresetFromRange(
