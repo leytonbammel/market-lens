@@ -1,0 +1,56 @@
+# MarketLens improvement roadmap
+
+For the next agent: read `docs/PROGRESS.md` first (what is done, what is next).
+Work on branch `improvements`. Never push. Never run `docker compose down -v`.
+Verification stack must use its own compose project (`-p mlverify`) so the user's data volume is untouched.
+`.env` holds a real FRED key: never print it or hand it to an external model.
+
+## Global Constraints
+- Analysis tool only: no investment advice wording (no "buy"/"sell" signals).
+- Python 3.12, FastAPI, pandas 2.2, statsmodels 0.14. React 18 + TS + Vite 5, Plotly.
+- Backend tests: `backend/tests/`, run with `.venv/bin/python -m pytest backend/tests -q` from repo root. Tests need no database, Redis or network.
+- Frontend must pass `npm run build` in `frontend/`.
+- All API responses are JSON-safe: never NaN/Infinity, use null.
+
+### Task 1: Correct statistics engine
+Known bugs (confirm each with a failing test first):
+1. CCF direction is reversed: statsmodels `ccf(a,b)[k]` correlates a[t+k] with b[t], but the UI says positive lag = A leads B. Contract: **positive lag = A leads B** (corr(a[t], b[t+lag])). Test with b = a.shift(3) => peak at +3.
+2. Matrix forward-fills equities over crypto weekends (fake zero returns); CCF computes returns before dropna (loses Mondays). Always align a pair on common dates first, then compute changes.
+3. Log returns / base-100 break on yields and spreads (T10Y2Y crosses zero). Kind "rate" (FRED:DGS10, FRED:T10Y2Y, FRED:BAMLH0A0HYM2) uses first differences. Price series with non-positive values (CL=F, April 2020) mask those points so no return spans them.
+4. Low-frequency series (median gap > 5 days, e.g. monthly CPI): resample both sides to that period (last value per period) before aligning.
+5. Short ranges give a silent blank matrix.
+
+Put pure functions (DataFrame/Series in, dicts out; no I/O) in `backend/services/stats.py`; `services/correlation.py` only loads and calls them. Run them off the event loop (`asyncio.to_thread`). Router date params typed `date` (bad input => 422).
+Rolling window = last `window` common change observations; min_periods = max(int(window*0.7), 10); if fewer observations than min_periods but >= 10, use what exists; else null.
+
+API contract (frontend depends on these exact shapes):
+- `GET /correlations/matrix?tickers&start&end&window` (max 25 tickers, dedupe, preserve order) =>
+  `{"tickers":[...with data], "missing":[...no data], "window":n, "matrix":{a:{b:float|null}}, "observations":{a:{b:int}}, "changes":{a:{b:float|null}}, "order":[tickers clustered by hierarchical average linkage on 1-rho (scipy)]}`
+  `changes` = current window rho minus rho of the immediately preceding window.
+- `GET /pairs/chart?a&b&start&end` => `{"dates":[],"a":[],"b":[],"a_kind":"price|rate","b_kind":...}`; only common dates; price = rebased to 100 at first common positive value, rate = raw level.
+- `GET /pairs/ccf?a&b&start&end&max_lag` => `{"lags":[{"lag","corr"}] for -max_lag..+max_lag, "n", "bound": 1.96/sqrt(n)|null, "best":{"lag","corr"}|null}` (best = max |corr|).
+- `GET /pairs/rolling?a&b&start&end&window` => `{"dates":[],"corr":[],"beta":[]}` (beta of A on B; only dates where defined).
+- `GET /pairs/cointegration?a&b&start&end` => `{"is_cointegrated":bool,"p_value":float|null,"interpretation":str,"hedge_ratio":float|null,"intercept":float|null,"half_life":float|null,"spread":{"dates":[],"z":[]}}`. Engle-Granger on log prices (raw levels for rate series); spread = y_a - (intercept + hedge*y_b), z = standardised; half_life in observations from AR(1), null if not mean-reverting.
+- `GET /assets/stats?tickers&start&end` => `[{"ticker","kind","observations","start","end","last","total_return","ann_return","ann_vol","sharpe","max_drawdown","change"}]`. periods_per_year inferred = (n-1)/years_spanned. Sharpe with rf=0. Rate kind: return fields null, `change` = last-first, ann_vol of differences. Tickers without data omitted.
+Add `pytest` to `backend/requirements-dev.txt`.
+
+### Task 2: Ingestion flow and backend robustness
+- `GET /assets/jobs?ids=a,b` => `[{"job_id","state":"pending|running|ok|no_data|error","detail":str|null}]` from Celery AsyncResult (task returns {"status": "ok"|"no_data"}; FAILURE => error). Never leak the FRED api_key or URLs containing it in detail.
+- Missing FRED_API_KEY or FRED 4xx => no retry, job state error with readable detail.
+- Cache correctness: worker does Redis `INCR ver:{ticker}` after upsert; matrix cache key includes each ticker's version; never cache a matrix with non-empty `missing`. Failed Yahoo searches are not cached.
+- yfinance `end` is exclusive: pass end + 1 day. Refetch the whole requested range (adjusted closes change retroactively). LoadRequest: start/end typed `date`, default start 2020-01-01, default end today; 1..25 tickers; ticker regex `^(FRED:)?[A-Za-z0-9.\-=^]{1,20}$`.
+- `init_db`: run create_hypertable in a separate transaction from create_all.
+- `.env.example` with DATABASE_URL, REDIS_URL (compose hostnames db/redis), FRED_API_KEY= (empty).
+- `backend/seed_demo.py`: deterministic synthetic prices (seeded RNG) for SPY, GLD, TLT, BTC-USD, DX-Y.NYB, CL=F, FRED:DGS10, last 3 years, upserted via workers.tasks._upsert_rows. Print that the data is SYNTHETIC.
+
+### Task 3: Frontend foundation
+CSS variables + one stylesheet (no inline style objects), shared Plot wrapper with theme, responsive (no minWidth 1280), persisted + URL-shareable state, ingestion job polling with per-ticker status, keyboard-accessible search, themed presets, empty-state onboarding.
+
+### Task 4: Frontend analytics
+Rolling correlation/beta chart, spread z-score + hedge ratio + half-life, per-asset stats table, insights (strongest / most changed pairs), heatmap cluster toggle, CSV export, saved watchlists, light/dark theme.
+
+### Task 5: Tooling and docs
+Vitest for pure frontend utils, GitHub Actions CI, README refresh, lazy-load Plotly chunk.
+
+## Backlog (after tasks 1-5, re-rank and continue)
+Scatter plot of returns with regression; correlation-vs-SPY ranking; drawdown chart; lead-lag scanner across all pairs; CSV upload of own series; keyboard shortcuts; PNG export of charts; compose production profile; scheduled daily refresh (celery beat); API rate limiting and narrower CORS.
