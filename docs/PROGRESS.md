@@ -76,3 +76,6 @@ The branch is not merged or pushed.
 - [x] Task 19 portfolio benchmark and presets
 
 - [x] Task 20 honest preset labels
+
+- [ ] Task 21 FRED series kinds, review minors
+- [ ] Task 22 preset holdout, monthly returns, benchmark drawdown

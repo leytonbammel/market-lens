@@ -125,3 +125,11 @@ Benchmark comparison (growth overlay, beta, tracking difference) and presets inv
 
 ### Task 20: Honest preset labels
 In PortfolioView: (1) compare the applied preset's fit start/end/frequency with the displayed portfolio's first/last date and frequency; if they differ show "Partly in-sample" tag and wording instead of "In-sample". (2) Keep the applied preset in the zustand store (not persisted) so it survives view switches. (3) `/portfolio` and `/portfolio/preset` return `data_version` (short hash of the ticker version keys); when they differ show "Data changed since these weights were fitted - reapply".
+
+## Wave 7
+
+### Task 21: FRED series kinds, plus review minors
+Classify FRED series from their metadata (`units`/`frequency` via the FRED series endpoint, stored with the data; never log the API key): percent series are rates, index/level series are non-investable (no holdings, no base-100), with a sensible fallback when metadata is missing and for data already stored. First report how unemployment and money-supply series behave today. Also: data_version hashes only name+kind for non-investable assets (bump portfolio/preset cache keys; add rate and min-variance-zero tests); bump ticker version right after the upsert, before the fetch_log write; `localhost` in PRIVATE_SUFFIXES; README: upgrade with `docker compose up -d --build -V`.
+
+### Task 22: Preset holdout, monthly returns, benchmark drawdown
+Holdout check: fit a preset on the first 70% of common returns and report return/volatility/Sharpe/drawdown on the remaining 30% beside equal weight (insufficient data => say so). Monthly (and yearly) returns table for the portfolio with benchmark column. Benchmark line on the Drawdown chart.
