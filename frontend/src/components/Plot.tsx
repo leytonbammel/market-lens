@@ -7,6 +7,12 @@ import { ChartTokens, useChartTokens } from '../hooks/useTheme.ts'
 
 const PlotlyPlot = createPlotlyComponent(Plotly)
 
+const EMPTY_LAYOUT: Record<string, unknown> = {}
+const DEFAULT_PLOT_CONFIG: Record<string, unknown> = {
+  responsive: true,
+  displayModeBar: false,
+}
+
 export interface PlotProps {
   data: Record<string, unknown>[]
   layout?: Record<string, unknown>
@@ -40,8 +46,8 @@ function mergeAxisDefaults(
 
 export default function Plot({
   data,
-  layout = {},
-  config = {},
+  layout = EMPTY_LAYOUT,
+  config,
   className,
   onClick,
   revision,
@@ -96,11 +102,7 @@ export default function Plot({
   }, [layout, tokens, revision])
 
   const mergedConfig = useMemo(
-    () => ({
-      responsive: true,
-      displayModeBar: false,
-      ...config,
-    }),
+    () => (config ? { ...DEFAULT_PLOT_CONFIG, ...config } : DEFAULT_PLOT_CONFIG),
     [config]
   )
 

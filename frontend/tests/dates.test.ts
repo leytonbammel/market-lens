@@ -2,6 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   inferPresetFromRange,
+  isCommitableDateRange,
   isValidIsoDate,
   resolveDateRange,
   resolvePresetRange,
@@ -15,6 +16,14 @@ describe('dates utilities', () => {
     assert.equal(isValidIsoDate('2025-02-30'), false)
     assert.equal(isValidIsoDate('yesterday'), false)
     assert.equal(isValidIsoDate(''), false)
+  })
+
+  it('rejects partial years and inverted ranges in isCommitableDateRange', () => {
+    assert.equal(isCommitableDateRange('0002-01-01', '2026-12-23', '2026-12-23'), false)
+    assert.equal(isCommitableDateRange('1899-12-31', '2026-12-23', '2026-12-23'), false)
+    assert.equal(isCommitableDateRange('2026-01-01', '2025-01-01', '2026-12-23'), false)
+    assert.equal(isCommitableDateRange('2025-01-01', '2027-01-01', '2026-12-23'), false)
+    assert.equal(isCommitableDateRange('2024-01-01', '2026-12-23', '2026-12-23'), true)
   })
 
   it('resolves relative presets with month-end clamping', () => {

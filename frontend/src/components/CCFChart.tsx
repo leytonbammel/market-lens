@@ -1,8 +1,8 @@
 import React, { useMemo } from 'react'
-import { useCCF } from '../api/marketApi.ts'
+import { useCCF, usePairChart } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
-import { describeCCFLeadLag } from '../utils/ccf.ts'
+import { describeCCFLeadLag, inferLagUnit, leadLagThreshold } from '../utils/ccf.ts'
 import Card from './Card.tsx'
 import Plot from './Plot.tsx'
 
@@ -18,10 +18,24 @@ export default function CCFChart() {
     dateRange.end
   )
 
-  const summary = useMemo(
-    () => (focusPair ? describeCCFLeadLag(focusPair.a, focusPair.b, data) : null),
-    [focusPair, data]
+  const { data: pairData } = usePairChart(
+    focusPair?.a ?? null,
+    focusPair?.b ?? null,
+    dateRange.start,
+    dateRange.end
   )
+
+  const lagUnit = useMemo(
+    () => (focusPair ? inferLagUnit(focusPair.a, focusPair.b, pairData?.dates) : 'trading day'),
+    [focusPair, pairData?.dates]
+  )
+
+  const summary = useMemo(
+    () => (focusPair ? describeCCFLeadLag(focusPair.a, focusPair.b, data, lagUnit) : null),
+    [focusPair, data, lagUnit]
+  )
+
+  const multiLagThreshold = data?.n ? leadLagThreshold(data.n) : null
 
   const { plotData, plotLayout } = useMemo(() => {
     if (!focusPair || !data || data.lags.length === 0) {
@@ -31,6 +45,7 @@ export default function CCFChart() {
     const lagValues = data.lags.map((p) => p.lag)
     const corrValues = data.lags.map((p) => p.corr)
     const bound = data.bound
+    const strong = multiLagThreshold
 
     const barColors = corrValues.map((c) => {
       if (c === null) return tokens.grid
@@ -39,8 +54,9 @@ export default function CCFChart() {
 
     const barOpacities = corrValues.map((c) => {
       if (c === null) return 0.2
-      if (bound === null) return 0.85
-      return Math.abs(c) >= bound ? 0.95 : 0.45
+      if (strong !== null && Math.abs(c) > strong) return 0.95
+      if (bound !== null && Math.abs(c) >= bound) return 0.72
+      return 0.42
     })
 
     const xMin = Math.min(...lagValues)
@@ -96,6 +112,8 @@ export default function CCFChart() {
       )
     }
 
+    const unitPlural = `${lagUnit}s`
+
     return {
       plotData: traces,
       plotLayout: {
@@ -103,7 +121,7 @@ export default function CCFChart() {
         bargap: 0.2,
         xaxis: {
           title: {
-            text: `Lag (periods) · positive = ${focusPair.a} leads ${focusPair.b}`,
+            text: `Lag (${unitPlural}) · positive = ${focusPair.a} leads ${focusPair.b}`,
             font: { size: 11, color: tokens.textMuted },
           },
           showgrid: false,
@@ -117,7 +135,7 @@ export default function CCFChart() {
         shapes,
       },
     }
-  }, [focusPair, data, tokens])
+  }, [focusPair, data, tokens, lagUnit, multiLagThreshold])
 
   let status: 'ready' | 'loading' | 'empty' | 'error' = 'ready'
   let emptyMessage = 'Select a pair to compute lead/lag cross-correlation.'
@@ -132,14 +150,17 @@ export default function CCFChart() {
     emptyMessage = `Not enough overlapping changes to compute cross-correlation for ${focusPair.a} and ${focusPair.b}.`
   }
 
+  const subtitle =
+    focusPair && data?.bound !== null && data?.bound !== undefined
+      ? `Dashed lines: 95% single-lag bound (±${data.bound.toFixed(3)})${
+          multiLagThreshold !== null ? ` · lead/lag claimed above ±${multiLagThreshold.toFixed(3)}` : ''
+        } · n = ${data.n}`
+      : undefined
+
   return (
     <Card
       title={focusPair ? `Cross-Correlation: ${focusPair.a} × ${focusPair.b}` : 'Cross-Correlation'}
-      subtitle={
-        focusPair && data?.bound !== null && data?.bound !== undefined
-          ? `95% bound ±${data.bound.toFixed(3)} · n = ${data.n}`
-          : undefined
-      }
+      subtitle={subtitle}
       status={status}
       loadingMessage="Computing cross-correlation…"
       emptyMessage={emptyMessage}

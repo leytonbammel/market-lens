@@ -1087,9 +1087,41 @@ button {
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 699px) {
   .app-header {
+    position: static;
     padding: var(--space-2) var(--space-3);
+  }
+
+  .header-row {
+    gap: var(--space-2);
+  }
+
+  .header-controls {
+    gap: 6px;
+  }
+
+  .header-actions {
+    margin-left: 0;
+    gap: 6px;
+  }
+
+  .search-box {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .segmented-btn {
+    padding: 3px 6px;
+  }
+
+  .btn {
+    padding: 5px 8px;
+  }
+
+  .date-input {
+    padding: 3px 6px;
+    min-width: 112px;
   }
 
   .chips-bar {
@@ -1098,15 +1130,6 @@ button {
 
   .app-main {
     padding: var(--space-3);
-  }
-
-  .search-box {
-    flex: 1 1 100%;
-    max-width: none;
-  }
-
-  .header-actions {
-    margin-left: 0;
   }
 
   .menu-popover {
@@ -1125,9 +1148,5 @@ button {
 
   .ml-plot-wrap--heatmap {
     height: 360px;
-  }
-
-  .date-input {
-    min-width: 112px;
   }
 }

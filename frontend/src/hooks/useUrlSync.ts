@@ -4,12 +4,14 @@ import { serializeUrlState } from '../utils/urlState.ts'
 
 export function useUrlSync(): string {
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
+  const datePreset = useMarketStore((s) => s.datePreset)
   const windowDays = useMarketStore((s) => s.window)
   const focusPair = useMarketStore((s) => s.focusPair)
   const dateRange = useResolvedDateRange()
 
   const queryString = serializeUrlState({
     selectedTickers,
+    datePreset,
     dateRange,
     window: windowDays,
     focusPair,

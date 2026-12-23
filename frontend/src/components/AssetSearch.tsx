@@ -23,7 +23,8 @@ export default function AssetSearch() {
   const [open, setOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(-1)
 
-  const debouncedQuery = useDebounce(query.trim(), 250)
+  const trimmedQuery = query.trim()
+  const debouncedQuery = useDebounce(trimmedQuery, 250)
   const { data: remoteResults = [], isFetching, isError } = useAssetSearch(debouncedQuery)
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
   const addTicker = useMarketStore((s) => s.addTicker)
@@ -34,34 +35,41 @@ export default function AssetSearch() {
 
   const listboxId = useId()
   const isAtLimit = selectedTickers.length >= MAX_TICKERS
+  const isRemoteSettled =
+    trimmedQuery.length > 0 && debouncedQuery === trimmedQuery && !isFetching
+  const isWaitingForRemote =
+    trimmedQuery.length > 0 && (debouncedQuery !== trimmedQuery || isFetching)
 
   const options = useMemo<AssetResult[]>(() => {
-    const trimmed = query.trim().toLowerCase()
-    if (!trimmed) {
+    if (!trimmedQuery) {
       return FRED_RESULTS
     }
 
+    const qLower = trimmedQuery.toLowerCase()
     const matchingFred = FRED_RESULTS.filter(
       (item) =>
-        item.ticker.toLowerCase().includes(trimmed) ||
-        item.name.toLowerCase().includes(trimmed)
+        item.ticker.toLowerCase().includes(qLower) ||
+        item.name.toLowerCase().includes(qLower)
     )
 
     const merged: AssetResult[] = []
     const seen = new Set<string>()
-    for (const item of [...remoteResults, ...matchingFred]) {
+    const settledRemote = isRemoteSettled ? remoteResults : []
+
+    for (const item of [...settledRemote, ...matchingFred]) {
       if (!seen.has(item.ticker)) {
         seen.add(item.ticker)
         merged.push(item)
       }
     }
     return merged
-  }, [query, remoteResults])
+  }, [trimmedQuery, isRemoteSettled, remoteResults])
 
-  // Global "/" shortcut focuses search input
+  // Global "/" shortcut focuses search input (no-op when disabled)
   useEffect(() => {
     const onGlobalKeyDown = (event: KeyboardEvent) => {
       if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return
+      if (isAtLimit || inputRef.current?.disabled) return
       const target = event.target as HTMLElement | null
       if (
         target &&
@@ -78,7 +86,7 @@ export default function AssetSearch() {
     }
     document.addEventListener('keydown', onGlobalKeyDown)
     return () => document.removeEventListener('keydown', onGlobalKeyDown)
-  }, [])
+  }, [isAtLimit])
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -115,6 +123,14 @@ export default function AssetSearch() {
     setActiveIndex(-1)
   }
 
+  const handleContainerBlur = (event: React.FocusEvent<HTMLDivElement>) => {
+    const nextFocused = event.relatedTarget as Node | null
+    if (!nextFocused || !containerRef.current?.contains(nextFocused)) {
+      setOpen(false)
+      setActiveIndex(-1)
+    }
+  }
+
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown') {
       event.preventDefault()
@@ -139,10 +155,24 @@ export default function AssetSearch() {
     }
 
     if (event.key === 'Enter') {
-      if (open && options.length > 0) {
+      if (!open || options.length === 0) return
+      // With empty query, require an explicitly arrowed option before adding.
+      if (!trimmedQuery) {
+        if (activeIndex >= 0 && options[activeIndex]) {
+          event.preventDefault()
+          selectAsset(options[activeIndex])
+        }
+        return
+      }
+      const target =
+        activeIndex >= 0 && options[activeIndex]
+          ? options[activeIndex]
+          : isRemoteSettled
+            ? options[0]
+            : null
+      if (target) {
         event.preventDefault()
-        const target = activeIndex >= 0 ? options[activeIndex] : options[0]
-        if (target) selectAsset(target)
+        selectAsset(target)
       }
       return
     }
@@ -164,7 +194,7 @@ export default function AssetSearch() {
       : undefined
 
   return (
-    <div ref={containerRef} className="search-box">
+    <div ref={containerRef} className="search-box" onBlur={handleContainerBlur}>
       <div className="search-input-wrap">
         <input
           ref={inputRef}
@@ -175,13 +205,16 @@ export default function AssetSearch() {
           aria-expanded={open}
           aria-controls={listboxId}
           aria-activedescendant={activeOptionId}
-          placeholder={isAtLimit ? `Limit reached (${MAX_TICKERS} assets)` : 'Search ticker or FRED series…'}
+          placeholder={
+            isAtLimit ? `Limit reached (${MAX_TICKERS} assets)` : 'Search ticker or FRED series…'
+          }
           value={query}
           disabled={isAtLimit}
           onChange={(e) => {
-            setQuery(e.target.value)
+            const nextVal = e.target.value
+            setQuery(nextVal)
             setOpen(true)
-            setActiveIndex(0)
+            setActiveIndex(nextVal.trim() ? 0 : -1)
           }}
           onFocus={() => setOpen(true)}
           onKeyDown={handleKeyDown}
@@ -200,23 +233,23 @@ export default function AssetSearch() {
           className="search-listbox"
         >
           <div className="search-section-label">
-            {query.trim() ? 'Search Results & FRED Series' : 'FRED Macro Series'}
+            {trimmedQuery ? 'Search Results & FRED Series' : 'FRED Macro Series'}
           </div>
 
-          {query.trim() && isFetching && (
+          {isWaitingForRemote && (
             <div className="search-hint" role="status">
               Searching…
             </div>
           )}
 
-          {query.trim() && isError && options.length === 0 && (
+          {isRemoteSettled && isError && options.length === 0 && (
             <div className="search-hint" role="alert">
               Search service unavailable. Try typing a FRED series name.
             </div>
           )}
 
-          {!isFetching && query.trim() && options.length === 0 && !isError && (
-            <div className="search-hint">No results for &ldquo;{query.trim()}&rdquo;</div>
+          {isRemoteSettled && !isError && options.length === 0 && (
+            <div className="search-hint">No results for &ldquo;{trimmedQuery}&rdquo;</div>
           )}
 
           {options.map((asset, index) => {
@@ -238,6 +271,7 @@ export default function AssetSearch() {
                 }}
                 id={`${listboxId}-opt-${index}`}
                 type="button"
+                tabIndex={-1}
                 role="option"
                 aria-selected={isActive}
                 onMouseDown={(e) => e.preventDefault()}

@@ -1,6 +1,6 @@
-import React, { useId } from 'react'
+import React, { useEffect, useId, useState } from 'react'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
-import { DATE_PRESETS, todayIso } from '../utils/dates.ts'
+import { DATE_PRESETS, isCommitableDateRange, todayIso } from '../utils/dates.ts'
 
 export default function DateRangePicker() {
   const datePreset = useMarketStore((s) => s.datePreset)
@@ -8,20 +8,52 @@ export default function DateRangePicker() {
   const setCustomDateRange = useMarketStore((s) => s.setCustomDateRange)
   const dateRange = useResolvedDateRange()
 
+  const [draftStart, setDraftStart] = useState(dateRange.start)
+  const [draftEnd, setDraftEnd] = useState(dateRange.end)
+
   const startId = useId()
   const endId = useId()
   const today = todayIso()
 
+  useEffect(() => {
+    setDraftStart(dateRange.start)
+    setDraftEnd(dateRange.end)
+  }, [dateRange.start, dateRange.end])
+
+  const commitDraft = (nextStart: string, nextEnd: string) => {
+    if (isCommitableDateRange(nextStart, nextEnd, today)) {
+      if (nextStart !== dateRange.start || nextEnd !== dateRange.end) {
+        setCustomDateRange({ start: nextStart, end: nextEnd })
+      }
+      return true
+    }
+    return false
+  }
+
   const handleStartChange = (nextStart: string) => {
-    if (!nextStart) return
-    const nextEnd = nextStart > dateRange.end ? nextStart : dateRange.end
-    setCustomDateRange({ start: nextStart, end: nextEnd })
+    setDraftStart(nextStart)
+    commitDraft(nextStart, draftEnd)
   }
 
   const handleEndChange = (nextEnd: string) => {
-    if (!nextEnd) return
-    const nextStart = nextEnd < dateRange.start ? nextEnd : dateRange.start
-    setCustomDateRange({ start: nextStart, end: nextEnd })
+    setDraftEnd(nextEnd)
+    commitDraft(draftStart, nextEnd)
+  }
+
+  const handleBlur = () => {
+    if (!commitDraft(draftStart, draftEnd)) {
+      setDraftStart(dateRange.start)
+      setDraftEnd(dateRange.end)
+    }
+  }
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') {
+      if (!commitDraft(draftStart, draftEnd)) {
+        setDraftStart(dateRange.start)
+        setDraftEnd(dateRange.end)
+      }
+    }
   }
 
   return (
@@ -50,9 +82,12 @@ export default function DateRangePicker() {
         <input
           id={startId}
           type="date"
-          value={dateRange.start}
-          max={dateRange.end}
+          value={draftStart}
+          min="1900-01-01"
+          max={draftEnd || today}
           onChange={(e) => handleStartChange(e.target.value)}
+          onBlur={handleBlur}
+          onKeyDown={handleKeyDown}
           className="date-input"
         />
         <label htmlFor={endId} className="control-label">
@@ -61,10 +96,12 @@ export default function DateRangePicker() {
         <input
           id={endId}
           type="date"
-          value={dateRange.end}
-          min={dateRange.start}
+          value={draftEnd}
+          min={draftStart || '1900-01-01'}
           max={today}
           onChange={(e) => handleEndChange(e.target.value)}
+          onBlur={handleBlur}
+          onKeyDown={handleKeyDown}
           className="date-input"
         />
       </div>

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { parseUrlState, serializeUrlState } from '../src/utils/urlState.ts'
 
 describe('urlState utilities', () => {
-  it('parses full query parameters including FRED and special tickers', () => {
+  it('parses custom start/end query parameters including FRED and special tickers', () => {
     const parsed = parseUrlState(
       '?t=SPY,FRED%3ADGS10,DX-Y.NYB,CL%3DF&start=2024-01-01&end=2025-12-31&w=180&pair=SPY,FRED%3ADGS10',
       '2026-12-23'
@@ -16,13 +16,45 @@ describe('urlState utilities', () => {
     assert.deepEqual(parsed.focusPair, { a: 'SPY', b: 'FRED:DGS10' })
   })
 
-  it('infers relative preset when start and end match today', () => {
+  it('prefers relative range= preset over absolute start/end on parse', () => {
     const parsed = parseUrlState(
-      '?t=SPY,GLD&start=2025-12-23&end=2026-12-23&w=90',
+      '?t=SPY,GLD&range=1Y&start=2020-01-01&end=2021-01-01&w=90',
       '2026-12-23'
     )
     assert.equal(parsed.datePreset, '1Y')
+    assert.deepEqual(parsed.customDateRange, { start: '2025-12-23', end: '2026-12-23' })
     assert.equal(parsed.focusPair, null)
+  })
+
+  it('serializes relative presets as range= without absolute start/end', () => {
+    const qs = serializeUrlState({
+      selectedTickers: ['SPY', 'GLD', 'FRED:DGS10'],
+      datePreset: '1Y',
+      dateRange: { start: '2025-12-23', end: '2026-12-23' },
+      window: 90,
+      focusPair: { a: 'SPY', b: 'FRED:DGS10' },
+    })
+    assert.equal(qs, '?t=SPY,GLD,FRED%3ADGS10&range=1Y&w=90&pair=SPY,FRED%3ADGS10')
+
+    const reparsed = parseUrlState(qs, '2027-03-15')
+    assert.equal(reparsed.datePreset, '1Y')
+    assert.deepEqual(reparsed.customDateRange, { start: '2026-03-15', end: '2027-03-15' })
+    assert.deepEqual(reparsed.focusPair, { a: 'SPY', b: 'FRED:DGS10' })
+  })
+
+  it('serializes custom ranges as start/end without range=', () => {
+    const qs = serializeUrlState({
+      selectedTickers: ['SPY', 'GLD'],
+      datePreset: 'custom',
+      dateRange: { start: '2023-01-01', end: '2024-12-31' },
+      window: 180,
+      focusPair: null,
+    })
+    assert.equal(qs, '?t=SPY,GLD&start=2023-01-01&end=2024-12-31&w=180')
+
+    const reparsed = parseUrlState(qs, '2026-12-23')
+    assert.equal(reparsed.datePreset, 'custom')
+    assert.deepEqual(reparsed.customDateRange, { start: '2023-01-01', end: '2024-12-31' })
   })
 
   it('validates tickers, window bounds, dates, and pair membership', () => {
@@ -34,21 +66,5 @@ describe('urlState utilities', () => {
     assert.equal(parsed.datePreset, undefined)
     assert.equal(parsed.window, undefined)
     assert.equal(parsed.focusPair, null)
-  })
-
-  it('serializes and round-trips state cleanly', () => {
-    const qs = serializeUrlState({
-      selectedTickers: ['SPY', 'GLD', 'FRED:DGS10'],
-      dateRange: { start: '2024-06-01', end: '2026-06-01' },
-      window: 90,
-      focusPair: { a: 'SPY', b: 'FRED:DGS10' },
-    })
-    assert.match(qs, /^\?t=SPY,GLD,FRED%3ADGS10&start=2024-06-01&end=2026-06-01&w=90&pair=SPY,FRED%3ADGS10$/)
-
-    const reparsed = parseUrlState(qs, '2026-06-01')
-    assert.deepEqual(reparsed.selectedTickers, ['SPY', 'GLD', 'FRED:DGS10'])
-    assert.equal(reparsed.datePreset, '2Y')
-    assert.equal(reparsed.window, 90)
-    assert.deepEqual(reparsed.focusPair, { a: 'SPY', b: 'FRED:DGS10' })
   })
 })

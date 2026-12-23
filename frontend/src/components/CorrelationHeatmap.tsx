@@ -1,9 +1,10 @@
-import React, { useEffect, useId, useMemo, useState } from 'react'
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useCorrelationMatrix } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import {
   getHeatmapCellTextColor,
+  getHeatmapLabelSpec,
   getOrderedTickers,
   HeatmapCellCoord,
   moveHeatmapCursor,
@@ -32,11 +33,34 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
 
   const [cursor, setCursor] = useState<HeatmapCellCoord | null>(null)
   const [hasKeyboardFocus, setHasKeyboardFocus] = useState(false)
+  const [containerSize, setContainerSize] = useState({ width: 0, height: 0 })
+  const containerRef = useRef<HTMLDivElement>(null)
 
   const selectAId = useId()
   const selectBId = useId()
 
   const orderedTickers = useMemo(() => getOrderedTickers(data), [data])
+
+  // Measure container width/height so cell labels hide or shrink cleanly on narrow viewports (e.g. 390px)
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect()
+      const width = Math.round(rect.width)
+      const height = Math.round(rect.height)
+      setContainerSize((prev) =>
+        prev.width === width && prev.height === height ? prev : { width, height }
+      )
+    }
+
+    updateSize()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(updateSize)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [orderedTickers.length])
 
   // Keep keyboard cursor inside bounds when orderedTickers changes
   useEffect(() => {
@@ -68,6 +92,11 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
     if (row < 0 || col < 0) return null
     return { row, col }
   }, [focusPair, orderedTickers])
+
+  const labelSpec = useMemo(
+    () => getHeatmapLabelSpec(containerSize.width, containerSize.height, orderedTickers.length),
+    [containerSize.width, containerSize.height, orderedTickers.length]
+  )
 
   const plotData = useMemo(() => {
     if (!data || orderedTickers.length < 2) return []
@@ -109,40 +138,48 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
         ygap: 1,
         showscale: true,
         colorbar: {
-          thickness: 12,
+          thickness: containerSize.width > 0 && containerSize.width < 480 ? 10 : 12,
           len: 0.85,
           outlinewidth: 0,
           tickvals: [-1, -0.5, 0, 0.5, 1],
           tickfont: {
             family: tokens.fontMono,
-            size: 11,
+            size: containerSize.width > 0 && containerSize.width < 480 ? 10 : 11,
             color: tokens.textMuted,
           },
         },
       },
     ]
-  }, [data, orderedTickers, tokens])
+  }, [data, orderedTickers, tokens, containerSize.width])
 
   const plotLayout = useMemo(() => {
     if (!data || orderedTickers.length < 2) return {}
 
+    const colorScale = {
+      neg: tokens.corrNeg,
+      mid: tokens.corrMid,
+      pos: tokens.corrPos,
+    }
+
     const annotations: Record<string, unknown>[] = []
-    for (let r = 0; r < orderedTickers.length; r += 1) {
-      const rowTicker = orderedTickers[r]
-      for (let c = 0; c < orderedTickers.length; c += 1) {
-        const colTicker = orderedTickers[c]
-        const val = data.matrix[rowTicker]?.[colTicker] ?? null
-        annotations.push({
-          x: colTicker,
-          y: rowTicker,
-          text: val !== null ? val.toFixed(2) : '—',
-          showarrow: false,
-          font: {
-            family: tokens.fontMono,
-            size: orderedTickers.length > 10 ? 10 : 11,
-            color: getHeatmapCellTextColor(val, tokens.textPrimary),
-          },
-        })
+    if (labelSpec.showLabels) {
+      for (let r = 0; r < orderedTickers.length; r += 1) {
+        const rowTicker = orderedTickers[r]
+        for (let c = 0; c < orderedTickers.length; c += 1) {
+          const colTicker = orderedTickers[c]
+          const val = data.matrix[rowTicker]?.[colTicker] ?? null
+          annotations.push({
+            x: colTicker,
+            y: rowTicker,
+            text: val !== null ? val.toFixed(2) : '—',
+            showarrow: false,
+            font: {
+              family: tokens.fontMono,
+              size: labelSpec.fontSize,
+              color: getHeatmapCellTextColor(val, colorScale, tokens.textPrimary),
+            },
+          })
+        }
       }
     }
 
@@ -178,23 +215,36 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
       })
     }
 
+    const tickFontSize = containerSize.width > 0 && containerSize.width < 480 ? 10 : 11
+
     return {
-      margin: { l: 96, r: 56, t: 12, b: 84 },
+      margin: labelSpec.margins,
       xaxis: {
         showgrid: false,
         zeroline: false,
         tickangle: -35,
         side: 'bottom',
+        tickfont: { size: tickFontSize },
       },
       yaxis: {
         showgrid: false,
         zeroline: false,
         autorange: 'reversed',
+        tickfont: { size: tickFontSize },
       },
       annotations,
       shapes,
     }
-  }, [data, orderedTickers, tokens, selectedCoord, hasKeyboardFocus, cursor])
+  }, [
+    data,
+    orderedTickers,
+    tokens,
+    labelSpec,
+    selectedCoord,
+    hasKeyboardFocus,
+    cursor,
+    containerSize.width,
+  ])
 
   const handleHeatmapKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (orderedTickers.length < 2) return
@@ -253,7 +303,7 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
       title={`Rolling ${windowDays}-Day Correlation Matrix`}
       subtitle={
         orderedTickers.length >= 2
-          ? `Clustered order · ${dateRange.start} to ${dateRange.end}`
+          ? `Clustered order · ${dateRange.start} to ${dateRange.end}${!labelSpec.showLabels ? ' · hover cells for values' : ''}`
           : undefined
       }
       status={cardStatus}
@@ -274,6 +324,7 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
       )}
 
       <div
+        ref={containerRef}
         className="heatmap-interactive"
         tabIndex={0}
         role="application"
@@ -286,7 +337,7 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
           data={plotData}
           layout={plotLayout}
           className="ml-plot-wrap--heatmap"
-          revision={`${orderedTickers.join(',')}-${focusPair?.a ?? ''}-${focusPair?.b ?? ''}-${hasKeyboardFocus ? `${cursor?.row},${cursor?.col}` : ''}`}
+          revision={`${orderedTickers.join(',')}-${focusPair?.a ?? ''}-${focusPair?.b ?? ''}-${labelSpec.showLabels}-${labelSpec.fontSize}-${hasKeyboardFocus ? `${cursor?.row},${cursor?.col}` : ''}`}
           onClick={(event) => {
             const pt = (event as { points?: Array<{ x?: unknown; y?: unknown }> })?.points?.[0]
             if (

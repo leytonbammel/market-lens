@@ -1,5 +1,10 @@
-import type { DatePresetMode, DateRange } from './dates.ts'
-import { inferPresetFromRange, isValidIsoDate, todayIso } from './dates.ts'
+import type { DatePreset, DatePresetMode, DateRange } from './dates.ts'
+import {
+  DATE_PRESETS,
+  isValidIsoDate,
+  resolvePresetRange,
+  todayIso,
+} from './dates.ts'
 import { MAX_TICKERS, TICKER_RE } from './presets.ts'
 
 export interface FocusPair {
@@ -18,6 +23,7 @@ export interface ParsedUrlState {
 
 export interface SerializableUrlState {
   selectedTickers: string[]
+  datePreset: DatePresetMode
   dateRange: DateRange
   window: number
   focusPair: FocusPair | null
@@ -25,6 +31,10 @@ export interface SerializableUrlState {
 
 const VALID_MIN_WINDOW = 10
 const VALID_MAX_WINDOW = 365
+
+function isDatePreset(value: string): value is DatePreset {
+  return (DATE_PRESETS as readonly string[]).includes(value)
+}
 
 function parseTickerList(raw: string): string[] {
   const unique: string[] = []
@@ -49,12 +59,23 @@ export function parseUrlState(search: string, today: string = todayIso()): Parse
     result.selectedTickers = parseTickerList(rawTickers)
   }
 
+  // Prefer relative `range=1Y` preset over absolute `start`/`end` when present and valid.
+  const rawRange = params.get('range')?.trim().toUpperCase()
   const rawStart = params.get('start')
   const rawEnd = params.get('end')
-  if (rawStart && rawEnd && isValidIsoDate(rawStart) && isValidIsoDate(rawEnd) && rawStart <= rawEnd) {
+  if (rawRange && isDatePreset(rawRange)) {
     result.hasParams = true
-    const inferred = inferPresetFromRange(rawStart, rawEnd, today)
-    result.datePreset = inferred
+    result.datePreset = rawRange
+    result.customDateRange = resolvePresetRange(rawRange, today)
+  } else if (
+    rawStart &&
+    rawEnd &&
+    isValidIsoDate(rawStart) &&
+    isValidIsoDate(rawEnd) &&
+    rawStart <= rawEnd
+  ) {
+    result.hasParams = true
+    result.datePreset = 'custom'
     result.customDateRange = { start: rawStart, end: rawEnd }
   }
 
@@ -70,7 +91,10 @@ export function parseUrlState(search: string, today: string = todayIso()): Parse
   const rawPair = params.get('pair')
   if (rawPair !== null) {
     result.hasParams = true
-    const parts = rawPair.split(',').map((p) => p.trim()).filter(Boolean)
+    const parts = rawPair
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean)
     if (
       parts.length === 2 &&
       parts[0] !== parts[1] &&
@@ -87,7 +111,6 @@ export function parseUrlState(search: string, today: string = todayIso()): Parse
       result.focusPair = null
     }
   } else if (result.selectedTickers !== undefined) {
-    // URL explicitly specifies tickers without a pair -> clear stale persisted pair if invalid later
     result.focusPair = null
   }
 
@@ -99,8 +122,12 @@ export function serializeUrlState(state: SerializableUrlState): string {
   if (state.selectedTickers.length > 0) {
     parts.push(`t=${state.selectedTickers.map(encodeURIComponent).join(',')}`)
   }
-  parts.push(`start=${encodeURIComponent(state.dateRange.start)}`)
-  parts.push(`end=${encodeURIComponent(state.dateRange.end)}`)
+  if (state.datePreset !== 'custom') {
+    parts.push(`range=${encodeURIComponent(state.datePreset)}`)
+  } else {
+    parts.push(`start=${encodeURIComponent(state.dateRange.start)}`)
+    parts.push(`end=${encodeURIComponent(state.dateRange.end)}`)
+  }
   parts.push(`w=${encodeURIComponent(String(state.window))}`)
   if (state.focusPair) {
     parts.push(

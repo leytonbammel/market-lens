@@ -1,10 +1,11 @@
 import React from 'react'
 import { useMarketStore } from '../store/useMarketStore.ts'
-import { TickerIngestionStatus } from '../utils/ingestion.ts'
+import { summarizeIngestionErrors, TickerIngestionStatus } from '../utils/ingestion.ts'
 
 export interface TickerChipsProps {
   statuses: Record<string, TickerIngestionStatus>
   onRetryTicker: (ticker: string) => void
+  onRetryAllFailed: () => void
 }
 
 function renderStatus(
@@ -47,7 +48,7 @@ function renderStatus(
   return (
     <span
       className="chip-status chip-status--critical"
-      title={status.detail ?? 'Failed to load data.'}
+      title={status.detail ?? 'Failed to load market data.'}
     >
       <span className="status-dot status-dot--critical" aria-hidden="true" />
       Error
@@ -63,7 +64,11 @@ function renderStatus(
   )
 }
 
-export default function TickerChips({ statuses, onRetryTicker }: TickerChipsProps) {
+export default function TickerChips({
+  statuses,
+  onRetryTicker,
+  onRetryAllFailed,
+}: TickerChipsProps) {
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
   const tickerNames = useMarketStore((s) => s.tickerNames)
   const removeTicker = useMarketStore((s) => s.removeTicker)
@@ -72,8 +77,13 @@ export default function TickerChips({ statuses, onRetryTicker }: TickerChipsProp
   if (selectedTickers.length === 0) return null
 
   const errorItems = selectedTickers
-    .map((ticker) => ({ ticker, status: statuses[ticker] }))
-    .filter((item) => item.status?.state === 'error')
+    .filter((ticker) => statuses[ticker]?.state === 'error')
+    .map((ticker) => ({
+      ticker,
+      detail: statuses[ticker]?.detail ?? null,
+    }))
+
+  const errorSummary = summarizeIngestionErrors(errorItems)
 
   return (
     <section className="chips-bar" aria-label="Selected assets">
@@ -124,26 +134,23 @@ export default function TickerChips({ statuses, onRetryTicker }: TickerChipsProp
         </button>
       </div>
 
-      {errorItems.length > 0 && (
+      {errorSummary ? (
         <div className="chips-errors" role="alert">
-          {errorItems.map(({ ticker, status }) => (
-            <div key={ticker} className="chip-error-banner">
-              <div>
-                <span className="chip-error-banner-label">Error</span>
-                <span className="mono">{ticker}</span>:{' '}
-                {status?.detail ?? 'Data ingestion failed.'}
-              </div>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => onRetryTicker(ticker)}
-              >
-                Retry
-              </button>
+          <div className="chip-error-banner">
+            <div>
+              <span className="chip-error-banner-label">Error</span>
+              <span>{errorSummary}</span>
             </div>
-          ))}
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={onRetryAllFailed}
+            >
+              {errorItems.length > 1 ? 'Retry all' : 'Retry'}
+            </button>
+          </div>
         </div>
-      )}
+      ) : null}
     </section>
   )
 }

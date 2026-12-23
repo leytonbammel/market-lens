@@ -1,21 +1,30 @@
 import { useQuery } from '@tanstack/react-query'
-import { CCFBest, CCFPoint } from '../utils/ccf.ts'
-import { JobState } from '../utils/ingestion.ts'
-import { SeriesKind } from '../utils/pairChart.ts'
+import type { CCFBest, CCFPoint } from '../utils/ccf.ts'
+import type { JobState } from '../utils/ingestion.ts'
+import type { SeriesKind } from '../utils/pairChart.ts'
 
 const BASE = '/api'
+
+export class ApiError extends Error {
+  status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init)
   if (!res.ok) {
     let detail = ''
     try {
-      const text = await res.text()
-      detail = text
+      detail = await res.text()
     } catch {
       detail = ''
     }
-    throw new Error(detail ? `HTTP ${res.status}: ${detail}` : `HTTP ${res.status}`)
+    throw new ApiError(res.status, detail ? `HTTP ${res.status}: ${detail}` : `HTTP ${res.status}`)
   }
   return res.json() as Promise<T>
 }
@@ -82,19 +91,24 @@ export interface JobStatusResponse {
 export async function postLoadAssets(
   tickers: string[],
   start: string,
-  end: string
+  end: string,
+  signal?: AbortSignal
 ): Promise<LoadAssetsResponse> {
   return fetchJson<LoadAssetsResponse>(`${BASE}/assets/load`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ tickers, start, end }),
+    signal,
   })
 }
 
-export async function fetchJobStatuses(jobIds: string[]): Promise<JobStatusResponse[]> {
+export async function fetchJobStatuses(
+  jobIds: string[],
+  signal?: AbortSignal
+): Promise<JobStatusResponse[]> {
   if (jobIds.length === 0) return []
   const qs = encodeURIComponent(jobIds.join(','))
-  return fetchJson<JobStatusResponse[]>(`${BASE}/assets/jobs?ids=${qs}`)
+  return fetchJson<JobStatusResponse[]>(`${BASE}/assets/jobs?ids=${qs}`, { signal })
 }
 
 export function useAssetSearch(query: string) {

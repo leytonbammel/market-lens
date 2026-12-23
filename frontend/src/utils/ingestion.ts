@@ -9,8 +9,21 @@ export interface TickerIngestionStatus {
   startedAt: number
 }
 
+export interface LoadBatch {
+  tickers: string[]
+  start: string
+  end: string
+}
+
+export interface ErrorSummaryItem {
+  ticker: string
+  detail: string | null
+}
+
 export const POLL_INTERVAL_MS = 1500
 export const JOB_TIMEOUT_MS = 90_000
+export const POST_TIMEOUT_MS = 15_000
+export const POLL_REQUEST_TIMEOUT_MS = 10_000
 
 export function isJobTerminal(state: JobState): boolean {
   return state === 'ok' || state === 'no_data' || state === 'error'
@@ -54,4 +67,91 @@ export function mergeRequestedRange(
     start: start < previous.start ? start : previous.start,
     end: end > previous.end ? end : previous.end,
   }
+}
+
+export function groupLoadBatches(
+  selectedTickers: string[],
+  requestedRanges: Record<string, DateRange>,
+  start: string,
+  end: string
+): LoadBatch[] {
+  const byKey = new Map<string, LoadBatch>()
+  for (const ticker of selectedTickers) {
+    if (!needsLoadForRange(requestedRanges[ticker], start, end)) continue
+    const merged = mergeRequestedRange(requestedRanges[ticker], start, end)
+    const key = `${merged.start}|${merged.end}`
+    const existing = byKey.get(key)
+    if (existing) {
+      existing.tickers.push(ticker)
+    } else {
+      byKey.set(key, { tickers: [ticker], start: merged.start, end: merged.end })
+    }
+  }
+  return Array.from(byKey.values())
+}
+
+export function formatIngestionError(err: unknown): string {
+  if (err && typeof err === 'object') {
+    const maybe = err as { name?: unknown; status?: unknown; message?: unknown }
+    if (maybe.name === 'AbortError') {
+      return 'Request timed out while loading market data.'
+    }
+    if (typeof maybe.status === 'number') {
+      if (maybe.status >= 500) {
+        return 'Market data service is temporarily unavailable.'
+      }
+      if (maybe.status === 429) {
+        return 'Too many requests. Please wait a moment and try again.'
+      }
+      if (maybe.status === 422 || maybe.status === 400) {
+        return 'Invalid ticker symbol or date range.'
+      }
+      if (maybe.status === 404) {
+        return 'Market data endpoint is unavailable.'
+      }
+    }
+    if (typeof maybe.message === 'string') {
+      const msg = maybe.message.trim()
+      if (/^HTTP 5\d\d\b/i.test(msg)) {
+        return 'Market data service is temporarily unavailable.'
+      }
+      if (/^HTTP 429\b/i.test(msg)) {
+        return 'Too many requests. Please wait a moment and try again.'
+      }
+      if (/^HTTP (400|422)\b/i.test(msg)) {
+        return 'Invalid ticker symbol or date range.'
+      }
+      if (/failed to fetch|networkerror|load failed/i.test(msg)) {
+        return 'Unable to reach the server. Check your connection and try again.'
+      }
+      if (/timed out|timeout/i.test(msg)) {
+        return 'Request timed out while loading market data.'
+      }
+      if (/^HTTP \d+/i.test(msg)) {
+        return 'Failed to load market data.'
+      }
+      if (msg.length > 0) return msg
+    }
+  }
+  return 'Failed to load market data.'
+}
+
+export function summarizeIngestionErrors(items: ErrorSummaryItem[]): string | null {
+  if (items.length === 0) return null
+  const normalized = items.map((item) => ({
+    ticker: item.ticker,
+    reason: item.detail?.trim() || 'Failed to load market data.',
+  }))
+
+  if (normalized.length === 1) {
+    return `${normalized[0].ticker} failed to load: ${normalized[0].reason}`
+  }
+
+  const uniqueReasons = Array.from(new Set(normalized.map((item) => item.reason)))
+  if (uniqueReasons.length === 1) {
+    return `${normalized.length} assets failed to load: ${uniqueReasons[0]}`
+  }
+
+  const tickersPreview = normalized.map((item) => item.ticker).join(', ')
+  return `${normalized.length} assets failed to load (${tickersPreview}). Inspect individual chips for details.`
 }

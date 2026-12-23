@@ -19,7 +19,10 @@ export default function Dashboard() {
   const dateRange = useResolvedDateRange()
   const { resolvedTheme, toggleTheme } = useResolvedTheme()
   const queryString = useUrlSync()
-  const { statuses, retryTicker, isAnyLoading } = useIngestion(selectedTickers, dateRange)
+  const { statuses, retryTicker, retryAllFailed, isAnyLoading } = useIngestion(
+    selectedTickers,
+    dateRange
+  )
 
   const [copyFeedback, setCopyFeedback] = useState<'idle' | 'copied' | 'error'>('idle')
 
@@ -90,7 +93,11 @@ export default function Dashboard() {
         </div>
       </header>
 
-      <TickerChips statuses={statuses} onRetryTicker={retryTicker} />
+      <TickerChips
+        statuses={statuses}
+        onRetryTicker={retryTicker}
+        onRetryAllFailed={retryAllFailed}
+      />
 
       <main className="app-main">
         {selectedTickers.length < 2 ? (

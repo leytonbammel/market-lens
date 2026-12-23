@@ -6,7 +6,8 @@ export default function PresetsMenu() {
   const [open, setOpen] = useState(false)
   const replaceTickers = useMarketStore((s) => s.replaceTickers)
   const wrapRef = useRef<HTMLDivElement>(null)
-  const menuId = useId()
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const popoverId = useId()
 
   useEffect(() => {
     if (!open) return
@@ -17,7 +18,9 @@ export default function PresetsMenu() {
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault()
         setOpen(false)
+        triggerRef.current?.focus()
       }
     }
     document.addEventListener('mousedown', onMouseDown)
@@ -31,16 +34,17 @@ export default function PresetsMenu() {
   const applyPreset = (preset: ThemedPreset) => {
     replaceTickers(preset.assets)
     setOpen(false)
+    triggerRef.current?.focus()
   }
 
   return (
     <div ref={wrapRef} className="menu-wrap">
       <button
+        ref={triggerRef}
         type="button"
         className="btn"
-        aria-haspopup="menu"
         aria-expanded={open}
-        aria-controls={menuId}
+        aria-controls={popoverId}
         onClick={() => setOpen((prev) => !prev)}
       >
         Presets
@@ -48,12 +52,11 @@ export default function PresetsMenu() {
       </button>
 
       {open && (
-        <div id={menuId} role="menu" aria-label="Asset presets" className="menu-popover">
+        <div id={popoverId} className="menu-popover" aria-label="Asset presets">
           {THEMED_PRESETS.map((preset) => (
             <button
               key={preset.id}
               type="button"
-              role="menuitem"
               className="menu-item"
               onClick={() => applyPreset(preset)}
             >

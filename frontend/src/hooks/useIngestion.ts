@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { fetchJobStatuses, postLoadAssets } from '../api/marketApi.ts'
-import { DateRange } from '../utils/dates.ts'
+import type { DateRange } from '../utils/dates.ts'
 import {
-  findTickersNeedingLoad,
+  formatIngestionError,
+  groupLoadBatches,
   isJobTerminal,
   isJobTimedOut,
   JOB_TIMEOUT_MS,
-  mergeRequestedRange,
   POLL_INTERVAL_MS,
+  POLL_REQUEST_TIMEOUT_MS,
+  POST_TIMEOUT_MS,
   TickerIngestionStatus,
 } from '../utils/ingestion.ts'
 
@@ -24,6 +26,7 @@ const DATA_QUERY_KEYS = [
 export interface UseIngestionResult {
   statuses: Record<string, TickerIngestionStatus>
   retryTicker: (ticker: string) => void
+  retryAllFailed: () => void
   isAnyLoading: boolean
 }
 
@@ -35,7 +38,20 @@ export function useIngestion(
   const [statuses, setStatuses] = useState<Record<string, TickerIngestionStatus>>({})
   const requestedRangesRef = useRef<Record<string, DateRange>>({})
   const statusesRef = useRef<Record<string, TickerIngestionStatus>>({})
+  const postControllersRef = useRef<Map<string, AbortController>>(new Map())
+  const mountedRef = useRef(true)
   statusesRef.current = statuses
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      for (const controller of postControllersRef.current.values()) {
+        controller.abort()
+      }
+      postControllersRef.current.clear()
+    }
+  }, [])
 
   const invalidateDataQueries = useCallback(() => {
     for (const queryKey of DATA_QUERY_KEYS) {
@@ -43,21 +59,24 @@ export function useIngestion(
     }
   }, [queryClient])
 
-  const dispatchLoad = useCallback(
+  const dispatchBatch = useCallback(
     async (tickersToLoad: string[], start: string, end: string) => {
       if (tickersToLoad.length === 0) return
 
       const previousRanges: Record<string, DateRange | undefined> = {}
       for (const ticker of tickersToLoad) {
         previousRanges[ticker] = requestedRangesRef.current[ticker]
-        requestedRangesRef.current[ticker] = mergeRequestedRange(
-          requestedRangesRef.current[ticker],
-          start,
-          end
-        )
+        requestedRangesRef.current[ticker] = { start, end }
       }
 
       const startedAt = Date.now()
+      const controller = new AbortController()
+      const timeoutId = window.setTimeout(() => controller.abort(), POST_TIMEOUT_MS)
+
+      for (const ticker of tickersToLoad) {
+        postControllersRef.current.set(ticker, controller)
+      }
+
       setStatuses((prev) => {
         const next = { ...prev }
         for (const ticker of tickersToLoad) {
@@ -72,26 +91,15 @@ export function useIngestion(
       })
 
       try {
-        const response = await postLoadAssets(tickersToLoad, start, end)
-        const returnedTickers = new Set<string>()
-        setStatuses((prev) => {
-          const next = { ...prev }
-          for (const job of response.jobs) {
-            returnedTickers.add(job.ticker)
-            const current = next[job.ticker]
-            if (!current || current.startedAt === startedAt) {
-              next[job.ticker] = {
-                state: 'pending',
-                detail: null,
-                jobId: job.job_id,
-                startedAt,
-              }
-            }
-          }
-          return next
-        })
+        const response = await postLoadAssets(tickersToLoad, start, end, controller.signal)
+        if (!mountedRef.current) return
+
+        const returnedTickers = new Set(response.jobs.map((job) => job.ticker))
 
         for (const ticker of tickersToLoad) {
+          if (postControllersRef.current.get(ticker) === controller) {
+            postControllersRef.current.delete(ticker)
+          }
           if (!returnedTickers.has(ticker)) {
             if (previousRanges[ticker]) {
               requestedRangesRef.current[ticker] = previousRanges[ticker]!
@@ -100,21 +108,55 @@ export function useIngestion(
             }
           }
         }
+
+        setStatuses((prev) => {
+          const next = { ...prev }
+          for (const job of response.jobs) {
+            const current = next[job.ticker]
+            if (!current || (current.startedAt === startedAt && !isJobTerminal(current.state))) {
+              next[job.ticker] = {
+                state: 'pending',
+                detail: null,
+                jobId: job.job_id,
+                startedAt,
+              }
+            }
+          }
+          for (const ticker of tickersToLoad) {
+            if (!returnedTickers.has(ticker)) {
+              const current = next[ticker]
+              if (current && current.startedAt === startedAt && !isJobTerminal(current.state)) {
+                next[ticker] = {
+                  state: 'error',
+                  detail: 'No ingestion job was created for this ticker.',
+                  jobId: null,
+                  startedAt,
+                }
+              }
+            }
+          }
+          return next
+        })
       } catch (err) {
-        const detail =
-          err instanceof Error ? err.message : 'Failed to enqueue ingestion job.'
+        if (!mountedRef.current) return
+        const detail = formatIngestionError(err)
+
         for (const ticker of tickersToLoad) {
+          if (postControllersRef.current.get(ticker) === controller) {
+            postControllersRef.current.delete(ticker)
+          }
           if (previousRanges[ticker]) {
             requestedRangesRef.current[ticker] = previousRanges[ticker]!
           } else {
             delete requestedRangesRef.current[ticker]
           }
         }
+
         setStatuses((prev) => {
           const next = { ...prev }
           for (const ticker of tickersToLoad) {
             const current = next[ticker]
-            if (!current || current.startedAt === startedAt) {
+            if (!current || (current.startedAt === startedAt && !isJobTerminal(current.state))) {
               next[ticker] = {
                 state: 'error',
                 detail,
@@ -125,6 +167,8 @@ export function useIngestion(
           }
           return next
         })
+      } finally {
+        window.clearTimeout(timeoutId)
       }
     },
     []
@@ -132,77 +176,92 @@ export function useIngestion(
 
   useEffect(() => {
     if (selectedTickers.length === 0) return
-    const toLoad = findTickersNeedingLoad(
+    const batches = groupLoadBatches(
       selectedTickers,
       requestedRangesRef.current,
       dateRange.start,
       dateRange.end
     )
-    if (toLoad.length > 0) {
-      void dispatchLoad(toLoad, dateRange.start, dateRange.end)
+    for (const batch of batches) {
+      void dispatchBatch(batch.tickers, batch.start, batch.end)
     }
-  }, [selectedTickers, dateRange.start, dateRange.end, dispatchLoad])
+  }, [selectedTickers, dateRange.start, dateRange.end, dispatchBatch])
 
-  const hasActiveJobs = Object.values(statuses).some(
-    (entry) => entry.jobId !== null && !isJobTerminal(entry.state)
+  const hasNonTerminalJobs = Object.values(statuses).some(
+    (entry) => !isJobTerminal(entry.state)
   )
 
   useEffect(() => {
-    if (!hasActiveJobs) return
+    if (!hasNonTerminalJobs) return
 
     let cancelled = false
     let inFlight = false
+    let activePollController: AbortController | null = null
 
     const poll = async () => {
-      if (cancelled || inFlight) return
-      inFlight = true
-      try {
-        const now = Date.now()
-        const snapshot = statusesRef.current
-        const activeEntries: Array<{ ticker: string; status: TickerIngestionStatus }> = []
-        const timedOutTickers: string[] = []
+      if (cancelled) return
 
-        for (const [ticker, entry] of Object.entries(snapshot)) {
-          if (!entry.jobId || isJobTerminal(entry.state)) continue
-          if (isJobTimedOut(entry.startedAt, now, JOB_TIMEOUT_MS)) {
-            timedOutTickers.push(ticker)
-          } else {
-            activeEntries.push({ ticker, status: entry })
+      // Always check 90s timeouts first — even if a GET is in flight or a POST has no jobId yet.
+      const now = Date.now()
+      const snapshot = statusesRef.current
+      const timedOutTickers: string[] = []
+      const pollableEntries: Array<{ ticker: string; jobId: string }> = []
+
+      for (const [ticker, entry] of Object.entries(snapshot)) {
+        if (isJobTerminal(entry.state)) continue
+        if (isJobTimedOut(entry.startedAt, now, JOB_TIMEOUT_MS)) {
+          timedOutTickers.push(ticker)
+        } else if (entry.jobId) {
+          pollableEntries.push({ ticker, jobId: entry.jobId })
+        }
+      }
+
+      if (timedOutTickers.length > 0) {
+        for (const ticker of timedOutTickers) {
+          delete requestedRangesRef.current[ticker]
+          const postCtrl = postControllersRef.current.get(ticker)
+          if (postCtrl) {
+            postCtrl.abort()
+            postControllersRef.current.delete(ticker)
           }
         }
-
-        if (timedOutTickers.length > 0) {
+        setStatuses((prev) => {
+          let changed = false
+          const next = { ...prev }
           for (const ticker of timedOutTickers) {
-            delete requestedRangesRef.current[ticker]
-          }
-          setStatuses((prev) => {
-            const next = { ...prev }
-            for (const ticker of timedOutTickers) {
-              const cur = next[ticker]
-              if (cur && !isJobTerminal(cur.state)) {
-                next[ticker] = {
-                  ...cur,
-                  state: 'error',
-                  detail: 'Timed out after 90s waiting for data ingestion.',
-                }
+            const cur = next[ticker]
+            if (cur && !isJobTerminal(cur.state)) {
+              changed = true
+              next[ticker] = {
+                ...cur,
+                state: 'error',
+                detail: 'Timed out after 90s waiting for data ingestion.',
               }
             }
-            return next
-          })
-        }
+          }
+          return changed ? next : prev
+        })
+      }
 
-        if (activeEntries.length === 0) return
+      if (inFlight || pollableEntries.length === 0) return
 
+      inFlight = true
+      const pollController = new AbortController()
+      activePollController = pollController
+      const pollTimeoutId = window.setTimeout(
+        () => pollController.abort(),
+        POLL_REQUEST_TIMEOUT_MS
+      )
+
+      try {
         const jobIdToTicker = new Map<string, string>()
         const ids: string[] = []
-        for (const { ticker, status } of activeEntries) {
-          if (status.jobId) {
-            jobIdToTicker.set(status.jobId, ticker)
-            ids.push(status.jobId)
-          }
+        for (const { ticker, jobId } of pollableEntries) {
+          jobIdToTicker.set(jobId, ticker)
+          ids.push(jobId)
         }
 
-        const results = await fetchJobStatuses(ids)
+        const results = await fetchJobStatuses(ids, pollController.signal)
         if (cancelled) return
 
         const latestSnapshot = statusesRef.current
@@ -251,8 +310,12 @@ export function useIngestion(
           invalidateDataQueries()
         }
       } catch {
-        // Transient polling error: keep polling until jobs finish or hit the 90s timeout
+        // Transient polling error or per-request timeout: keep polling until 90s job timeout
       } finally {
+        window.clearTimeout(pollTimeoutId)
+        if (activePollController === pollController) {
+          activePollController = null
+        }
         inFlight = false
       }
     }
@@ -264,21 +327,33 @@ export function useIngestion(
     return () => {
       cancelled = true
       window.clearInterval(timer)
+      if (activePollController) {
+        activePollController.abort()
+      }
     }
-  }, [hasActiveJobs, invalidateDataQueries])
+  }, [hasNonTerminalJobs, invalidateDataQueries])
 
   const retryTicker = useCallback(
     (ticker: string) => {
       delete requestedRangesRef.current[ticker]
-      void dispatchLoad([ticker], dateRange.start, dateRange.end)
+      void dispatchBatch([ticker], dateRange.start, dateRange.end)
     },
-    [dateRange.start, dateRange.end, dispatchLoad]
+    [dateRange.start, dateRange.end, dispatchBatch]
   )
+
+  const retryAllFailed = useCallback(() => {
+    const failed = selectedTickers.filter((ticker) => statusesRef.current[ticker]?.state === 'error')
+    if (failed.length === 0) return
+    for (const ticker of failed) {
+      delete requestedRangesRef.current[ticker]
+    }
+    void dispatchBatch(failed, dateRange.start, dateRange.end)
+  }, [selectedTickers, dateRange.start, dateRange.end, dispatchBatch])
 
   const isAnyLoading = selectedTickers.some((ticker) => {
     const entry = statuses[ticker]
     return Boolean(entry && !isJobTerminal(entry.state))
   })
 
-  return { statuses, retryTicker, isAnyLoading }
+  return { statuses, retryTicker, retryAllFailed, isAnyLoading }
 }

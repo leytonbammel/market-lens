@@ -22,12 +22,11 @@ export default function EmptyState() {
         </p>
       </div>
 
-      <div className="preset-grid" role="list" aria-label="Themed asset presets">
+      <div className="preset-grid" aria-label="Themed asset presets">
         {THEMED_PRESETS.map((preset) => (
           <button
             key={preset.id}
             type="button"
-            role="listitem"
             className="preset-card"
             onClick={() => replaceTickers(preset.assets)}
           >

@@ -85,6 +85,20 @@ export function resolveDateRange(
   return resolvePresetRange(activePreset, today)
 }
 
+export function isCommitableDateRange(
+  start: string,
+  end: string,
+  maxDate?: string
+): boolean {
+  if (!isValidIsoDate(start) || !isValidIsoDate(end)) return false
+  const startYear = Number(start.slice(0, 4))
+  const endYear = Number(end.slice(0, 4))
+  if (startYear < 1900 || endYear < 1900) return false
+  if (start > end) return false
+  if (maxDate && isValidIsoDate(maxDate) && end > maxDate) return false
+  return true
+}
+
 export function inferPresetFromRange(
   start: string,
   end: string,

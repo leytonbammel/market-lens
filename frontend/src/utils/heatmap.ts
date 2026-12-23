@@ -9,6 +9,18 @@ export interface MatrixLike {
   matrix: Record<string, Record<string, number | null>>
 }
 
+export interface HeatmapColorScale {
+  neg: string
+  mid: string
+  pos: string
+}
+
+export interface HeatmapLabelSpec {
+  showLabels: boolean
+  fontSize: number
+  margins: { l: number; r: number; t: number; b: number }
+}
+
 export function getOrderedTickers(data: MatrixLike | null | undefined): string[] {
   if (!data) return []
   const present = new Set(data.tickers)
@@ -19,14 +31,121 @@ export function getOrderedTickers(data: MatrixLike | null | undefined): string[]
   return data.tickers.filter((t) => Boolean(data.matrix[t]))
 }
 
+export function parseHexColor(hex: string): [number, number, number] | null {
+  const cleaned = hex.trim().replace(/^#/, '')
+  if (/^[0-9a-f]{3}$/i.test(cleaned)) {
+    const r = parseInt(cleaned[0] + cleaned[0], 16)
+    const g = parseInt(cleaned[1] + cleaned[1], 16)
+    const b = parseInt(cleaned[2] + cleaned[2], 16)
+    return [r, g, b]
+  }
+  if (/^[0-9a-f]{6}$/i.test(cleaned)) {
+    const r = parseInt(cleaned.slice(0, 2), 16)
+    const g = parseInt(cleaned.slice(2, 4), 16)
+    const b = parseInt(cleaned.slice(4, 6), 16)
+    return [r, g, b]
+  }
+  return null
+}
+
+function linearizeChannel(channel255: number): number {
+  const s = channel255 / 255
+  return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)
+}
+
+export function relativeLuminance(rgb: [number, number, number]): number {
+  return (
+    0.2126 * linearizeChannel(rgb[0]) +
+    0.7152 * linearizeChannel(rgb[1]) +
+    0.0722 * linearizeChannel(rgb[2])
+  )
+}
+
+export function contrastRatio(l1: number, l2: number): number {
+  const lighter = Math.max(l1, l2)
+  const darker = Math.min(l1, l2)
+  return (lighter + 0.05) / (darker + 0.05)
+}
+
+export function interpolateCellRgb(
+  value: number,
+  scale: HeatmapColorScale
+): [number, number, number] | null {
+  const clamped = Math.max(-1, Math.min(1, value))
+  const negRgb = parseHexColor(scale.neg)
+  const midRgb = parseHexColor(scale.mid)
+  const posRgb = parseHexColor(scale.pos)
+  if (!negRgb || !midRgb || !posRgb) return null
+
+  const from = clamped < 0 ? midRgb : midRgb
+  const to = clamped < 0 ? negRgb : posRgb
+  const t = Math.abs(clamped)
+
+  return [
+    Math.round(from[0] + (to[0] - from[0]) * t),
+    Math.round(from[1] + (to[1] - from[1]) * t),
+    Math.round(from[2] + (to[2] - from[2]) * t),
+  ]
+}
+
+const LIGHT_TEXT = '#ffffff'
+const DARK_TEXT = '#0b0b0b'
+const LIGHT_TEXT_LUM = relativeLuminance([255, 255, 255])
+const DARK_TEXT_LUM = relativeLuminance([11, 11, 11])
+
 export function getHeatmapCellTextColor(
   value: number | null | undefined,
+  scale: HeatmapColorScale,
   neutralTextColor: string
 ): string {
   if (value === null || value === undefined || Number.isNaN(value)) {
     return neutralTextColor
   }
-  return Math.abs(value) >= 0.45 ? '#ffffff' : neutralTextColor
+  const rgb = interpolateCellRgb(value, scale)
+  if (!rgb) return neutralTextColor
+  const bgLum = relativeLuminance(rgb)
+  const lightContrast = contrastRatio(bgLum, LIGHT_TEXT_LUM)
+  const darkContrast = contrastRatio(bgLum, DARK_TEXT_LUM)
+  return lightContrast >= darkContrast ? LIGHT_TEXT : DARK_TEXT
+}
+
+export function getHeatmapLabelSpec(
+  containerWidth: number,
+  containerHeight: number,
+  tickerCount: number
+): HeatmapLabelSpec {
+  const compact = containerWidth > 0 && containerWidth < 480
+  const margins = compact
+    ? { l: 64, r: 42, t: 8, b: 64 }
+    : { l: 96, r: 56, t: 12, b: 84 }
+
+  if (tickerCount <= 0) {
+    return { showLabels: false, fontSize: 0, margins }
+  }
+
+  // Colorbar + padding occupy ~36px inside right margin/plot area on narrow views.
+  const effectiveW = Math.max(0, containerWidth - margins.l - margins.r - 24)
+  const effectiveH = Math.max(0, containerHeight - margins.t - margins.b)
+
+  if (containerWidth <= 0 || containerHeight <= 0) {
+    return {
+      showLabels: tickerCount <= 12,
+      fontSize: tickerCount > 10 ? 10 : 11,
+      margins,
+    }
+  }
+
+  const cellPx = Math.min(effectiveW / tickerCount, effectiveH / tickerCount)
+  if (cellPx < 30) {
+    return { showLabels: false, fontSize: 0, margins }
+  }
+  if (cellPx < 40) {
+    return { showLabels: true, fontSize: 9, margins }
+  }
+  if (cellPx < 52) {
+    return { showLabels: true, fontSize: 10, margins }
+  }
+  return { showLabels: true, fontSize: 11, margins }
 }
 
 export function moveHeatmapCursor(
