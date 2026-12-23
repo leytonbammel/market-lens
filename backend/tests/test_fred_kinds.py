@@ -322,6 +322,8 @@ def test_load_prices_classifies_stored_metadata(monkeypatch):
             if "FROM fred_series" in sql:
                 return Result([("FRED:UNRATE", "Percent", "Monthly"),
                                ("FRED:M2SL", "Billions of Dollars", "Monthly")])
+            if "close <= 0" in sql:
+                return Result([])
             return Result([("FRED:M2SL", datetime(2024, 1, 1, tzinfo=timezone.utc), 1.0)])
 
     @asynccontextmanager
@@ -373,3 +375,40 @@ def test_only_levels_that_are_not_prices_change_their_measure():
     })
     kinds = stats.measured_kinds(frame, {"CSV:x": "price"})
     assert kinds == {"CSV:x": "price", "FRED:BOPGSTB": "rate", "FRED:ZERO": "rate"}
+
+
+def test_a_value_at_or_below_zero_outside_the_range_still_counts(monkeypatch):
+    """The kind belongs to the series, so it cannot change with the date picker."""
+    queries = []
+
+    class Result:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def fetchall(self):
+            return self.rows
+
+    class Session:
+        async def connection(self, execution_options):
+            pass
+
+        async def execute(self, statement, params):
+            sql = str(statement)
+            queries.append((sql, params))
+            if "FROM fred_series" in sql:
+                return Result([("FRED:DGS10", "Percent", "Daily"),
+                               ("FRED:DCOILWTICO", "Dollars per Barrel", "Daily")])
+            if "close <= 0" in sql:  # ever, whatever the range
+                return Result([(t,) for t in params["tickers"]])
+            return Result([("FRED:STLFSI4", datetime(2024, 1, 5, tzinfo=timezone.utc), 0.5)])
+
+    @asynccontextmanager
+    async def session():
+        yield Session()
+
+    monkeypatch.setattr(correlation, "AsyncSessionLocal", session)
+    tickers = ["SPY", "FRED:STLFSI4", "FRED:DGS10", "FRED:DCOILWTICO"]
+    _, kinds = asyncio.run(correlation._load_prices(tickers, date(2024, 1, 1), date(2024, 2, 1)))
+    assert kinds == {"FRED:STLFSI4": "rate", "FRED:DGS10": "rate", "FRED:DCOILWTICO": "price"}
+    (sql, params), = [q for q in queries if "close <= 0" in q[0]]
+    assert ":start" not in sql and params == {"tickers": tickers[1:]}

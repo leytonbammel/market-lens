@@ -93,18 +93,18 @@ def _full_kind(ticker: str, kinds: Kinds | None) -> str:
     return "price"
 
 
-def measured_kinds(prices: pd.DataFrame, kinds: Kinds) -> dict[str, str]:
-    """`kinds`, with "rate" for a level that reaches zero or below in these prices.
+def signed_kinds(signed: Iterable[str], kinds: Kinds) -> dict[str, str]:
+    """`kinds`, with "rate" for a level among `signed`, the series that reach zero or below.
 
     A balance or stress index has no log return there, so its changes are differences.
     Prices keep theirs.
     """
-    signed = {
-        t: "rate"
-        for t in prices.columns
-        if _full_kind(t, kinds) == "index" and (prices[t] <= 0).any()
-    }
-    return {**kinds, **signed}
+    return {**kinds, **{t: "rate" for t in signed if _full_kind(t, kinds) == "index"}}
+
+
+def measured_kinds(prices: pd.DataFrame, kinds: Kinds) -> dict[str, str]:
+    """signed_kinds from the values in `prices`."""
+    return signed_kinds([t for t in prices.columns if (prices[t] <= 0).any()], kinds)
 
 
 def kind_of(ticker: str, kinds: Kinds | None = None) -> str:

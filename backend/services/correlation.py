@@ -40,6 +40,15 @@ async def _load_prices(
                 (ticker, stats.fred_kind(units, frequency))
                 for ticker, units, frequency in stored.fetchall()
             )
+            # Over all stored dates: the kind must not change with the requested range.
+            signed = await session.execute(
+                text(
+                    "SELECT DISTINCT ticker FROM price_data "
+                    "WHERE ticker = ANY(:tickers) AND close <= 0"
+                ),
+                {"tickers": fred},
+            )
+            kinds = stats.signed_kinds([ticker for (ticker,) in signed.fetchall()], kinds)
         if imported:
             stored = await session.execute(
                 text(

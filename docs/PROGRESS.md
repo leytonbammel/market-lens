@@ -2,7 +2,7 @@
 
 ## Status
 Branch `improvements` (local, never pushed, not merged). Tasks 1-20 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23: 492 backend tests, 201 frontend tests, 17 Playwright E2E tests, build.
+Verified 2026-12-23: 493 backend tests, 201 frontend tests, 17 Playwright E2E tests, build.
 
 - [x] Task 1 statistics
 - [x] Task 2 ingestion/backend
@@ -49,7 +49,6 @@ Judgment calls (cost if wrong):
 
 ## Open items
 - Scanner returns the top 25 rows (`significant_total` counts all).
-- A FRED level is measured by differences only if the requested range holds a value <= 0, so `BOPGSTB` or `STLFSI4` over an all-positive range still use log returns.
 - A FRED series whose metadata request keeps failing gets no `fetch_log` row: each load fetches it again, and the daily refresh skips it until it has been classified.
 - A Yahoo error inside a successful timezone response ends as `no_data` (chip Retry covers it).
 - Aborted browser requests do not stop backend computation, but an identical request that overlaps joins it.
