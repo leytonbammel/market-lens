@@ -14,7 +14,7 @@ describe('refused host header', () => {
   it('leaves other errors as they were', () => {
     expect(describeHttpError(400, 'Bad request', 'x')).toBe('HTTP 400: Bad request')
     expect(describeHttpError(422, 'Invalid host header', 'x')).toBe('HTTP 422: Invalid host header')
-    expect(describeHttpError(502, '', 'x')).toBe('HTTP 502')
+    expect(describeHttpError(404, '', 'x')).toBe('HTTP 404')
   })
 
   it('is picked out of an error, for places with their own general message', () => {
@@ -30,4 +30,10 @@ describe('refused host header', () => {
     expect(formatIngestionError({ status: 400, message: 'HTTP 400: other' })).toMatch(/Invalid ticker/)
     expect(parseUploadError(400, 'Invalid host header').message).toContain('ALLOWED_HOSTS')
   })
+})
+
+it('explains a stopped server in words, but keeps a reason the API gave', () => {
+  expect(describeHttpError(500, '')).toMatch(/could not answer.*HTTP 500/)
+  expect(describeHttpError(502, '<html>Bad Gateway</html>')).toMatch(/could not answer.*HTTP 502/)
+  expect(describeHttpError(503, '{"detail":"busy"}')).toContain('busy')
 })

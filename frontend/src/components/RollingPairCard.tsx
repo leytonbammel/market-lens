@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react'
 import { useRollingPair } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
+import { useAwaitingTickers } from '../hooks/useAwaitingTickers.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import { formatSmall } from '../utils/numbers.ts'
 import { shouldHideWeekends } from '../utils/pairChart.ts'
@@ -22,13 +23,14 @@ export default function RollingPairCard() {
   const dateRange = useResolvedDateRange()
   const tokens = useChartTokens()
 
-  const { data, isLoading, isPlaceholderData, isError, error, refetch } = useRollingPair(
+  const { data, isLoading, isFetching, isPlaceholderData, isError, error, refetch } = useRollingPair(
     focusPair?.a ?? null,
     focusPair?.b ?? null,
     dateRange.start,
     dateRange.end,
     windowDays
   )
+  const awaiting = useAwaitingTickers(focusPair ? [focusPair.a, focusPair.b] : [], isFetching)
 
   const latestCorr = useMemo(() => latestFinite(data?.corr), [data?.corr])
   const latestBeta = useMemo(() => latestFinite(data?.beta), [data?.beta])
@@ -173,6 +175,7 @@ export default function RollingPairCard() {
       emptyMessage={emptyMessage}
       errorMessage={error instanceof Error ? error.message : 'Failed to load rolling metrics.'}
       onRetry={() => void refetch()}
+      awaitingData={awaiting.length > 0}
       updating={isPlaceholderData}
     >
       <div className="subchart-block">

@@ -1,16 +1,17 @@
 import React, { useMemo } from 'react'
 import { useCorrelationMatrix, useDiversification } from '../api/marketApi.ts'
+import { useAwaitingTickers } from '../hooks/useAwaitingTickers.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import {
   computeMatrixInsights,
   PairInsight,
   summarizeDiversification,
 } from '../utils/insights.ts'
+import { formatSigned } from '../utils/numbers.ts'
 import Card from './Card.tsx'
 
 function formatSignedCorr(value: number): string {
-  const prefix = value > 0 ? '+' : ''
-  return `${prefix}${value.toFixed(2)}`
+  return formatSigned(value, 2)
 }
 
 function isPairSelected(
@@ -31,12 +32,13 @@ export default function InsightsCard() {
   const selectPair = useMarketStore((s) => s.selectPair)
   const dateRange = useResolvedDateRange()
 
-  const { data, isLoading, isPlaceholderData, isError, error, refetch } = useCorrelationMatrix(
+  const { data, isLoading, isFetching, isPlaceholderData, isError, error, refetch } = useCorrelationMatrix(
     selectedTickers,
     dateRange.start,
     dateRange.end,
     windowDays
   )
+  const awaiting = useAwaitingTickers(selectedTickers, isFetching)
 
   const {
     data: divData,
@@ -136,6 +138,7 @@ export default function InsightsCard() {
       emptyMessage="Need at least 2 assets with data to summarize pair relationships."
       errorMessage={error instanceof Error ? error.message : 'Failed to compute pair insights.'}
       onRetry={() => void refetch()}
+      awaitingData={awaiting.length > 0}
       updating={isPlaceholderData || divPlaceholder}
     >
       <div className="insights-grid">

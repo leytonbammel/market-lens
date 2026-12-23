@@ -18,7 +18,8 @@ import {
   POST_TIMEOUT_MS,
   TickerIngestionStatus,
 } from '../utils/ingestion.ts'
-import { isCsvTicker } from '../utils/presets.ts'
+import { isCsvTicker, MAX_TICKERS } from '../utils/presets.ts'
+import { retryTransient } from '../utils/retry.ts'
 
 const DATA_QUERY_KEYS = [
   ['correlationMatrix'],
@@ -112,12 +113,9 @@ export function useIngestion(
       })
 
       try {
-        const response = await postLoadAssets(
-          tickersToLoad,
-          start,
-          end,
-          controller.signal,
-          force
+        const response = await retryTransient(
+          () => postLoadAssets(tickersToLoad, start, end, controller.signal, force),
+          controller.signal
         )
         if (!mountedRef.current) return
 
@@ -125,9 +123,9 @@ export function useIngestion(
         const freshTickers = new Set(response.fresh ?? [])
 
         for (const ticker of tickersToLoad) {
-          if (postControllersRef.current.get(ticker) === controller) {
-            postControllersRef.current.delete(ticker)
-          }
+          // A newer request owns the ticker's range now.
+          if (postControllersRef.current.get(ticker) !== controller) continue
+          postControllersRef.current.delete(ticker)
           if (!returnedTickers.has(ticker) && !freshTickers.has(ticker)) {
             if (previousRanges[ticker]) {
               requestedRangesRef.current[ticker] = previousRanges[ticker]!
@@ -143,9 +141,8 @@ export function useIngestion(
         const detail = formatIngestionError(err)
 
         for (const ticker of tickersToLoad) {
-          if (postControllersRef.current.get(ticker) === controller) {
-            postControllersRef.current.delete(ticker)
-          }
+          if (postControllersRef.current.get(ticker) !== controller) continue
+          postControllersRef.current.delete(ticker)
           if (previousRanges[ticker]) {
             requestedRangesRef.current[ticker] = previousRanges[ticker]!
           } else {
@@ -348,13 +345,22 @@ export function useIngestion(
   )
 
   const retryAllFailed = useCallback(() => {
-    const failed = selectedTickers.filter((ticker) => statusesRef.current[ticker]?.state === 'error')
+    const wanted = benchmark ? [...selectedTickers, benchmark] : selectedTickers
+    const failed = wanted.filter((ticker) => statusesRef.current[ticker]?.state === 'error')
     if (failed.length === 0) return
     for (const ticker of failed) {
       delete requestedRangesRef.current[ticker]
     }
-    void dispatchBatch(failed, dateRange.start, dateRange.end, true)
-  }, [selectedTickers, dateRange.start, dateRange.end, dispatchBatch])
+    // The API limits the number of tickers in one request.
+    for (let i = 0; i < failed.length; i += MAX_TICKERS) {
+      void dispatchBatch(failed.slice(i, i + MAX_TICKERS), dateRange.start, dateRange.end, true)
+    }
+  }, [selectedTickers, benchmark, dateRange.start, dateRange.end, dispatchBatch])
+
+  useEffect(() => {
+    window.addEventListener('online', retryAllFailed)
+    return () => window.removeEventListener('online', retryAllFailed)
+  }, [retryAllFailed])
 
   const isAnyLoading = selectedTickers.some((ticker) => {
     const entry = statuses[ticker]

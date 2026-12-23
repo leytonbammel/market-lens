@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react'
 import { usePairScatter } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
+import { useAwaitingTickers } from '../hooks/useAwaitingTickers.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import {
   computeRegressionLine,
@@ -16,12 +17,13 @@ export default function PairScatterCard() {
   const dateRange = useResolvedDateRange()
   const tokens = useChartTokens()
 
-  const { data, isLoading, isPlaceholderData, isError, error, refetch } = usePairScatter(
+  const { data, isLoading, isFetching, isPlaceholderData, isError, error, refetch } = usePairScatter(
     focusPair?.a ?? null,
     focusPair?.b ?? null,
     dateRange.start,
     dateRange.end
   )
+  const awaiting = useAwaitingTickers(focusPair ? [focusPair.a, focusPair.b] : [], isFetching)
 
   const regression = useMemo(
     () => (data ? computeRegressionLine(data.points, data.alpha, data.beta) : null),
@@ -138,6 +140,7 @@ export default function PairScatterCard() {
       emptyMessage={emptyMessage}
       errorMessage={error instanceof Error ? error.message : 'Failed to load pair scatter.'}
       onRetry={() => void refetch()}
+      awaitingData={awaiting.length > 0}
       updating={isPlaceholderData}
     >
       <Plot

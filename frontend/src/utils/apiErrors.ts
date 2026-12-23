@@ -1,5 +1,9 @@
 const INVALID_HOST_RE = /invalid host header/i
 
+export const UNREACHABLE_MESSAGE =
+  'Unable to reach the server. Check your connection and try again.'
+const UNAVAILABLE_MESSAGE = 'The server could not answer. It may be restarting, so try again soon.'
+
 function currentHostname(): string {
   return typeof window === 'undefined' ? '' : window.location.hostname
 }
@@ -21,5 +25,7 @@ export function hostHintFrom(error: unknown): string | null {
 }
 
 export function describeHttpError(status: number, body: string, hostname?: string): string {
+  // A proxy answers for a stopped server with an empty body, its status text or an HTML page.
+  if (status >= 500 && !body.trim().startsWith('{')) return `${UNAVAILABLE_MESSAGE} (HTTP ${status})`
   return invalidHostHint(status, body, hostname) ?? (body ? `HTTP ${status}: ${body}` : `HTTP ${status}`)
 }

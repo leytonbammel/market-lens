@@ -71,7 +71,7 @@ export default function CorrelationHeatmap({
 
   const isStressRegime = regime !== 'all'
 
-  const { data, isLoading, isPlaceholderData, isError, error, refetch } = useCorrelationMatrix(
+  const { data, isLoading, isFetching, isPlaceholderData, isError, error, refetch } = useCorrelationMatrix(
     selectedTickers,
     dateRange.start,
     dateRange.end,
@@ -445,7 +445,10 @@ export default function CorrelationHeatmap({
     setFocusPair({ a: nextA, b: nextB })
   }
 
-  const missingTickers = isPlaceholderData ? [] : data?.missing ?? []
+  const missingAwaiting = tickersAwaitingData(selectedTickers, statuses, isAnyLoading || isFetching)
+  const missingTickers = isPlaceholderData
+    ? []
+    : (data?.missing ?? []).filter((ticker) => !missingAwaiting.includes(ticker))
   const stressExcluded = stressQuery.isPlaceholderData ? [] : stressData?.excluded ?? []
   const hasStressMatrices = Boolean(
     stressData && stressData.stress !== null && stressData.calm !== null

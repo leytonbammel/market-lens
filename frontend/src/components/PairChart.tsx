@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react'
 import { usePairChart } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
+import { useAwaitingTickers } from '../hooks/useAwaitingTickers.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import { isSingleAxisPair, type SeriesKind, shouldHideWeekends } from '../utils/pairChart.ts'
 import Card from './Card.tsx'
@@ -14,12 +15,13 @@ export default function PairChart() {
   const dateRange = useResolvedDateRange()
   const tokens = useChartTokens()
 
-  const { data, isLoading, isPlaceholderData, isError, error, refetch } = usePairChart(
+  const { data, isLoading, isFetching, isPlaceholderData, isError, error, refetch } = usePairChart(
     focusPair?.a ?? null,
     focusPair?.b ?? null,
     dateRange.start,
     dateRange.end
   )
+  const awaiting = useAwaitingTickers(focusPair ? [focusPair.a, focusPair.b] : [], isFetching)
 
   const singleAxis = data ? isSingleAxisPair(data.a_kind, data.b_kind) : true
 
@@ -183,6 +185,7 @@ export default function PairChart() {
       emptyMessage={emptyMessage}
       errorMessage={error instanceof Error ? error.message : 'Failed to load pair series.'}
       onRetry={() => void refetch()}
+      awaitingData={awaiting.length > 0}
       updating={isPlaceholderData}
     >
       <Plot

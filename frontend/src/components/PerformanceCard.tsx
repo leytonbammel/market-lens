@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useAssetSeries } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
+import { useAwaitingTickers } from '../hooks/useAwaitingTickers.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import {
   computeDrawdownYRange,
@@ -31,16 +32,19 @@ export default function PerformanceCard() {
     return () => observer.disconnect()
   }, [plotWrapEl])
 
-  const { data, isLoading, isPlaceholderData, isError, error, refetch } = useAssetSeries(
+  const { data, isLoading, isFetching, isPlaceholderData, isError, error, refetch } = useAssetSeries(
     selectedTickers,
     dateRange.start,
     dateRange.end
   )
+  const awaiting = useAwaitingTickers(selectedTickers, isFetching)
 
-  const { series, excluded, missingTickers } = useMemo(
+  const { series, excluded, missingTickers: absentTickers } = useMemo(
     () => extractPriceSeries(selectedTickers, data),
     [selectedTickers, data]
   )
+
+  const missingTickers = absentTickers.filter((ticker) => !awaiting.includes(ticker))
 
   const { plotData, plotLayout } = useMemo(() => {
     if (series.length === 0) {
@@ -193,6 +197,7 @@ export default function PerformanceCard() {
       emptyMessage={emptyMessage}
       errorMessage={error instanceof Error ? error.message : 'Failed to load performance series.'}
       onRetry={() => void refetch()}
+      awaitingData={awaiting.length > 0}
       updating={isPlaceholderData}
     >
       {missingTickers.length > 0 && !isPlaceholderData && (

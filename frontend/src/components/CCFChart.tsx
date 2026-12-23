@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react'
 import { useCCF, usePairChart } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
+import { useAwaitingTickers } from '../hooks/useAwaitingTickers.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import { describeCCFLeadLag, inferLagUnit } from '../utils/ccf.ts'
 import Card from './Card.tsx'
@@ -11,12 +12,13 @@ export default function CCFChart() {
   const dateRange = useResolvedDateRange()
   const tokens = useChartTokens()
 
-  const { data, isLoading, isPlaceholderData, isError, error, refetch } = useCCF(
+  const { data, isLoading, isFetching, isPlaceholderData, isError, error, refetch } = useCCF(
     focusPair?.a ?? null,
     focusPair?.b ?? null,
     dateRange.start,
     dateRange.end
   )
+  const awaiting = useAwaitingTickers(focusPair ? [focusPair.a, focusPair.b] : [], isFetching)
 
   const { data: pairData } = usePairChart(
     focusPair?.a ?? null,
@@ -166,6 +168,7 @@ export default function CCFChart() {
       emptyMessage={emptyMessage}
       errorMessage={error instanceof Error ? error.message : 'Failed to load cross-correlation.'}
       onRetry={() => void refetch()}
+      awaitingData={awaiting.length > 0}
       updating={isPlaceholderData}
     >
       {summary ? (

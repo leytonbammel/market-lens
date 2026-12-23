@@ -1,18 +1,19 @@
 import React, { useMemo } from 'react'
 import { useLeadLag } from '../api/marketApi.ts'
+import { useAwaitingTickers } from '../hooks/useAwaitingTickers.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import {
   filterLeadLagPairs,
   formatLagObs,
   isLeadLagPairSelected,
 } from '../utils/leadLag.ts'
+import { formatSigned } from '../utils/numbers.ts'
 import Card from './Card.tsx'
 
 const MAX_LAG_OPTIONS = [5, 10, 20, 30] as const
 
 function formatSignedCorr(value: number): string {
-  const prefix = value > 0 ? '+' : ''
-  return `${prefix}${value.toFixed(3)}`
+  return formatSigned(value, 3)
 }
 
 export default function LeadLagScannerCard() {
@@ -25,12 +26,13 @@ export default function LeadLagScannerCard() {
   const setShowNonSignificant = useMarketStore((s) => s.setScannerShowNonSignificant)
   const dateRange = useResolvedDateRange()
 
-  const { data, isLoading, isPlaceholderData, isError, error, refetch } = useLeadLag(
+  const { data, isLoading, isFetching, isPlaceholderData, isError, error, refetch } = useLeadLag(
     selectedTickers,
     dateRange.start,
     dateRange.end,
     maxLag
   )
+  const awaiting = useAwaitingTickers(selectedTickers, isFetching)
 
   const pairs = data?.pairs ?? []
   const tested = data?.tested ?? 0
@@ -57,7 +59,7 @@ export default function LeadLagScannerCard() {
   const isTruncated = tested > pairs.length
   const subtitle =
     status === 'ready'
-      ? `${tested} ${tested === 1 ? 'pair' : 'pairs'} tested${isTruncated ? ` (top ${pairs.length} shown)` : ''} · max lag ${maxLag} obs · historical, not predictive`
+      ? `${tested} ${tested === 1 ? 'pair' : 'pairs'} tested${isTruncated && showNonSignificant ? ` (top ${visibleRows.length} shown)` : ''} · max lag ${maxLag} obs · historical, not predictive`
       : 'Historical, not predictive'
 
   return (
@@ -109,6 +111,7 @@ export default function LeadLagScannerCard() {
       emptyMessage={emptyMessage}
       errorMessage={error instanceof Error ? error.message : 'Failed to scan lead/lag pairs.'}
       onRetry={() => void refetch()}
+      awaitingData={awaiting.length > 0}
       updating={isPlaceholderData}
     >
       {visibleRows.length === 0 ? (

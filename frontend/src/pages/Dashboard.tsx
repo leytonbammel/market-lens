@@ -24,7 +24,9 @@ import SummaryCard from '../components/SummaryCard.tsx'
 import TickerChips from '../components/TickerChips.tsx'
 import ViewTabs from '../components/ViewTabs.tsx'
 import WindowSelector from '../components/WindowSelector.tsx'
+import { IngestionStatusContext } from '../hooks/useAwaitingTickers.ts'
 import { useIngestion } from '../hooks/useIngestion.ts'
+import { useMissingNames } from '../hooks/useMissingNames.ts'
 import { useResolvedTheme } from '../hooks/useTheme.ts'
 import { useUrlSync } from '../hooks/useUrlSync.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
@@ -48,6 +50,8 @@ export default function Dashboard() {
     dateRange,
     getStressBenchmarkToLoad(heatmapRegime, selectedTickers, stressBenchmark)
   )
+
+  useMissingNames(selectedTickers)
 
   const appShellRef = useRef<HTMLDivElement>(null)
   const headerRef = useRef<HTMLElement>(null)
@@ -385,7 +389,9 @@ export default function Dashboard() {
             tabIndex={0}
             className="view-tabpanel"
           >
-            {renderActiveView()}
+            <IngestionStatusContext.Provider value={statuses}>
+              {renderActiveView()}
+            </IngestionStatusContext.Provider>
           </div>
         )}
       </main>

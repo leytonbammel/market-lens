@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { describeHttpError } from '../utils/apiErrors.ts'
+import { describeHttpError, UNREACHABLE_MESSAGE } from '../utils/apiErrors.ts'
 import type { CCFBest, CCFPoint } from '../utils/ccf.ts'
 import { parseUploadError, type UploadedSeries, type UploadProblem } from '../utils/csvImport.ts'
 import type { JobState } from '../utils/ingestion.ts'
@@ -7,6 +7,7 @@ import type { SeriesKind } from '../utils/pairChart.ts'
 import { keepForSameBasket, keepForSamePair } from '../utils/placeholder.ts'
 
 const BASE = '/api'
+const MAX_JOB_IDS = 50 // the most /assets/jobs accepts at once
 
 export class ApiError extends Error {
   status: number
@@ -19,7 +20,13 @@ export class ApiError extends Error {
 }
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init)
+  let res: Response
+  try {
+    res = await fetch(url, init)
+  } catch (error) {
+    // The browser's own words, such as "Failed to fetch", explain nothing.
+    throw error instanceof TypeError ? new TypeError(UNREACHABLE_MESSAGE) : error
+  }
   if (!res.ok) {
     let detail = ''
     try {
@@ -256,18 +263,34 @@ export async function fetchJobStatuses(
   signal?: AbortSignal
 ): Promise<JobStatusResponse[]> {
   if (jobIds.length === 0) return []
-  const qs = encodeURIComponent(jobIds.join(','))
-  return fetchJson<JobStatusResponse[]>(`${BASE}/assets/jobs?ids=${qs}`, { signal })
+  const batches: string[][] = []
+  for (let i = 0; i < jobIds.length; i += MAX_JOB_IDS) {
+    batches.push(jobIds.slice(i, i + MAX_JOB_IDS))
+  }
+  const results = await Promise.all(
+    batches.map((batch) => {
+      const qs = encodeURIComponent(batch.join(','))
+      return fetchJson<JobStatusResponse[]>(`${BASE}/assets/jobs?ids=${qs}`, { signal })
+    })
+  )
+  return results.flat()
+}
+
+export function assetSearchQuery(query: string) {
+  return {
+    queryKey: ['assetSearch', query],
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      fetchJson<AssetResult[]>(`${BASE}/assets/search?q=${encodeURIComponent(query)}`, { signal }),
+    staleTime: 86_400_000,
+  }
 }
 
 export function useAssetSearch(query: string) {
   const trimmed = query.trim()
   return useQuery<AssetResult[]>({
-    queryKey: ['assetSearch', trimmed],
-    queryFn: ({ signal }) => fetchJson(`${BASE}/assets/search?q=${encodeURIComponent(trimmed)}`, { signal }),
+    ...assetSearchQuery(trimmed),
     // Names of imported series stay local: search queries are passed on to Yahoo.
     enabled: trimmed.length >= 1 && !trimmed.toLowerCase().startsWith('csv:'),
-    staleTime: 86_400_000,
     retry: 1,
   })
 }

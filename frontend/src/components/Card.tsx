@@ -13,6 +13,8 @@ export interface CardProps {
   onRetry?: () => void
   /** The content is the previous result while a new one loads. */
   updating?: boolean
+  /** Prices are still being loaded, so an empty result is not final. */
+  awaitingData?: boolean
   className?: string
   children?: React.ReactNode
 }
@@ -21,15 +23,20 @@ export default function Card({
   title,
   subtitle,
   actions,
-  status = 'ready',
-  loadingMessage = 'Loading…',
+  status: requestedStatus = 'ready',
+  loadingMessage: requestedMessage = 'Loading…',
   emptyMessage = 'No data available.',
   errorMessage = 'Something went wrong while loading this section.',
   onRetry,
   updating = false,
+  awaitingData = false,
   className,
   children,
 }: CardProps) {
+  const isAwaiting = requestedStatus === 'empty' && awaitingData
+  const status = isAwaiting ? 'loading' : requestedStatus
+  const loadingMessage = isAwaiting ? 'Fetching price history…' : requestedMessage
+
   return (
     <section className={className ? `card ${className}` : 'card'} aria-label={title}>
       <header className="card-header">

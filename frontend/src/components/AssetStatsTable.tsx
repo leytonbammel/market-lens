@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react'
 import { type AssetStatRow, useAssetStats } from '../api/marketApi.ts'
+import { useAwaitingTickers } from '../hooks/useAwaitingTickers.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import {
   AssetStatSortKey,
@@ -55,11 +56,12 @@ export default function AssetStatsTable() {
   const [sortKey, setSortKey] = useState<AssetStatSortKey>('total_return')
   const [sortDir, setSortDir] = useState<SortDirection>('desc')
 
-  const { data, isLoading, isPlaceholderData, isError, error, refetch } = useAssetStats(
+  const { data, isLoading, isFetching, isPlaceholderData, isError, error, refetch } = useAssetStats(
     selectedTickers,
     dateRange.start,
     dateRange.end
   )
+  const awaiting = useAwaitingTickers(selectedTickers, isFetching)
 
   const sortedRows = useMemo(
     () => (data ? sortAssetStats(data, sortKey, sortDir) : []),
@@ -69,7 +71,7 @@ export default function AssetStatsTable() {
   const missingTickers = useMemo(
     () => (data && !isPlaceholderData ? getMissingStatTickers(selectedTickers, data) : []),
     [selectedTickers, data, isPlaceholderData]
-  )
+  ).filter((ticker) => !awaiting.includes(ticker))
 
   const handleSort = (col: ColumnDef) => {
     if (sortKey === col.key) {
@@ -127,6 +129,7 @@ export default function AssetStatsTable() {
       emptyMessage="No asset statistics available for the selected date range."
       errorMessage={error instanceof Error ? error.message : 'Failed to load asset statistics.'}
       onRetry={() => void refetch()}
+      awaitingData={awaiting.length > 0}
       updating={isPlaceholderData}
     >
       {missingTickers.length > 0 && (
@@ -185,6 +188,9 @@ export default function AssetStatsTable() {
                 <tr key={row.ticker} className={startsKindGroup ? 'stats-group-break' : undefined}>
                   <td className="stats-ticker-cell" title={name ?? row.ticker}>
                     <span className="mono stats-ticker">{row.ticker}</span>
+                    {name && name !== row.ticker ? (
+                      <span className="stats-asset-name">{name}</span>
+                    ) : null}
                     {row.kind === 'rate' ? <span className="kind-badge">rate</span> : null}
                     {isIndexLevel(row) ? <span className="kind-badge">index</span> : null}
                   </td>

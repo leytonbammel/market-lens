@@ -4,6 +4,7 @@ import {
   useCorrelationMatrix,
   useDiversification,
 } from '../api/marketApi.ts'
+import { useAwaitingTickers } from '../hooks/useAwaitingTickers.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import { buildOverviewSummary, type SummarySegment } from '../utils/summary.ts'
 import Card from './Card.tsx'
@@ -44,6 +45,10 @@ export default function SummaryCard() {
     matrixQuery.isPlaceholderData ||
     statsQuery.isPlaceholderData ||
     divQuery.isPlaceholderData
+  const awaiting = useAwaitingTickers(
+    selectedTickers,
+    matrixQuery.isFetching || statsQuery.isFetching || divQuery.isFetching
+  )
   const allErrored = matrixQuery.isError && statsQuery.isError && divQuery.isError
 
   let status: 'ready' | 'loading' | 'empty' | 'error' = 'ready'
@@ -115,6 +120,7 @@ export default function SummaryCard() {
           : 'Failed to load summary data.'
       }
       onRetry={handleRetry}
+      awaitingData={awaiting.length > 0}
       updating={isUpdating}
       className="summary-card"
     >

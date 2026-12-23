@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react'
 import { useCointegration } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
+import { useAwaitingTickers } from '../hooks/useAwaitingTickers.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import { formatSmall } from '../utils/numbers.ts'
 import { shouldHideWeekends } from '../utils/pairChart.ts'
@@ -26,12 +27,13 @@ export default function CointegrationCard() {
   const dateRange = useResolvedDateRange()
   const tokens = useChartTokens()
 
-  const { data, isLoading, isPlaceholderData, isError, error, refetch } = useCointegration(
+  const { data, isLoading, isFetching, isPlaceholderData, isError, error, refetch } = useCointegration(
     focusPair?.a ?? null,
     focusPair?.b ?? null,
     dateRange.start,
     dateRange.end
   )
+  const awaiting = useAwaitingTickers(focusPair ? [focusPair.a, focusPair.b] : [], isFetching)
 
   const latestZ = useMemo(() => latestFinite(data?.spread?.z), [data?.spread?.z])
   const hasSpread = Boolean(data?.spread && data.spread.dates.length > 0)
@@ -160,6 +162,7 @@ export default function CointegrationCard() {
       emptyMessage="Select a pair to run the Engle-Granger cointegration test."
       errorMessage={error instanceof Error ? error.message : 'Failed to run cointegration test.'}
       onRetry={() => void refetch()}
+      awaitingData={awaiting.length > 0}
       updating={isPlaceholderData}
     >
       {data ? (
