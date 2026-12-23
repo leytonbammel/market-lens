@@ -1,9 +1,11 @@
 """CSV import: untrusted input, so most of these are rejections."""
+import asyncio
 from datetime import date, timedelta
 
 import numpy as np
 import pandas as pd
 import pytest
+from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
 
 import routers.assets as assets_router
@@ -179,13 +181,10 @@ def test_cross_site_forms_are_refused(db):
     assert evil.status_code == 400 and "access-control-allow-origin" not in evil.headers
 
 
-def test_oversized_body_is_refused_before_it_is_read(db):
-    sent = []
-
+def test_oversized_uploads_are_refused(db):
     def body():  # no Content-Length: sent chunked
         yield b'--b\r\nContent-Disposition: form-data; name="file"; filename="x"\r\n\r\n'
         for _ in range(100):
-            sent.append(1)
             yield b"x" * 65536
 
     headers = {**HEADER, "Content-Type": "multipart/form-data; boundary=b"}
@@ -194,6 +193,23 @@ def test_oversized_body_is_refused_before_it_is_read(db):
     assert client.post("/assets/upload", content=b"x", headers=lying).status_code == 413
     # Within the allowance for form overhead, but the file itself is too large.
     assert upload(b"x" * (1024 * 1024 + 1)).status_code == 413
+
+
+def test_reading_stops_at_the_size_limit():
+    calls = 0
+
+    async def receive():
+        nonlocal calls
+        calls += 1
+        start = b'--b\r\nContent-Disposition: form-data; name="file"; filename="x"\r\n\r\n'
+        body = start if calls == 1 else b"x" * 65536
+        return {"type": "http.request", "body": body, "more_body": calls < 100}
+
+    scope = {"type": "http", "method": "POST",
+             "headers": [(b"content-type", b"multipart/form-data; boundary=b")]}
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(uploads_router._read_form(Request(scope, receive)))
+    assert caught.value.status_code == 413 and calls <= 18
 
 
 @pytest.mark.parametrize(

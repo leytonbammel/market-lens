@@ -208,6 +208,7 @@ export default function ImportCsvDialog({ open, onClose }: ImportCsvDialogProps)
       className="modal-dialog import-dialog"
       aria-labelledby={titleId}
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return // the file picker was dismissed, not the dialog
         e.preventDefault()
         onClose()
       }}
