@@ -37,3 +37,7 @@ Note (final fixes): The ticker rule lives in `backend/routers/params.py` and `fr
 - Only `FRED:CPIAUCSL` is marked non-investable; other FRED index levels loaded by URL are still treated as prices.
 - A Yahoo error reported inside a successful timezone response still ends as `no_data`; the chip's Retry covers it.
 - An aborted browser request stops waiting, but the backend still finishes that computation.
+- [ ] Task 9 views and command palette
+- [ ] Task 10 portfolio/stress backend
+- [ ] Task 11 portfolio/stress UI
+- [ ] Task 12 CSV import

@@ -69,3 +69,19 @@ Performance card (all selected price assets rebased to 100, toggle drawdown); le
 
 ### Task 8: Operability
 docker compose: restart policies, backend healthcheck, frontend waits for backend; CORS origins from env `CORS_ORIGINS` (default http://localhost:5173); celery beat daily refresh of tickers already in the database (last 10 days overlap is NOT enough: refetch each ticker's full stored range); `GET /assets/coverage?tickers` => [{ticker, first, last, rows}] shown in chip tooltip with a "data as of" date; production frontend Dockerfile target (static build served by nginx with /api proxy) + `docker-compose.prod.yml`.
+
+## Wave 3
+
+### Task 9: Navigation and focus (frontend)
+The dashboard is ~3000px of stacked cards. Split into views with a sticky tab bar: Overview (matrix, insights, performance), Pair (series, rolling, scatter, CCF, cointegration), Scanner (lead/lag), Stats (table). View is in the URL (`view=`) and persisted; selecting a pair anywhere switches to Pair; inactive views do not mount or fetch. Keys 1-4 switch views; Ctrl/Cmd+K opens a command palette (add asset, apply preset, switch view, toggle theme, copy link). Proper tablist ARIA with arrow keys. Keep 390px usable.
+
+### Task 10: Portfolio and stress analytics (backend)
+Pure functions in services/stats.py, TDD.
+- `GET /portfolio?tickers&weights&start&end` (weights comma list, same order, >=0, sum>0, normalised; investable price assets only; common dates; daily rebalanced simple returns) => `{"dates":[],"index":[],"drawdown":[],"ann_return","ann_vol","sharpe","max_drawdown","risk_contribution":{ticker:fraction summing to 1},"excluded":[{ticker,reason}],"weights":{ticker:w}}`
+- `GET /correlations/stress?tickers&start&end&benchmark=SPY` => correlation matrices on benchmark's worst decile days vs all other days: `{"benchmark","threshold","n_stress","n_calm","stress":{a:{b}},"calm":{a:{b}}}`; null when n_stress < 20. Report the known conditioning bias in the response `note`.
+
+### Task 11: Portfolio and stress UI (frontend)
+Portfolio view (weight inputs, equal-weight button, value/drawdown chart, risk-contribution bars vs weight) stored in URL; Overview toggle on heatmap: All / Stress / Calm / Stress-minus-calm with the bias note.
+
+### Task 12: Import your own series (CSV)
+`POST /assets/upload` (multipart, <=1 MB, <=10000 rows, columns date,value; name `^[A-Za-z0-9_\-]{1,16}$`), stored as ticker `CSV:<name>`, never fetched from providers and skipped by the daily refresh; strict parsing with row-level error messages; `DELETE /assets/upload/{name}` removes only CSV: rows. UI: upload dialog with preview. Untrusted input: validate everything server-side.
