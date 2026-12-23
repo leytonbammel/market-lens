@@ -54,3 +54,18 @@ Vitest for pure frontend utils, GitHub Actions CI, README refresh, lazy-load Plo
 
 ## Backlog (after tasks 1-5, re-rank and continue)
 Scatter plot of returns with regression; correlation-vs-SPY ranking; drawdown chart; lead-lag scanner across all pairs; CSV upload of own series; keyboard shortcuts; PNG export of charts; compose production profile; scheduled daily refresh (celery beat); API rate limiting and narrower CORS.
+
+## Wave 2
+
+### Task 6: Lead/lag scanner, scatter and risk math (backend)
+Pure functions in services/stats.py, TDD, reusing align_pair/to changes. Endpoints:
+- `GET /correlations/leadlag?tickers&start&end&max_lag=10` => `{"pairs":[{"leader","follower","lag":int>0,"corr","n","significant":bool}],"tested":int}`; for each unordered pair take the max |corr| over lags 1..max_lag in both directions (same overlap damping as CCF); significant only if |corr| > z/sqrt(n) with z Bonferroni-corrected for (pairs * 2 * max_lag) tests at alpha 0.05; sorted by |corr|*sqrt(n) desc, max 25 rows.
+- `GET /pairs/scatter?a&b&start&end` => `{"points":[{"date","x","y"}],"beta","alpha","r2","n","x_label","y_label"}` (x = changes of B, y = changes of A).
+- `GET /assets/series?tickers&start&end` => `{ticker:{"kind","dates":[],"index":[] ,"drawdown":[]}}`; index = rebased 100 (rate: level), drawdown fraction <= 0 (rate: null).
+- `GET /correlations/diversification?tickers&start&end&window` => `{"avg_corr":float|null,"effective_bets":float|null,"n_assets":int}`; effective_bets = exp(entropy of normalised correlation-matrix eigenvalues) on the price-kind assets only.
+
+### Task 7: Scanner, performance and scatter UI (frontend)
+Performance card (all selected price assets rebased to 100, toggle drawdown); lead/lag scanner table (click selects pair; say "historical, not predictive"; show tested count and hide non-significant behind a toggle); pair scatter with regression line; diversification stat tile in Insights. Keyboard shortcuts help ("?"): "/" search, "t" theme, "s" swap.
+
+### Task 8: Operability
+docker compose: restart policies, backend healthcheck, frontend waits for backend; CORS origins from env `CORS_ORIGINS` (default http://localhost:5173); celery beat daily refresh of tickers already in the database (last 10 days overlap is NOT enough: refetch each ticker's full stored range); `GET /assets/coverage?tickers` => [{ticker, first, last, rows}] shown in chip tooltip with a "data as of" date; production frontend Dockerfile target (static build served by nginx with /api proxy) + `docker-compose.prod.yml`.
