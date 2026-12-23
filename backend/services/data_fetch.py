@@ -10,6 +10,8 @@ import yfinance as yf
 from yfinance.data import YfData
 from yfinance.exceptions import YFPricesMissingError, YFTickerMissingError
 
+logger = logging.getLogger(__name__)
+
 # Suppress httpx/httpcore INFO logs so FRED request URLs (containing api_key) are never logged.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
@@ -29,16 +31,21 @@ _API_KEY_PARAM_RE = re.compile(r"(api_key=)[^\s&'\"\)]+", re.IGNORECASE)
 _configured_yf_cache_pid: int | None = None
 
 
-def _ensure_yf_cache_location() -> str:
-    """Point yfinance's sqlite caches at a per-process writable temp directory."""
+def _ensure_yf_cache_location() -> None:
+    """Point yfinance's sqlite caches at a private temp directory, once per process.
+
+    Forked workers must not share one, hence the pid check. Without a cache yfinance only
+    makes more requests, so a failure here must not stop the fetch.
+    """
     global _configured_yf_cache_pid
     pid = os.getpid()
-    cache_dir = os.path.join(tempfile.gettempdir(), f"marketlens-yf-cache-{pid}")
-    if _configured_yf_cache_pid != pid:
-        os.makedirs(cache_dir, exist_ok=True)
-        yf.set_tz_cache_location(cache_dir)
-        _configured_yf_cache_pid = pid
-    return cache_dir
+    if _configured_yf_cache_pid == pid:
+        return
+    _configured_yf_cache_pid = pid
+    try:
+        yf.set_tz_cache_location(tempfile.mkdtemp(prefix="marketlens-yf-cache-"))
+    except Exception as exc:
+        logger.warning("Could not set up the yfinance cache: %s", exc)
 
 
 class FredNonRetryableError(Exception):
