@@ -4,12 +4,14 @@ from typing import Annotated
 from fastapi import HTTPException, Query
 from pydantic import AfterValidator
 
+from services.csv_import import CSV_PREFIX, NAME_PATTERN, is_csv_ticker
+
 MAX_TICKERS = 25
 
 # Characters Yahoo uses (M&M.NS, NIFTY_FIN_SERVICE.NS, ^GSPC, CL=F). yfinance puts the
 # symbol into a URL path unescaped, so never allow "/", "?", "#", "%" or a comma.
 # Keep in sync with TICKER_RE in frontend/src/utils/presets.ts.
-TICKER_RE = re.compile(r"(FRED:)?[A-Za-z0-9.\-=^&_]{1,20}")
+TICKER_RE = re.compile(rf"(?:FRED:)?[A-Za-z0-9.\-=^&_]{{1,20}}|{CSV_PREFIX}{NAME_PATTERN}")
 
 
 def is_valid_ticker(ticker: str) -> bool:
@@ -24,7 +26,16 @@ def check_ticker(raw: str) -> str:
     return ticker
 
 
+def check_provider_ticker(raw: str) -> str:
+    """As above, for tickers that will be fetched: imported series have no provider."""
+    ticker = check_ticker(raw)
+    if is_csv_ticker(ticker):
+        raise ValueError(f"{ticker} is an imported series, so it cannot be fetched.")
+    return ticker
+
+
 Ticker = Annotated[str, AfterValidator(check_ticker), Query()]
+ProviderTicker = Annotated[str, AfterValidator(check_provider_ticker), Query()]
 
 
 def parse_tickers(raw: str) -> list[str]:

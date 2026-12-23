@@ -5,9 +5,10 @@ from fastapi import APIRouter, HTTPException, Query
 import httpx
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from routers.params import MAX_TICKERS, check_ticker, is_valid_ticker, parse_tickers
+from routers.params import MAX_TICKERS, check_provider_ticker, is_valid_ticker, parse_tickers
 from services.cache import cache_get, cache_set
 from services.correlation import asset_coverage, asset_series, asset_stats
+from services.csv_import import is_csv_ticker
 from services.data_fetch import sanitize_error_detail
 from workers.celery_app import celery_app
 
@@ -51,7 +52,7 @@ async def search_assets(q: str = Query(..., min_length=1)):
             quotes = resp.json().get("quotes", [])
         for quote in quotes:
             symbol = quote.get("symbol", "")
-            if not is_valid_ticker(symbol):  # it could not be loaded
+            if not is_valid_ticker(symbol) or is_csv_ticker(symbol):  # it could not be loaded
                 continue
             name = quote.get("longname") or quote.get("shortname") or symbol
             raw_type = (quote.get("quoteType") or "stock").lower()
@@ -109,7 +110,7 @@ class LoadRequest(BaseModel):
             raise ValueError(f"Between 1 and {MAX_TICKERS} tickers are required.")
         cleaned: list[str] = []
         for raw in v:
-            t = check_ticker(raw)
+            t = check_provider_ticker(raw)
             if t not in cleaned:
                 cleaned.append(t)
         return cleaned

@@ -3,6 +3,7 @@ import asyncio
 from datetime import date
 
 from services.cache import bump_ticker_version
+from services.csv_import import is_csv_ticker
 from services.data_fetch import FredNonRetryableError, sanitize_error_detail
 from workers.celery_app import celery_app
 
@@ -11,6 +12,10 @@ DATABASE_URL_SYNC = os.getenv(
 ).replace("postgresql+asyncpg://", "postgresql://")
 
 REFRESH_STAGGER_SECONDS = max(1, int(os.getenv("REFRESH_STAGGER_SECONDS", "15")))
+
+
+# Imported series belong to the user; no provider may overwrite them.
+NOT_FETCHED = {"status": "error", "detail": "Imported series are not fetched."}
 
 
 def _upsert_rows(rows: list[dict]) -> None:
@@ -63,6 +68,9 @@ def _get_stored_ticker_ranges() -> list[tuple[str, date, date]]:
 def ingest_ticker(self, ticker: str, start: str, end: str):
     from services.data_fetch import fetch_prices
 
+    if is_csv_ticker(ticker):
+        return NOT_FETCHED
+
     start_date = date.fromisoformat(start)
     end_date = date.fromisoformat(end)
 
@@ -96,6 +104,9 @@ def ingest_ticker(self, ticker: str, start: str, end: str):
 @celery_app.task(name="ingest_fred", bind=True, max_retries=3)
 def ingest_fred(self, series_id: str, start: str, end: str):
     from services.data_fetch import fetch_fred_series
+
+    if is_csv_ticker(series_id):
+        return NOT_FETCHED
 
     start_date = date.fromisoformat(start)
     end_date = date.fromisoformat(end)
@@ -135,7 +146,7 @@ def ingest_fred(self, series_id: str, start: str, end: str):
 @celery_app.task(name="refresh_all_tickers")
 def refresh_all_tickers():
     """Daily refresh: refetch each stored ticker's full range, staggered by countdown."""
-    ranges = _get_stored_ticker_ranges()
+    ranges = [r for r in _get_stored_ticker_ranges() if not is_csv_ticker(r[0])]
     today = date.today()
     scheduled: list[str] = []
 

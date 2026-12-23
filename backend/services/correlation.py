@@ -19,6 +19,11 @@ async def _load_prices(tickers: list[str], start: date, end: date) -> pd.DataFra
                 FROM price_data
                 WHERE ticker = ANY(:tickers)
                   AND ts >= :start AND ts <= :end
+                UNION ALL
+                SELECT ticker, ts, close
+                FROM uploaded_series
+                WHERE ticker = ANY(:tickers)
+                  AND ts >= :start AND ts <= :end
                 ORDER BY ts ASC
             """),
             {"tickers": tickers, "start": start, "end": end},
@@ -61,6 +66,11 @@ async def asset_coverage(tickers: list[str]) -> list[dict[str, Any]]:
             text("""
                 SELECT ticker, MIN(ts) AS first_ts, MAX(ts) AS last_ts, COUNT(*) AS rows
                 FROM price_data
+                WHERE ticker = ANY(:tickers)
+                GROUP BY ticker
+                UNION ALL
+                SELECT ticker, MIN(ts), MAX(ts), COUNT(*)
+                FROM uploaded_series
                 WHERE ticker = ANY(:tickers)
                 GROUP BY ticker
             """),
