@@ -13,13 +13,29 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
+      testIgnore: '**/dev.spec.ts',
       use: { ...devices['Desktop Chrome'] },
     },
+    {
+      // React's StrictMode runs effects twice in development only.
+      name: 'dev-server',
+      testMatch: '**/dev.spec.ts',
+      use: { ...devices['Desktop Chrome'], baseURL: 'http://127.0.0.1:4174' },
+    },
   ],
-  webServer: {
-    command: 'npm run preview -- --host 127.0.0.1 --port 4173 --strictPort',
-    url: 'http://127.0.0.1:4173',
-    reuseExistingServer: !process.env.CI,
-    timeout: 60_000,
-  },
+  webServer: [
+    {
+      command: 'npm run preview -- --host 127.0.0.1 --port 4173 --strictPort',
+      url: 'http://127.0.0.1:4173',
+      reuseExistingServer: !process.env.CI,
+      timeout: 60_000,
+    },
+    {
+      command: 'npx vite --host 127.0.0.1 --port 4174 --strictPort',
+      url: 'http://127.0.0.1:4174',
+      env: { VITE_API_BASE: 'http://127.0.0.1:9' }, // nothing listens here
+      reuseExistingServer: !process.env.CI,
+      timeout: 60_000,
+    },
+  ],
 })

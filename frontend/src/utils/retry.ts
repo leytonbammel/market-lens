@@ -14,13 +14,42 @@ export function cappedBackoffDelay(
   return Math.min(maxMs, baseMs * 2 ** Math.min(safeAttempt, 10))
 }
 
+/** Retries for failures that may repeat forever, or whose request may have been carried out. */
+export const MAX_FAULT_RETRIES = 2
+
+const OUTAGE_STATUSES: readonly number[] = [502, 503, 504]
+
+/** The client gave up waiting. The server may still be working on the request. */
+export class RequestTimeoutError extends Error {
+  constructor() {
+    super('Request timed out while loading market data.')
+    this.name = 'RequestTimeoutError'
+  }
+}
+
 /** The server is unreachable or restarting, so the same request may work in a moment. */
 export function isTransientError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false
   const { name, status } = error as { name?: unknown; status?: unknown }
   if (name === 'AbortError') return false
   if (typeof status === 'number') return status >= 500
-  return error instanceof TypeError // what fetch throws when the connection fails
+  // A TypeError is what fetch throws when the connection fails.
+  return error instanceof TypeError || error instanceof RequestTimeoutError
+}
+
+/**
+ * Nothing answered, or a proxy answered for a stopped server: this ends by itself, so it is
+ * worth waiting for. Any other transient error may be a fault that never goes away.
+ */
+export function isOutageError(error: unknown): boolean {
+  if (!isTransientError(error) || error instanceof RequestTimeoutError) return false
+  const { status } = error as { status?: unknown }
+  return typeof status !== 'number' || OUTAGE_STATUSES.includes(status)
+}
+
+/** React Query's `retry`: `failures` counts the ones before this error. */
+export function shouldRetryQuery(failures: number, error: unknown): boolean {
+  return isOutageError(error) || (isTransientError(error) && failures < MAX_FAULT_RETRIES)
 }
 
 function sleepWithAbort(delayMs: number, signal?: AbortSignal): Promise<void> {
@@ -40,7 +69,8 @@ function sleepWithAbort(delayMs: number, signal?: AbortSignal): Promise<void> {
 
 /**
  * Run `task`, trying again after each delay while it fails for a transient reason and
- * `isWanted` says that the result is still of use.
+ * `isWanted` says that the result is still of use. Outages last as long as `delays` does;
+ * other transient errors get at most MAX_FAULT_RETRIES.
  */
 export async function retryTransient<T>(
   task: () => Promise<T>,
@@ -50,17 +80,21 @@ export async function retryTransient<T>(
   onRetry?: (attempt: number, delayMs: number, error: unknown) => void
 ): Promise<T> {
   const isStopped = () => Boolean(signal?.aborted) || !isWanted()
+  let faults = 0
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await task()
     } catch (error) {
+      if (!isOutageError(error)) faults += 1
       const delayMs =
         typeof delays === 'function'
           ? delays(attempt)
           : attempt < delays.length
             ? delays[attempt]
             : null
-      if (delayMs === null || isStopped() || !isTransientError(error)) throw error
+      if (delayMs === null || faults > MAX_FAULT_RETRIES || isStopped() || !isTransientError(error)) {
+        throw error
+      }
       onRetry?.(attempt, delayMs, error)
       await sleepWithAbort(delayMs, signal)
       if (isStopped()) throw error

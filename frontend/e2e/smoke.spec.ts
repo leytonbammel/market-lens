@@ -1,316 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-
-const SAMPLE_DATES = [
-  '2025-07-01',
-  '2025-08-01',
-  '2025-09-01',
-  '2025-10-01',
-  '2025-11-01',
-  '2025-12-01',
-]
-
-function isRateTicker(ticker: string): boolean {
-  return ticker === 'FRED:DGS10' || ticker === 'FRED:T10Y2Y' || ticker === 'FRED:BAMLH0A0HYM2'
-}
-
-function isInvestableTicker(ticker: string): boolean {
-  return !isRateTicker(ticker) && ticker !== 'FRED:CPIAUCSL'
-}
-
-function buildMockMatrix(tickers: string[], windowDays: number) {
-  const matrix: Record<string, Record<string, number | null>> = {}
-  const changes: Record<string, Record<string, number | null>> = {}
-  const observations: Record<string, Record<string, number>> = {}
-
-  for (let i = 0; i < tickers.length; i += 1) {
-    const a = tickers[i]
-    matrix[a] = {}
-    changes[a] = {}
-    observations[a] = {}
-    for (let j = 0; j < tickers.length; j += 1) {
-      const b = tickers[j]
-      if (i === j) {
-        matrix[a][b] = 1
-        changes[a][b] = 0
-        observations[a][b] = windowDays
-      } else {
-        const pairIdx = Math.min(i, j) * 7 + Math.max(i, j)
-        const rho = pairIdx % 3 === 0 ? -0.42 : Number((0.25 + ((pairIdx % 5) * 0.14)).toFixed(2))
-        const delta = pairIdx % 2 === 0 ? 0.18 : -0.14
-        matrix[a][b] = Math.max(-0.95, Math.min(0.95, rho))
-        changes[a][b] = delta
-        observations[a][b] = windowDays
-      }
-    }
-  }
-
-  return {
-    tickers,
-    missing: [],
-    window: windowDays,
-    matrix,
-    observations,
-    changes,
-    order: tickers,
-  }
-}
-
-async function mockAllApiRoutes(page: Page) {
-  await page.route('**/api/**', async (route) => {
-    const req = route.request()
-    const url = new URL(req.url())
-    const path = url.pathname.replace(/^\/api/, '')
-    const json = (body: unknown, status = 200) =>
-      route.fulfill({
-        status,
-        contentType: 'application/json',
-        body: JSON.stringify(body),
-      })
-
-    if (path === '/assets/load' && req.method() === 'POST') {
-      const payload = req.postDataJSON() as { tickers?: string[] } | null
-      const tickers = payload?.tickers ?? []
-      return json({ jobs: [], fresh: tickers })
-    }
-
-    if (path === '/assets/jobs') {
-      return json([])
-    }
-
-    if (path === '/assets/upload' && req.method() === 'GET') {
-      return json([])
-    }
-
-    if (path === '/assets/coverage') {
-      const tickers = (url.searchParams.get('tickers') ?? '').split(',').filter(Boolean)
-      return json(
-        tickers.map((ticker) => ({
-          ticker,
-          first: '2024-01-02',
-          last: '2025-12-01',
-          rows: 480,
-        }))
-      )
-    }
-
-    if (path === '/assets/search') {
-      return json([
-        { ticker: 'SPY', name: 'SPDR S&P 500 ETF Trust', type: 'ETF' },
-        { ticker: 'GLD', name: 'SPDR Gold Shares', type: 'ETF' },
-      ])
-    }
-
-    if (path === '/correlations/matrix') {
-      const tickers = (url.searchParams.get('tickers') ?? '').split(',').filter(Boolean)
-      const windowDays = Number(url.searchParams.get('window') ?? '90') || 90
-      return json(buildMockMatrix(tickers, windowDays))
-    }
-
-    if (path === '/correlations/diversification') {
-      const tickers = (url.searchParams.get('tickers') ?? '').split(',').filter(Boolean)
-      const priceCount = tickers.filter(isInvestableTicker).length
-      return json({
-        avg_corr: priceCount >= 2 ? 0.24 : null,
-        effective_bets: priceCount >= 2 ? Number(Math.max(1.5, priceCount * 0.68).toFixed(2)) : null,
-        n_assets: priceCount,
-        reason: priceCount >= 2 ? null : 'too_few_assets',
-      })
-    }
-
-    if (path === '/correlations/stress') {
-      const tickers = (url.searchParams.get('tickers') ?? '').split(',').filter(Boolean)
-      const benchmark = url.searchParams.get('benchmark') ?? 'SPY'
-      const mock = buildMockMatrix(tickers, 45)
-      return json({
-        benchmark,
-        benchmark_kind: isRateTicker(benchmark) ? 'rate' : 'price',
-        benchmark_first: '2025-07-01',
-        benchmark_last: '2025-12-01',
-        stress_direction: 'fall',
-        threshold: -0.015,
-        n_stress: 25,
-        n_calm: 225,
-        tickers,
-        excluded: [],
-        stress: mock.matrix,
-        calm: mock.matrix,
-        observations: { stress: mock.observations, calm: mock.observations },
-        reason: null,
-        note: 'Conditioning on extreme benchmark moves can bias correlations upward.',
-      })
-    }
-
-    if (path === '/correlations/leadlag') {
-      const tickers = (url.searchParams.get('tickers') ?? '').split(',').filter(Boolean)
-      const pairs =
-        tickers.length >= 2
-          ? [
-              {
-                leader: tickers[0],
-                follower: tickers[1],
-                lag: 2,
-                corr: 0.31,
-                n: 240,
-                significant: true,
-              },
-            ]
-          : []
-      return json({
-        pairs,
-        tested: Math.max(1, (tickers.length * (tickers.length - 1)) / 2),
-        significant_total: pairs.length,
-      })
-    }
-
-    if (path === '/assets/stats') {
-      const tickers = (url.searchParams.get('tickers') ?? '').split(',').filter(Boolean)
-      return json(
-        tickers.map((ticker, idx) => {
-          const rate = isRateTicker(ticker)
-          const investable = isInvestableTicker(ticker)
-          const totalReturn = rate ? null : Number((0.24 - idx * 0.07).toFixed(3))
-          return {
-            ticker,
-            kind: rate ? 'rate' : 'price',
-            investable,
-            observations: 250,
-            start: '2025-01-02',
-            end: '2025-12-01',
-            last: rate ? 4.25 : 100 + idx * 25,
-            total_return: totalReturn,
-            ann_return: totalReturn,
-            ann_vol: rate ? 0.45 : 0.14 + idx * 0.03,
-            sharpe: investable ? Number((1.1 - idx * 0.2).toFixed(2)) : null,
-            max_drawdown: investable ? Number((-0.05 - idx * 0.02).toFixed(3)) : null,
-            change: rate ? 0.35 : 12.5,
-          }
-        })
-      )
-    }
-
-    if (path === '/assets/series') {
-      const tickers = (url.searchParams.get('tickers') ?? '').split(',').filter(Boolean)
-      const body: Record<string, unknown> = {}
-      tickers.forEach((ticker, idx) => {
-        const rate = isRateTicker(ticker)
-        body[ticker] = {
-          kind: rate ? 'rate' : 'price',
-          investable: isInvestableTicker(ticker),
-          dates: SAMPLE_DATES,
-          index: rate
-            ? [4.1, 4.2, 4.15, 4.3, 4.22, 4.25]
-            : SAMPLE_DATES.map((_, dIdx) => Number((100 + dIdx * (3 - idx * 0.4)).toFixed(2))),
-          drawdown: rate ? null : [0, -0.01, -0.03, -0.02, -0.01, 0],
-        }
-      })
-      return json(body)
-    }
-
-    if (path === '/pairs/chart') {
-      const a = url.searchParams.get('a') ?? 'SPY'
-      const b = url.searchParams.get('b') ?? 'GLD'
-      return json({
-        dates: SAMPLE_DATES,
-        a: [100, 102, 105, 104, 108, 112],
-        b: isRateTicker(b) ? [4.1, 4.15, 4.2, 4.18, 4.22, 4.25] : [100, 101, 99, 103, 106, 107],
-        a_kind: isRateTicker(a) ? 'rate' : 'price',
-        b_kind: isRateTicker(b) ? 'rate' : 'price',
-      })
-    }
-
-    if (path === '/pairs/rolling') {
-      return json({
-        dates: SAMPLE_DATES,
-        corr: [0.42, 0.48, 0.51, 0.45, 0.55, 0.6],
-        beta: [0.85, 0.91, 0.88, 0.94, 0.97, 1.02],
-      })
-    }
-
-    if (path === '/pairs/scatter') {
-      const a = url.searchParams.get('a') ?? 'SPY'
-      const b = url.searchParams.get('b') ?? 'GLD'
-      return json({
-        points: SAMPLE_DATES.map((date, idx) => ({
-          date,
-          x: Number((-0.02 + idx * 0.008).toFixed(4)),
-          y: Number((-0.015 + idx * 0.007).toFixed(4)),
-        })),
-        beta: 0.88,
-        alpha: 0.0004,
-        r2: 0.64,
-        n: SAMPLE_DATES.length,
-        x_label: `${b} return`,
-        y_label: `${a} return`,
-      })
-    }
-
-    if (path === '/pairs/ccf') {
-      return json({
-        lags: [
-          { lag: -2, corr: 0.08 },
-          { lag: -1, corr: 0.14 },
-          { lag: 0, corr: 0.52 },
-          { lag: 1, corr: 0.26 },
-          { lag: 2, corr: 0.11 },
-        ],
-        n: 240,
-        bound: 0.126,
-        threshold: 0.126,
-        best: { lag: 0, corr: 0.52 },
-      })
-    }
-
-    if (path === '/pairs/cointegration') {
-      return json({
-        is_cointegrated: false,
-        p_value: 0.32,
-        interpretation: 'No strong evidence of cointegration in this window.',
-        hedge_ratio: 0.92,
-        intercept: 0.14,
-        half_life: null,
-        spread: {
-          dates: SAMPLE_DATES,
-          z: [-0.8, -0.3, 0.4, 1.1, 0.6, -0.2],
-        },
-      })
-    }
-
-    if (path === '/portfolio') {
-      const tickers = (url.searchParams.get('tickers') ?? '').split(',').filter(Boolean)
-      const usable = tickers.filter(isInvestableTicker)
-      const excluded = tickers
-        .filter((t) => !isInvestableTicker(t))
-        .map((ticker) => ({ ticker, reason: 'not_investable' }))
-      const w = usable.length > 0 ? 1 / usable.length : 0
-      const weights: Record<string, number> = {}
-      const riskContribution: Record<string, number> = {}
-      usable.forEach((t) => {
-        weights[t] = w
-        riskContribution[t] = w
-      })
-      return json({
-        dates: SAMPLE_DATES,
-        index: [100, 102.4, 104.1, 103.5, 107.2, 110.4],
-        drawdown: [0, 0, 0, -0.006, 0, 0],
-        ann_return: 0.142,
-        ann_vol: 0.118,
-        sharpe: 1.2,
-        max_drawdown: -0.042,
-        risk_contribution: riskContribution,
-        excluded,
-        weights,
-        reason: null,
-        limited_by: null,
-        end_limited_by: null,
-        stale_in_last_period: [],
-        frequency: 'daily',
-        frequency_limited_by: null,
-      })
-    }
-
-    return json({ detail: `Unmocked endpoint: ${path}` }, 404)
-  })
-}
+import { mockAllApiRoutes, SAMPLE_DATES } from './mockApi.ts'
 
 async function runSmokeFlow(page: Page, viewport: { width: number; height: number }) {
   const consoleErrors: string[] = []
@@ -614,5 +303,80 @@ test.describe('MarketLens smoke suite', () => {
     })
     await expect(page.locator('.js-plotly-plot').first()).toBeVisible({ timeout: 20_000 })
     await expect(page.getByRole('button', { name: /Retry all/i })).toHaveCount(0)
+  })
+
+  test('a ticker removed during an outage is not requested again, and loads when added back', async ({
+    page,
+  }) => {
+    await mockAllApiRoutes(page)
+    let down = true
+    const bodies: string[][] = []
+    await page.route('**/api/assets/load', async (route) => {
+      const { tickers } = route.request().postDataJSON() as { tickers: string[] }
+      bodies.push(tickers)
+      if (down) return route.fulfill({ status: 503, json: { detail: 'restarting' } })
+      return route.fulfill({ status: 200, json: { jobs: [], fresh: tickers } })
+    })
+
+    await page.goto('/?t=SPY,GLD&view=stats')
+    await expect(page.locator('.ticker-chip', { hasText: 'GLD' })).toContainText('Retrying')
+    await page.getByRole('button', { name: 'Remove GLD', exact: true }).click()
+    const seen = bodies.length
+    await expect.poll(() => bodies.length, { timeout: 15_000 }).toBeGreaterThan(seen + 1)
+    expect(bodies.slice(seen)).toEqual(bodies.slice(seen).map(() => ['SPY']))
+
+    // With nothing left to load, the requests stop.
+    await page.getByRole('button', { name: 'Remove SPY', exact: true }).click()
+    const stopped = bodies.length
+    await page.waitForTimeout(9000)
+    expect(bodies.length).toBe(stopped)
+
+    down = false
+    await page.locator('.search-box input').fill('GLD')
+    await page.getByRole('option', { name: /SPDR Gold Shares/ }).click()
+    await expect(page.locator('.ticker-chip', { hasText: 'GLD' })).toContainText('OK')
+    expect(bodies.slice(stopped)).toEqual([['GLD']])
+  })
+
+  test('a server that keeps failing with 500 shows errors instead of loading forever', async ({
+    page,
+  }) => {
+    await mockAllApiRoutes(page)
+    let posts = 0
+    await page.route('**/api/assets/load', (route) => {
+      posts += 1
+      return route.fulfill({ status: 500, body: 'Internal Server Error' })
+    })
+    await page.route('**/api/correlations/matrix?*', (route) =>
+      route.fulfill({ status: 500, body: 'Internal Server Error' })
+    )
+    await page.goto('/?t=SPY,GLD&view=overview')
+    await expect(page.locator('.ticker-chip', { hasText: 'SPY' })).toContainText('Error', {
+      timeout: 15_000,
+    })
+    expect(posts).toBe(3)
+    await expect(page.getByText(/HTTP 500/).first()).toBeVisible()
+  })
+
+  test('a load that keeps timing out is not sent forever', async ({ page }) => {
+    await page.clock.install()
+    await mockAllApiRoutes(page)
+    let posts = 0
+    await page.route('**/api/assets/load', () => {
+      posts += 1 // never answered
+    })
+    await page.goto('/?t=SPY,GLD&view=stats')
+    const chip = page.locator('.ticker-chip', { hasText: 'SPY' })
+    for (let sent = 1; sent <= 3; sent += 1) {
+      await expect.poll(() => posts).toBe(sent)
+      await page.clock.runFor(15_100)
+      if (sent < 3) {
+        await expect(chip).toContainText('Retrying')
+        await page.clock.runFor(4_100)
+      }
+    }
+    await expect(chip).toContainText('Error')
+    await page.clock.runFor(60_000)
+    expect(posts).toBe(3)
   })
 })

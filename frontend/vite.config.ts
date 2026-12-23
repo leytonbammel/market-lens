@@ -11,6 +11,15 @@ export default defineConfig({
         target: process.env.VITE_API_BASE || 'http://localhost:8000',
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, ''),
+        // Vite answers 500 for a stopped backend, which looks like a fault in a running one.
+        // Answer 502, as nginx does.
+        configure: (proxy) => {
+          proxy.on('error', (_error, _req, res) => {
+            if ('writeHead' in res && !res.headersSent) {
+              res.writeHead(502, { 'Content-Type': 'text/plain' }).end()
+            }
+          })
+        },
       },
     },
   },

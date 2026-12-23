@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import { fetchJobStatuses } from '../src/api/marketApi.ts'
-import { cappedBackoffDelay, isTransientError, retryTransient } from '../src/utils/retry.ts'
+import {
+  cappedBackoffDelay,
+  isTransientError,
+  RequestTimeoutError,
+  retryTransient,
+  shouldRetryQuery,
+} from '../src/utils/retry.ts'
 
 describe('retryTransient', () => {
   it('tries again while the server is unreachable or restarting', async () => {
@@ -87,6 +93,32 @@ describe('cappedBackoffDelay and unbounded transient retries', () => {
     await expect(run).rejects.toEqual({ status: 503 })
     expect(Date.now() - start).toBeLessThan(1000)
     expect(down).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('failures that are not an outage', () => {
+  it.each([
+    ['HTTP 500', { status: 500 }],
+    ['client timeout', new RequestTimeoutError()],
+  ])('gives up on a repeated %s, whatever the schedule', async (_name, error) => {
+    const task = vi.fn().mockRejectedValue(error)
+    await expect(retryTransient(task, undefined, () => 0)).rejects.toBe(error)
+    expect(task).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not count the outage before them', async () => {
+    const task = vi.fn()
+    for (let i = 0; i < 6; i += 1) task.mockRejectedValueOnce({ status: 502 })
+    task.mockRejectedValueOnce({ status: 500 }).mockResolvedValue('ok')
+    expect(await retryTransient(task, undefined, () => 0)).toBe('ok')
+  })
+
+  it('applies the same limits to queries', () => {
+    for (const status of [502, 503, 504]) expect(shouldRetryQuery(50, { status })).toBe(true)
+    expect(shouldRetryQuery(50, new TypeError('Failed to fetch'))).toBe(true)
+    expect(shouldRetryQuery(1, { status: 500 })).toBe(true)
+    expect(shouldRetryQuery(2, { status: 500 })).toBe(false)
+    expect(shouldRetryQuery(0, { status: 422 })).toBe(false)
   })
 })
 

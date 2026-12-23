@@ -19,7 +19,7 @@ import {
   TickerIngestionStatus,
 } from '../utils/ingestion.ts'
 import { isCsvTicker, MAX_TICKERS } from '../utils/presets.ts'
-import { cappedBackoffDelay, retryTransient } from '../utils/retry.ts'
+import { cappedBackoffDelay, RequestTimeoutError, retryTransient } from '../utils/retry.ts'
 
 const DATA_QUERY_KEYS = [
   ['correlationMatrix'],
@@ -62,16 +62,19 @@ export function useIngestion(
   const requestedRangesRef = useRef<Record<string, DateRange>>({})
   const statusesRef = useRef<Record<string, TickerIngestionStatus>>({})
   const postControllersRef = useRef<Map<string, AbortController>>(new Map())
-  const mountedRef = useRef(true)
+  const wantedRef = useRef<ReadonlySet<string>>(new Set())
   statusesRef.current = statuses
+  wantedRef.current = new Set(benchmark ? [...selectedTickers, benchmark] : selectedTickers)
 
   useEffect(() => {
-    mountedRef.current = true
     const controllers = postControllersRef.current
+    const ranges = requestedRangesRef.current
     return () => {
-      mountedRef.current = false
-      for (const ctrl of controllers.values()) {
+      for (const [ticker, ctrl] of controllers) {
         ctrl.abort()
+        // StrictMode and Fast Refresh run the effects again with these same refs, and must
+        // not take an aborted request for a loaded range.
+        delete ranges[ticker]
       }
       controllers.clear()
     }
@@ -125,6 +128,33 @@ export function useIngestion(
         return next
       })
 
+      // StrictMode undoes its first run of the effects at once. Sending that run's request
+      // would queue every job twice, as aborting does not stop the server.
+      await Promise.resolve()
+      if (controller.signal.aborted) return
+
+      let active = tickersToLoad
+      /** Leave out tickers that newer requests own or that nothing shows any more. */
+      const pruneActive = () => {
+        const owned = active.filter((t) => postControllersRef.current.get(t) === controller)
+        const dropped = owned.filter((t) => !wantedRef.current.has(t))
+        active = owned.filter((t) => wantedRef.current.has(t))
+        for (const ticker of dropped) {
+          postControllersRef.current.delete(ticker)
+          delete requestedRangesRef.current[ticker] // so that adding it again loads it
+        }
+        if (dropped.length > 0) {
+          setStatuses((prev) => {
+            const next = { ...prev }
+            for (const ticker of dropped) {
+              if (next[ticker]?.startedAt === startedAt) delete next[ticker]
+            }
+            return next
+          })
+        }
+        if (active.length === 0) controller.abort()
+      }
+
       try {
         const response = await retryTransient(
           async () => {
@@ -140,16 +170,16 @@ export function useIngestion(
               POST_TIMEOUT_MS
             )
             try {
-              return await postLoadAssets(tickersToLoad, start, end, attemptCtrl.signal, force)
+              return await postLoadAssets(active, start, end, attemptCtrl.signal, force)
             } catch (err) {
-              // A per-attempt timeout (outer signal still active) is transient and retried.
+              // A per-attempt timeout: the outer signal is still active.
               if (
                 !controller.signal.aborted &&
                 err &&
                 typeof err === 'object' &&
                 (err as { name?: unknown }).name === 'AbortError'
               ) {
-                throw new TypeError('Request timed out while loading market data.')
+                throw new RequestTimeoutError()
               }
               throw err
             } finally {
@@ -159,16 +189,17 @@ export function useIngestion(
           },
           controller.signal,
           (attempt) => cappedBackoffDelay(attempt),
-          // Not once newer requests own every ticker.
-          () => tickersToLoad.some((t) => postControllersRef.current.get(t) === controller),
+          () => {
+            pruneActive()
+            return active.length > 0
+          },
           (_attempt, _delayMs, err) => {
             hadTransientRetry = true
-            if (!mountedRef.current) return
             const detail = formatIngestionError(err)
             setStatuses((prev) => {
               let changed = false
               const next = { ...prev }
-              for (const ticker of tickersToLoad) {
+              for (const ticker of active) {
                 if (postControllersRef.current.get(ticker) !== controller) continue
                 const current = next[ticker]
                 if (
@@ -189,14 +220,14 @@ export function useIngestion(
             })
           }
         )
-        if (!mountedRef.current) return
+        if (controller.signal.aborted) return
 
         const returnedTickers = new Set(response.jobs.map((job) => job.ticker))
         const freshTickers = new Set(response.fresh ?? [])
 
-        for (const ticker of tickersToLoad) {
-          // A newer request owns the ticker's range now.
-          if (postControllersRef.current.get(ticker) !== controller) continue
+        // Newer requests own the ranges of the others now.
+        const settled = active.filter((t) => postControllersRef.current.get(t) === controller)
+        for (const ticker of settled) {
           postControllersRef.current.delete(ticker)
           if (!returnedTickers.has(ticker) && !freshTickers.has(ticker)) {
             if (previousRanges[ticker]) {
@@ -209,17 +240,19 @@ export function useIngestion(
 
         const recoveredAt = Date.now()
         setStatuses(
-          (prev) => applyLoadResponse(prev, tickersToLoad, response, startedAt, recoveredAt).next
+          (prev) => applyLoadResponse(prev, settled, response, startedAt, recoveredAt).next
         )
         if (hadTransientRetry) {
           invalidateMarketData(queryClient)
         }
       } catch (err) {
-        if (!mountedRef.current) return
+        pruneActive()
+        // Aborted: unmounted, replaced or no longer wanted, so there is nothing to report.
+        if (controller.signal.aborted) return
+        const failed = active
         const detail = formatIngestionError(err)
 
-        for (const ticker of tickersToLoad) {
-          if (postControllersRef.current.get(ticker) !== controller) continue
+        for (const ticker of failed) {
           postControllersRef.current.delete(ticker)
           if (previousRanges[ticker]) {
             requestedRangesRef.current[ticker] = previousRanges[ticker]!
@@ -230,7 +263,7 @@ export function useIngestion(
 
         setStatuses((prev) => {
           const next = { ...prev }
-          for (const ticker of tickersToLoad) {
+          for (const ticker of failed) {
             const current = next[ticker]
             if (!current || (current.startedAt === startedAt && !isJobTerminal(current.state))) {
               next[ticker] = {
