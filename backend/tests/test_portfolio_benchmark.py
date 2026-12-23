@@ -362,12 +362,42 @@ def test_preset_endpoint(client, cache):
     out = client.get("/portfolio/preset", params=params).json()
     assert set(out) == {
         "method", "weights", "excluded", "reason", "start", "end", "observations", "frequency",
-        "limited_by", "note",
+        "limited_by", "note", "data_version",
     }
+    assert isinstance(out["data_version"], str) and 8 <= len(out["data_version"]) <= 16
     assert sum(out["weights"].values()) == pytest.approx(1, abs=1e-5) and len(cache) == 1
     other = client.get("/portfolio/preset", params={**params, "method": "inverse_volatility"})
     assert other.json()["weights"] != out["weights"] and len(cache) == 2
+    assert other.json()["data_version"] == out["data_version"]
     client.get("/portfolio/preset", params={**params, "tickers": "SPY,NOPE"})
     assert len(cache) == 2
     assert client.get("/portfolio/preset", params={**params, "method": "best"}).status_code == 422
     assert client.get("/portfolio/preset", params={**params, "tickers": ""}).status_code == 422
+
+
+def test_portfolio_and_preset_share_data_version_for_basket_tickers(client, cache, versions):
+    preset = client.get(
+        "/portfolio/preset", params={"tickers": "GLD,TLT", "method": "min_variance", **RANGE}
+    ).json()
+    port = client.get(
+        "/portfolio", params={"tickers": "GLD,TLT", "weights": "1,1", "benchmark": "SPY", **RANGE}
+    ).json()
+    assert port["data_version"] == preset["data_version"]
+
+    # An external benchmark update invalidates the portfolio cache but not the basket's data_version.
+    versions["SPY"] = 2
+    port_after_bench = client.get(
+        "/portfolio", params={"tickers": "GLD,TLT", "weights": "1,1", "benchmark": "SPY", **RANGE}
+    ).json()
+    assert port_after_bench["data_version"] == preset["data_version"]
+
+    # A basket ticker update changes data_version on both endpoints.
+    versions["GLD"] = 1
+    port_after_gld = client.get(
+        "/portfolio", params={"tickers": "GLD,TLT", "weights": "1,1", "benchmark": "SPY", **RANGE}
+    ).json()
+    preset_after_gld = client.get(
+        "/portfolio/preset", params={"tickers": "GLD,TLT", "method": "min_variance", **RANGE}
+    ).json()
+    assert port_after_gld["data_version"] != preset["data_version"]
+    assert port_after_gld["data_version"] == preset_after_gld["data_version"]

@@ -298,6 +298,7 @@ export async function mockAllApiRoutes(page: Page) {
         frequency: 'daily',
         limited_by: null,
         note: 'In-sample.',
+        data_version: 'mock-v1',
       })
     }
 
@@ -345,6 +346,7 @@ export async function mockAllApiRoutes(page: Page) {
           frequency: 'daily',
           stale_in_last_period: [],
         },
+        data_version: 'mock-v1',
       })
     }
 

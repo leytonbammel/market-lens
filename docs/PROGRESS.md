@@ -1,8 +1,8 @@
 # Progress
 
 ## Status
-Branch `improvements` (local, never pushed, not merged). Tasks 1-19 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23: 401 backend tests, 193 frontend tests, 16 Playwright E2E tests, build.
+Branch `improvements` (local, never pushed, not merged). Tasks 1-20 of `docs/ROADMAP.md` are done.
+Verified 2026-12-23: 404 backend tests, 197 frontend tests, 17 Playwright E2E tests, build.
 
 - [x] Task 1 statistics
 - [x] Task 2 ingestion/backend
@@ -63,4 +63,4 @@ The roadmap is complete; the branch is not merged or pushed.
 - [x] Task 18 first-load speed (28.4 s to 4.7 s for 25 new assets)
 - [x] Task 19 portfolio benchmark and presets
 
-- [ ] Task 20 honest preset labels
+- [x] Task 20 honest preset labels

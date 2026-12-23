@@ -492,3 +492,70 @@ export function formatPresetBasis(preset: WeightPresetResponse): string {
     (unused ? ` Set to 0: ${unused}.` : '')
   )
 }
+
+export interface AppliedWeightPreset {
+  response: WeightPresetResponse
+  weights: Record<string, number>
+  tickersKey: string
+  rangeKey: string
+}
+
+export type PresetSampleStatus = 'in_sample' | 'partly_in_sample' | 'other_range'
+
+/**
+ * Compare an applied preset's fit sample against the displayed portfolio:
+ * - 'other_range': user switched to a different requested date range.
+ * - 'partly_in_sample': same requested range, but the displayed portfolio's
+ *   first date, last date, or frequency differs from the preset's fit sample
+ *   (e.g. a shorter or slower asset got weight 0 and no longer limits it).
+ * - 'in_sample': same requested range and matching span/frequency (or portfolio not loaded yet).
+ */
+export function getPresetSampleStatus(
+  preset: Pick<WeightPresetResponse, 'start' | 'end' | 'frequency'>,
+  presetRangeKey: string,
+  currentRangeKey: string,
+  portfolio: Pick<PortfolioResponse, 'dates' | 'frequency' | 'reason'> | null | undefined
+): PresetSampleStatus {
+  if (presetRangeKey !== currentRangeKey) return 'other_range'
+  if (!portfolio || portfolio.reason || portfolio.dates.length < 2) return 'in_sample'
+  const first = portfolio.dates[0]
+  const last = portfolio.dates[portfolio.dates.length - 1]
+  if (
+    preset.start !== first ||
+    preset.end !== last ||
+    preset.frequency !== portfolio.frequency
+  ) {
+    return 'partly_in_sample'
+  }
+  return 'in_sample'
+}
+
+export function getPresetSampleTag(status: PresetSampleStatus): string {
+  switch (status) {
+    case 'in_sample':
+      return 'In-sample'
+    case 'partly_in_sample':
+      return 'Partly in-sample'
+    case 'other_range':
+      return 'Other range'
+  }
+}
+
+export function getPresetSampleFootnote(status: PresetSampleStatus): string {
+  switch (status) {
+    case 'in_sample':
+      return ' These weights were fitted in-sample, which flatters the result.'
+    case 'partly_in_sample':
+      return ' These weights were fitted partly in-sample (on a different span or frequency than shown), which can flatter the result.'
+    case 'other_range':
+      return ''
+  }
+}
+
+export function isPresetDataStale(
+  preset: Pick<WeightPresetResponse, 'data_version'> | null | undefined,
+  portfolio: Pick<PortfolioResponse, 'data_version'> | null | undefined
+): boolean {
+  if (!preset?.data_version || !portfolio?.data_version) return false
+  return preset.data_version !== portfolio.data_version
+}

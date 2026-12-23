@@ -1,5 +1,6 @@
 """CSV import: untrusted input, so most of these are rejections."""
 import asyncio
+import json
 from datetime import date, timedelta
 
 import numpy as np
@@ -391,7 +392,11 @@ def test_an_imported_rate_is_treated_like_a_built_in_one(use_prices, monkeypatch
         for path, params in calls:
             response = client.get(path, params=params)
             assert response.status_code == 200, path
-            out.append((path, response.text.replace(ticker, "X")))
+            body = response.json()
+            if isinstance(body, dict) and "data_version" in body:
+                assert isinstance(body["data_version"], str) and body["data_version"]
+                body = {**body, "data_version": "<ver>"}
+            out.append((path, json.dumps(body, sort_keys=True).replace(ticker, "X")))
         return out
 
     expected, imported, priced = map(answers, ("FRED:T10Y2Y", "CSV:spread", "CSV:price"))

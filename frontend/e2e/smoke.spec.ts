@@ -148,6 +148,7 @@ test.describe('MarketLens smoke suite', () => {
           frequency: 'monthly',
           frequency_limited_by: 'SPY',
           benchmark: null,
+          data_version: 'mock-v1',
         },
       })
     })
@@ -236,6 +237,89 @@ test.describe('MarketLens smoke suite', () => {
     await expect(page.getByRole('button', { name: 'Inverse volatility' })).toBeEnabled()
     await expect(page).toHaveURL(/[?&]w_p=10,30,0(?:&|$)/)
     await expect(page.getByLabel('Weight for GLD')).toHaveValue('10')
+  })
+
+  test('preset labels survive view switches, mark partly in-sample, and flag changed data', async ({
+    page,
+  }) => {
+    await mockAllApiRoutes(page)
+    let presetVersion = 'ver-aaa111'
+    let portfolioVersion = 'ver-aaa111'
+    let portfolioDates = ['2025-01-01', ...SAMPLE_DATES] // earlier start than preset's 2025-07-01
+
+    await page.route('**/api/portfolio/preset?*', async (route) => {
+      await route.fulfill({
+        json: {
+          method: new URL(route.request().url()).searchParams.get('method'),
+          weights: { GLD: 0.7, TLT: 0.3 },
+          excluded: [],
+          reason: null,
+          start: '2025-07-01',
+          end: '2025-12-01',
+          observations: 105,
+          frequency: 'daily',
+          limited_by: null,
+          note: 'In-sample.',
+          data_version: presetVersion,
+        },
+      })
+    })
+    await page.route('**/api/portfolio?*', async (route) => {
+      await route.fulfill({
+        json: {
+          dates: portfolioDates,
+          index: portfolioDates.map((_, i) => 100 + i * 2),
+          drawdown: portfolioDates.map(() => 0),
+          ann_return: 0.142,
+          ann_vol: 0.118,
+          sharpe: 1.2,
+          max_drawdown: -0.042,
+          risk_contribution: { GLD: 0.6, TLT: 0.4 },
+          excluded: [],
+          weights: { GLD: 0.7, TLT: 0.3 },
+          reason: null,
+          limited_by: null,
+          end_limited_by: null,
+          stale_in_last_period: [],
+          frequency: 'daily',
+          frequency_limited_by: null,
+          benchmark: null,
+          data_version: portfolioVersion,
+        },
+      })
+    })
+
+    await page.goto('/?t=GLD,TLT&view=portfolio')
+    await page.getByRole('button', { name: 'Minimum variance' }).click()
+
+    // (1) Displayed portfolio starts earlier than preset's fit start -> Partly in-sample
+    await expect(page.locator('.notice-banner-tag', { hasText: 'Partly in-sample' })).toBeVisible()
+    await expect(page.getByText(/fitted partly in-sample/i)).toBeVisible()
+    await expect(page.getByText(/fitted in-sample, which flatters/)).toHaveCount(0)
+
+    // (2) Survives view switch (Portfolio -> Overview -> Portfolio)
+    await page.getByRole('tab', { name: /Overview/i }).click()
+    await expect(page.getByRole('tab', { name: /Overview/i })).toHaveAttribute('aria-selected', 'true')
+    await page.getByRole('tab', { name: /Portfolio/i }).click()
+    await expect(page.locator('.notice-banner-tag', { hasText: 'Partly in-sample' })).toBeVisible()
+    await expect(page.getByText(/Minimum variance, fitted to 105 daily returns/)).toBeVisible()
+
+    // (3) When portfolio data_version changes (e.g. on next portfolio fetch), show stale-weights banner; Reapply clears it
+    portfolioVersion = 'ver-bbb222'
+    portfolioDates = SAMPLE_DATES
+    await page.getByLabel('Benchmark').selectOption('QQQ')
+    await expect(
+      page.getByText('Data changed since these weights were fitted - reapply.')
+    ).toBeVisible()
+
+    presetVersion = 'ver-bbb222'
+    await page.getByRole('button', { name: 'Reapply' }).click()
+    await expect(
+      page.getByText('Data changed since these weights were fitted - reapply.')
+    ).toHaveCount(0)
+    // Now dates match SAMPLE_DATES (2025-07-01 to 2025-12-01) -> In-sample
+    await expect(page.locator('.notice-banner-tag', { hasText: /^In-sample$/ })).toBeVisible()
+    await expect(page.getByText(/fitted in-sample, which flatters/)).toBeVisible()
   })
 
   test('Enter leaves the choice open when only FRED series match', async ({ page }) => {

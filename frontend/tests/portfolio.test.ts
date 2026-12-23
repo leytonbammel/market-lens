@@ -12,6 +12,10 @@ import {
   formatPresetBasis,
   formatPresetReason,
   getPortfolioBenchmarkToLoad,
+  getPresetSampleFootnote,
+  getPresetSampleStatus,
+  getPresetSampleTag,
+  isPresetDataStale,
   presetToWeights,
   formatPortfolioExclusionReason,
   formatPortfolioReason,
@@ -281,6 +285,7 @@ describe('weight presets', () => {
     frequency: 'monthly',
     limited_by: 'TLT',
     note: '',
+    data_version: 'abc123def456',
   }
 
   it('turns fractions into input weights, with 0 for what was left out', () => {
@@ -299,5 +304,69 @@ describe('weight presets', () => {
     expect(formatPresetReason({ ...preset, reason: 'too_few_observations' })).toMatch(
       /Only 23 common monthly returns/
     )
+  })
+
+  it('distinguishes in-sample, partly in-sample, and other range against the displayed portfolio', () => {
+    const range = '2024-01-01 2025-12-31'
+    const matchingPortfolio = {
+      dates: ['2024-01-01', '2025-06-01', '2025-12-01'],
+      frequency: 'monthly' as const,
+      reason: null,
+    }
+
+    expect(getPresetSampleStatus(preset, range, range, matchingPortfolio)).toBe('in_sample')
+    expect(getPresetSampleStatus(preset, range, '2025-01-01 2025-12-31', matchingPortfolio)).toBe(
+      'other_range'
+    )
+
+    // Different start date (e.g. a late asset received 0 weight and no longer cuts history)
+    expect(
+      getPresetSampleStatus(preset, range, range, {
+        ...matchingPortfolio,
+        dates: ['2023-01-01', '2025-12-01'],
+      })
+    ).toBe('partly_in_sample')
+
+    // Different end date
+    expect(
+      getPresetSampleStatus(preset, range, range, {
+        ...matchingPortfolio,
+        dates: ['2024-01-01', '2025-12-15'],
+      })
+    ).toBe('partly_in_sample')
+
+    // Different frequency (e.g. a monthly asset received 0 weight so the portfolio runs daily)
+    expect(
+      getPresetSampleStatus(preset, range, range, {
+        ...matchingPortfolio,
+        frequency: 'daily',
+      })
+    ).toBe('partly_in_sample')
+
+    // While portfolio data is absent or errored on the same range, stays in_sample
+    expect(getPresetSampleStatus(preset, range, range, null)).toBe('in_sample')
+    expect(
+      getPresetSampleStatus(preset, range, range, {
+        dates: [],
+        frequency: null,
+        reason: 'no_assets',
+      })
+    ).toBe('in_sample')
+
+    expect(getPresetSampleTag('in_sample')).toBe('In-sample')
+    expect(getPresetSampleTag('partly_in_sample')).toBe('Partly in-sample')
+    expect(getPresetSampleTag('other_range')).toBe('Other range')
+
+    expect(getPresetSampleFootnote('in_sample')).toContain('fitted in-sample')
+    expect(getPresetSampleFootnote('partly_in_sample')).toContain('partly in-sample')
+    expect(getPresetSampleFootnote('other_range')).toBe('')
+  })
+
+  it('detects when portfolio data_version changed since the preset was fitted', () => {
+    expect(isPresetDataStale({ data_version: 'aaa111' }, { data_version: 'aaa111' })).toBe(false)
+    expect(isPresetDataStale({ data_version: 'aaa111' }, { data_version: 'bbb222' })).toBe(true)
+    expect(isPresetDataStale(null, { data_version: 'aaa111' })).toBe(false)
+    expect(isPresetDataStale({ data_version: 'aaa111' }, null)).toBe(false)
+    expect(isPresetDataStale({ data_version: '' }, { data_version: 'aaa111' })).toBe(false)
   })
 })

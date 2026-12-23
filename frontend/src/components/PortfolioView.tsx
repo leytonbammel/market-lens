@@ -3,7 +3,6 @@ import {
   fetchWeightPreset,
   usePortfolio,
   type WeightPresetMethod,
-  type WeightPresetResponse,
 } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
@@ -34,9 +33,13 @@ import {
   getPortfolioHoverFormat,
   getPortfolioPending,
   getPortfolioPeriodLabels,
+  getPresetSampleFootnote,
+  getPresetSampleStatus,
+  getPresetSampleTag,
   getWeightInputHint,
   hasPositiveWeight,
   isExclusionPending,
+  isPresetDataStale,
   materializeWeightsOnEdit,
   parseWeightInput,
   PortfolioChartMode,
@@ -98,6 +101,8 @@ export default function PortfolioView({
   const resetPortfolioWeights = useMarketStore((s) => s.resetPortfolioWeights)
   const benchmark = useMarketStore((s) => s.portfolioBenchmark)
   const setBenchmark = useMarketStore((s) => s.setPortfolioBenchmark)
+  const appliedPreset = useMarketStore((s) => s.appliedWeightPreset)
+  const setAppliedPreset = useMarketStore((s) => s.setAppliedWeightPreset)
   const dateRange = useResolvedDateRange()
   const tokens = useChartTokens()
 
@@ -110,12 +115,6 @@ export default function PortfolioView({
 
   const [presetLoading, setPresetLoading] = useState<WeightPresetMethod | null>(null)
   const [presetProblem, setPresetProblem] = useState<string | null>(null)
-  const [appliedPreset, setAppliedPreset] = useState<{
-    response: WeightPresetResponse
-    weights: Record<string, number>
-    tickersKey: string
-    rangeKey: string
-  } | null>(null)
   const presetRequestRef = useRef<AbortController | null>(null)
 
   const debounceTimerRef = useRef<number | null>(null)
@@ -266,9 +265,6 @@ export default function PortfolioView({
     weightsMapsEqual(appliedPreset.weights, portfolioWeights)
       ? appliedPreset.response
       : null
-  // Over another range the result is no longer (fully) in-sample.
-  const isInSample =
-    activePreset !== null && appliedPreset?.rangeKey === `${dateRange.start} ${dateRange.end}`
 
   // Committed weights drive the API query (debounced via store commit).
   const committedWeights = useMemo(
@@ -325,6 +321,16 @@ export default function PortfolioView({
 
   const periodLabels = getPortfolioPeriodLabels(data?.frequency)
   const hasSeries = Boolean(data && !data.reason && data.dates.length >= 2)
+  const presetSampleStatus =
+    activePreset && appliedPreset
+      ? getPresetSampleStatus(
+          activePreset,
+          appliedPreset.rangeKey,
+          `${dateRange.start} ${dateRange.end}`,
+          isPlaceholderData ? null : data
+        )
+      : null
+  const isPresetStale = !isPlaceholderData && isPresetDataStale(activePreset, data)
   const actualStart = hasSeries && data ? formatPortfolioDate(data.dates[0], data.frequency) : null
   const actualEnd =
     hasSeries && data
@@ -621,12 +627,29 @@ export default function PortfolioView({
             </div>
           )}
 
-          {activePreset && (
+          {activePreset && presetSampleStatus && (
             <div className="notice-banner" role="status">
               <span className="notice-banner-tag">
-                {isInSample ? 'In-sample' : 'Other range'}
+                {getPresetSampleTag(presetSampleStatus)}
               </span>
               <span className="notice-banner-text">{formatPresetBasis(activePreset)}</span>
+            </div>
+          )}
+
+          {activePreset && isPresetStale && (
+            <div className="notice-banner" role="status">
+              <span className="notice-banner-tag">Stale weights</span>
+              <span className="notice-banner-text">
+                Data changed since these weights were fitted - reapply.
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={isAnyLoading || presetLoading !== null}
+                onClick={() => void handlePreset(activePreset.method)}
+              >
+                Reapply
+              </button>
             </div>
           )}
 
@@ -1005,9 +1028,7 @@ export default function PortfolioView({
                 {periodLabels.adverb} rebalanced historical simulation on common dates, before trading costs,
                 financing, or cash; Sharpe uses rf = 0. Analytical summary only, not investment
                 advice.
-                {isInSample
-                  ? ' These weights were fitted in-sample, which flatters the result.'
-                  : ''}
+                {presetSampleStatus ? getPresetSampleFootnote(presetSampleStatus) : ''}
                 {hasComparison && comparison
                   ? ` The ${comparison.ticker} line starts at the portfolio's value on ${formatPortfolioDate(comparison.dates[0], data.frequency)}, their first common date.`
                   : ''}

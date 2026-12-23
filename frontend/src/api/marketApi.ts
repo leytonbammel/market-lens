@@ -214,6 +214,7 @@ export interface WeightPresetResponse {
   frequency: PortfolioFrequency | null
   limited_by: string | null
   note: string
+  data_version: string
 }
 
 export interface PortfolioResponse {
@@ -239,6 +240,7 @@ export interface PortfolioResponse {
   frequency_limited_by: string | null
   /** Null when the portfolio has no result. */
   benchmark: PortfolioBenchmark | null
+  data_version: string
 }
 
 export type StressExclusionReason = 'no_data' | 'low_frequency'

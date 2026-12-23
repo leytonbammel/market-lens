@@ -9,7 +9,11 @@ import {
   todayIso,
 } from '../utils/dates.ts'
 import type { HeatmapViewMode } from '../utils/heatmap.ts'
-import { DEFAULT_PORTFOLIO_BENCHMARK, roundWeight } from '../utils/portfolio.ts'
+import {
+  DEFAULT_PORTFOLIO_BENCHMARK,
+  roundWeight,
+  type AppliedWeightPreset,
+} from '../utils/portfolio.ts'
 import { canonicalTicker, getKnownTickerName, MAX_TICKERS, PresetAsset, sanitizeTickers, TICKER_RE } from '../utils/presets.ts'
 import {
   DEFAULT_REGIME,
@@ -44,6 +48,7 @@ export interface MarketStore extends PersistedSlice {
   heatmapViewMode: HeatmapViewMode
   scannerMaxLag: number
   scannerShowNonSignificant: boolean
+  appliedWeightPreset: AppliedWeightPreset | null
 
   addTicker: (ticker: string, name?: string) => void
   removeTicker: (ticker: string) => void
@@ -66,6 +71,7 @@ export interface MarketStore extends PersistedSlice {
   setPortfolioWeights: (weights: Record<string, number>) => void
   resetPortfolioWeights: () => void
   setPortfolioBenchmark: (benchmark: string) => void
+  setAppliedWeightPreset: (preset: AppliedWeightPreset | null) => void
 
   setHeatmapClustered: (clustered: boolean) => void
   setHeatmapViewMode: (mode: HeatmapViewMode) => void
@@ -205,6 +211,7 @@ export const useMarketStore = create<MarketStore>()(
       heatmapViewMode: 'corr',
       scannerMaxLag: 10,
       scannerShowNonSignificant: false,
+      appliedWeightPreset: null,
 
       addTicker: (ticker, name) =>
         set((state) => {
@@ -217,6 +224,7 @@ export const useMarketStore = create<MarketStore>()(
             tickerNames: resolvedName
               ? { ...state.tickerNames, [clean]: resolvedName }
               : state.tickerNames,
+            appliedWeightPreset: null,
           }
         }),
 
@@ -232,6 +240,7 @@ export const useMarketStore = create<MarketStore>()(
               state.focusPair?.a === ticker || state.focusPair?.b === ticker
                 ? null
                 : state.focusPair,
+            appliedWeightPreset: null,
           }
         }),
 
@@ -252,6 +261,7 @@ export const useMarketStore = create<MarketStore>()(
             tickerNames: names,
             portfolioWeights: weights ? sanitizeWeightsMap(weights, uniqueTickers) : {},
             focusPair: null,
+            appliedWeightPreset: null,
           }
         }),
 
@@ -268,6 +278,7 @@ export const useMarketStore = create<MarketStore>()(
           tickerNames: {},
           portfolioWeights: {},
           focusPair: null,
+          appliedWeightPreset: null,
         }),
 
       setDatePreset: (preset) =>
@@ -317,14 +328,17 @@ export const useMarketStore = create<MarketStore>()(
       setPortfolioWeights: (weights) =>
         set((state) => ({
           portfolioWeights: sanitizeWeightsMap(weights, state.selectedTickers),
+          appliedWeightPreset: null,
         })),
 
-      resetPortfolioWeights: () => set({ portfolioWeights: {} }),
+      resetPortfolioWeights: () => set({ portfolioWeights: {}, appliedWeightPreset: null }),
 
       setPortfolioBenchmark: (benchmark) =>
         set((state) => ({
           portfolioBenchmark: sanitizeBenchmark(benchmark, state.portfolioBenchmark),
         })),
+
+      setAppliedWeightPreset: (appliedWeightPreset) => set({ appliedWeightPreset }),
 
       setHeatmapClustered: (heatmapClustered) => set({ heatmapClustered }),
       setHeatmapViewMode: (heatmapViewMode) => set({ heatmapViewMode }),

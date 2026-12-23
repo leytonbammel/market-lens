@@ -92,4 +92,29 @@ describe('ticker spelling in stored state', () => {
     expect(store.getState().focusPair).toBeNull()
     expect(store.getState().selectedTickers).toEqual(['SPY'])
   })
+
+  it('does not persist appliedWeightPreset to localStorage', async () => {
+    const first = await loadStore({ selectedTickers: ['SPY', 'GLD'] })
+    first.store.getState().setPortfolioWeights({ SPY: 60, GLD: 40 })
+    first.store.getState().setAppliedWeightPreset({
+      response: {
+        method: 'inverse_volatility',
+        weights: { SPY: 0.6, GLD: 0.4 },
+        excluded: [],
+        reason: null,
+        start: '2025-01-01',
+        end: '2025-12-01',
+        observations: 200,
+        frequency: 'daily',
+        limited_by: null,
+        note: '',
+        data_version: 'abc123def456',
+      },
+      weights: { SPY: 60, GLD: 40 },
+      tickersKey: 'SPY\u0000GLD',
+      rangeKey: '2025-01-01 2025-12-01',
+    })
+    expect(first.store.getState().appliedWeightPreset).not.toBeNull()
+    expect(first.saved()).not.toHaveProperty('appliedWeightPreset')
+  })
 })

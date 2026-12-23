@@ -91,4 +91,47 @@ describe('useMarketStore view & pair state', () => {
     )
     expect(useMarketStore.getState().portfolioWeights).toEqual({ SPY: 60, TLT: 40 })
   })
+
+  it('keeps appliedWeightPreset across view switches and clears it on weight or basket changes', () => {
+    const store = useMarketStore.getState()
+    const applied = {
+      response: {
+        method: 'min_variance' as const,
+        weights: { SPY: 0.7, GLD: 0.3 },
+        excluded: [],
+        reason: null,
+        start: '2025-01-01',
+        end: '2025-12-01',
+        observations: 200,
+        frequency: 'daily' as const,
+        limited_by: null,
+        note: 'In-sample.',
+        data_version: 'abc123def456',
+      },
+      weights: { SPY: 70, GLD: 30, TLT: 0 },
+      tickersKey: 'SPY\u0000GLD\u0000TLT',
+      rangeKey: '2025-01-01 2025-12-01',
+    }
+    store.setPortfolioWeights(applied.weights)
+    store.setAppliedWeightPreset(applied)
+
+    store.setActiveView('overview')
+    store.setActiveView('stats')
+    store.setActiveView('portfolio')
+    expect(useMarketStore.getState().appliedWeightPreset).toEqual(applied)
+
+    store.setDatePreset('1Y')
+    expect(useMarketStore.getState().appliedWeightPreset).toEqual(applied)
+
+    store.setPortfolioWeights({ SPY: 50, GLD: 50, TLT: 0 })
+    expect(useMarketStore.getState().appliedWeightPreset).toBeNull()
+
+    store.setAppliedWeightPreset(applied)
+    store.resetPortfolioWeights()
+    expect(useMarketStore.getState().appliedWeightPreset).toBeNull()
+
+    store.setAppliedWeightPreset(applied)
+    store.removeTicker('TLT')
+    expect(useMarketStore.getState().appliedWeightPreset).toBeNull()
+  })
 })
