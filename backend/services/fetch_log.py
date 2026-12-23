@@ -49,7 +49,7 @@ def is_fresh(
     today = now_utc.date()
     if req_end >= today:
         return entry.end >= today and fetched_utc.date() >= today
-    return entry.end >= req_end
+    return entry.end >= req_end and fetched_utc.date() > req_end
 
 
 def fetch_range_for(

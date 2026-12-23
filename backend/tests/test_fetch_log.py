@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
+import logging
 from types import SimpleNamespace
 
 import pandas as pd
@@ -11,6 +12,7 @@ from sqlalchemy import Date, DateTime
 
 import db.models as models_mod
 import routers.assets as assets_router
+import seed_demo as seed_demo_mod
 import services.data_fetch as data_fetch_mod
 import services.fetch_log as fetch_log_mod
 import workers.tasks as tasks_mod
@@ -104,8 +106,10 @@ def test_is_fresh_checks_age_and_range_coverage():
         fetched_at=datetime(2026, 12, 23, 22, 0, tzinfo=timezone.utc),
     )
     assert fetch_log_mod.is_fresh(yesterday_fetch, date(2024, 1, 1), date(2026, 12, 24), early_morning) is False
-    # ...but still covers a strictly historical range (< today)
-    assert fetch_log_mod.is_fresh(yesterday_fetch, date(2024, 1, 1), date(2026, 12, 23), early_morning) is True
+    # For end < today, fetched_at date must be strictly after end (Dec 23 fetch does not cover Dec 23)
+    assert fetch_log_mod.is_fresh(yesterday_fetch, date(2024, 1, 1), date(2026, 12, 23), early_morning) is False
+    # ...but Dec 23 fetch DOES cover Dec 22 (fetched_at date 2026-12-23 > 2026-12-22)
+    assert fetch_log_mod.is_fresh(yesterday_fetch, date(2024, 1, 1), date(2026, 12, 22), early_morning) is True
 
 
 def test_plan_load_partitions_fresh_stale_new_and_unions_ranges():
@@ -418,12 +422,106 @@ def test_record_fetch_log_sql_preserves_last_requested_on_conflict(monkeypatch):
     # Daily refresh updates fetched_at/start/end without renewing last_requested_at
     update_clause = sql.split("DO UPDATE", 1)[1]
     assert "last_requested_at" not in update_clause
+    assert 'LEAST(fetch_log."start", EXCLUDED."start")' in update_clause
+    assert 'GREATEST(fetch_log."end", EXCLUDED."end")' in update_clause
+    assert 'EXCLUDED."start" <= fetch_log."end" + 1' in update_clause
+    assert 'fetch_log."start" <= EXCLUDED."end" + 1' in update_clause
+    assert 'EXCLUDED."start" <= fetch_log."start"' in update_clause
+    assert 'EXCLUDED."end" >= fetch_log."end"' in update_clause
     assert params == {
         "ticker": "SPY",
         "start": date(2020, 1, 1),
         "end": date(2026, 12, 23),
         "now": now,
     }
+
+
+def test_load_endpoint_falls_back_when_fetch_log_errors_or_times_out(monkeypatch, caplog):
+    queued = []
+
+    class FakeTask:
+        def delay(self, ticker, start, end):
+            queued.append((ticker, start, end))
+            return SimpleNamespace(id=f"job-{ticker}")
+
+    monkeypatch.setattr(tasks_mod, "ingest_ticker", FakeTask())
+    monkeypatch.setattr(tasks_mod, "ingest_fred", FakeTask())
+    monkeypatch.setattr(assets_router, "FETCH_LOG_TIMEOUT_SECONDS", 0.05)
+
+    secret_dsn = "postgresql://user:super_secret_pw@db:5432/marketlens"
+
+    async def failing_lookup(tickers):
+        raise RuntimeError(f"cannot connect to {secret_dsn}")
+
+    monkeypatch.setattr(assets_router, "touch_and_get_fetch_logs", failing_lookup)
+
+    client = TestClient(app)
+    with caplog.at_level(logging.WARNING):
+        resp = client.post(
+            "/assets/load",
+            json={"tickers": ["SPY"], "start": "2024-01-01", "end": "2024-12-31"},
+        )
+    assert resp.status_code == 200
+    assert resp.json() == {"jobs": [{"ticker": "SPY", "job_id": "job-SPY"}], "fresh": []}
+    assert queued == [("SPY", "2024-01-01", "2024-12-31")]
+    assert "RuntimeError" in caplog.text
+    assert secret_dsn not in caplog.text
+    assert "super_secret_pw" not in caplog.text
+
+    # Hanging lookup times out and still enqueues all tickers
+    queued.clear()
+    caplog.clear()
+
+    async def hanging_lookup(tickers):
+        await asyncio.sleep(1.0)
+        return {}
+
+    monkeypatch.setattr(assets_router, "touch_and_get_fetch_logs", hanging_lookup)
+    with caplog.at_level(logging.WARNING):
+        resp_timeout = client.post(
+            "/assets/load",
+            json={"tickers": ["GLD"], "start": "2024-01-01", "end": "2024-12-31"},
+        )
+    assert resp_timeout.status_code == 200
+    assert resp_timeout.json() == {"jobs": [{"ticker": "GLD", "job_id": "job-GLD"}], "fresh": []}
+    assert queued == [("GLD", "2024-01-01", "2024-12-31")]
+    assert "TimeoutError" in caplog.text
+
+
+def test_clear_demo_fetch_log_deletes_demo_tickers(monkeypatch):
+    import psycopg2
+
+    executed = []
+
+    class FakeCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, sql, params):
+            executed.append((sql, params))
+
+    class FakeConn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def cursor(self):
+            return FakeCursor()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(psycopg2, "connect", lambda dsn: FakeConn())
+    seed_demo_mod._clear_demo_fetch_log(seed_demo_mod.DEMO_TICKERS)
+    assert len(executed) == 1
+    sql, params = executed[0]
+    assert "DELETE FROM fetch_log" in sql
+    assert params == (seed_demo_mod.DEMO_TICKERS,)
 
 
 def test_get_refresh_ticker_ranges_queries_fetch_log_last_30_days(monkeypatch):

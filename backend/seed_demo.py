@@ -138,6 +138,23 @@ def _existing_demo_tickers(tickers: list[str]) -> list[str]:
         conn.close()
 
 
+def _clear_demo_fetch_log(tickers: list[str]) -> None:
+    """Delete fetch_log rows for demo tickers so synthetic data is not treated as fresh."""
+    import psycopg2
+    from workers.tasks import DATABASE_URL_SYNC
+
+    conn = psycopg2.connect(DATABASE_URL_SYNC)
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM fetch_log WHERE ticker = ANY(%s)",
+                    (tickers,),
+                )
+    finally:
+        conn.close()
+
+
 def seed_demo(end_date: date | None = None, seed: int = 42, force: bool = False) -> int:
     from services.cache import bump_ticker_version
     from workers.tasks import _upsert_rows
@@ -156,6 +173,7 @@ def seed_demo(end_date: date | None = None, seed: int = 42, force: bool = False)
     print("Note: The API must have started once so the price_data table exists.")
     rows = generate_demo_rows(end_date=end_date, seed=seed)
     _upsert_rows(rows)
+    _clear_demo_fetch_log(DEMO_TICKERS)
     for ticker in DEMO_TICKERS:
         bump_ticker_version(ticker)
     print(

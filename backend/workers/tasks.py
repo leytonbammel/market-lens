@@ -63,9 +63,30 @@ def _record_fetch_log(
                     INSERT INTO fetch_log (ticker, "start", "end", fetched_at, last_requested_at)
                     VALUES (%(ticker)s, %(start)s, %(end)s, %(now)s, %(now)s)
                     ON CONFLICT (ticker) DO UPDATE
-                      SET "start" = EXCLUDED."start",
-                          "end" = EXCLUDED."end",
-                          fetched_at = EXCLUDED.fetched_at
+                      SET "start" = CASE
+                            WHEN EXCLUDED."start" <= fetch_log."end" + 1
+                             AND fetch_log."start" <= EXCLUDED."end" + 1
+                            THEN LEAST(fetch_log."start", EXCLUDED."start")
+                            ELSE EXCLUDED."start"
+                          END,
+                          "end" = CASE
+                            WHEN EXCLUDED."start" <= fetch_log."end" + 1
+                             AND fetch_log."start" <= EXCLUDED."end" + 1
+                            THEN GREATEST(fetch_log."end", EXCLUDED."end")
+                            ELSE EXCLUDED."end"
+                          END,
+                          fetched_at = CASE
+                            WHEN NOT (
+                              EXCLUDED."start" <= fetch_log."end" + 1
+                              AND fetch_log."start" <= EXCLUDED."end" + 1
+                            )
+                              OR (
+                                EXCLUDED."start" <= fetch_log."start"
+                                AND EXCLUDED."end" >= fetch_log."end"
+                              )
+                            THEN EXCLUDED.fetched_at
+                            ELSE fetch_log.fetched_at
+                          END
                     """,
                     {"ticker": ticker, "start": start, "end": end, "now": now_utc},
                 )

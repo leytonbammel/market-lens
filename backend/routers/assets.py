@@ -1,4 +1,6 @@
+import asyncio
 from datetime import date, timedelta
+import logging
 
 from celery.result import AsyncResult
 from fastapi import APIRouter, HTTPException, Query
@@ -14,9 +16,11 @@ from services.fetch_log import plan_load, touch_and_get_fetch_logs
 from workers.celery_app import celery_app
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 EARLIEST_START = date(1900, 1, 1)
 MAX_JOB_IDS = 50
+FETCH_LOG_TIMEOUT_SECONDS = 5
 
 FRED_TICKERS = [
     {"ticker": "FRED:DGS10", "name": "10-Year Treasury Yield", "type": "macro"},
@@ -132,7 +136,18 @@ class LoadRequest(BaseModel):
 async def load_assets(body: LoadRequest):
     from workers.tasks import ingest_ticker, ingest_fred
 
-    entries = await touch_and_get_fetch_logs(body.tickers)
+    try:
+        entries = await asyncio.wait_for(
+            touch_and_get_fetch_logs(body.tickers),
+            timeout=FETCH_LOG_TIMEOUT_SECONDS,
+        )
+    except Exception as exc:
+        logger.warning(
+            "fetch_log lookup failed (%s); enqueueing all tickers.",
+            type(exc).__name__,
+        )
+        entries = {}
+
     to_fetch, fresh = plan_load(
         body.tickers,
         body.start,

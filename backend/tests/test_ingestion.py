@@ -442,20 +442,24 @@ def test_seed_demo_is_deterministic_and_prints_synthetic(monkeypatch, capsys):
     assert all(r["ts"].tzinfo is not None for r in rows_a)
 
     upserted = []
+    cleared = []
     monkeypatch.setattr(seed_demo_mod, "_existing_demo_tickers", lambda tickers: [])
     monkeypatch.setattr(tasks_mod, "_upsert_rows", lambda rows: upserted.extend(rows))
+    monkeypatch.setattr(seed_demo_mod, "_clear_demo_fetch_log", lambda tickers: cleared.extend(tickers))
     monkeypatch.setattr(cache_mod, "bump_ticker_version", lambda t: 1)
 
     count = seed_demo_mod.seed_demo(end_date=fixed_end, seed=42)
     captured = capsys.readouterr().out
     assert "SYNTHETIC" in captured
     assert count == len(upserted) == len(rows_a)
+    assert cleared == seed_demo_mod.DEMO_TICKERS
 
 
 def test_seed_demo_refuses_when_rows_exist_unless_forced(monkeypatch, capsys):
     upserted = []
     monkeypatch.setattr(seed_demo_mod, "_existing_demo_tickers", lambda tickers: ["GLD", "SPY"])
     monkeypatch.setattr(tasks_mod, "_upsert_rows", lambda rows: upserted.extend(rows))
+    monkeypatch.setattr(seed_demo_mod, "_clear_demo_fetch_log", lambda tickers: None)
     monkeypatch.setattr(cache_mod, "bump_ticker_version", lambda t: 1)
 
     with pytest.raises(SystemExit) as exc_info:
