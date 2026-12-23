@@ -2,7 +2,7 @@
 
 ## Status
 Branch `improvements` (local, never pushed, not merged). Tasks 1-15 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23: 336 backend tests, 158 frontend tests, 2 Playwright E2E smoke tests (1440px & 390px), build.
+Verified 2026-12-23: 339 backend tests, 169 frontend tests, 3 Playwright E2E tests, build.
 
 - [x] Task 1 statistics
 - [x] Task 2 ingestion/backend
@@ -44,6 +44,13 @@ Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 - A stress benchmark outside the basket has no chip; its status shows only in the heatmap card.
 - With monthly data, the portfolio's start notice can name the monthly series for a gap of about a month.
 - `ALLOWED_HOSTS` cannot hold IPv6 addresses (Starlette splits the Host header at the first colon).
+- Watchlists store tickers and names, not portfolio weights; loading one resets to equal weight.
+- After an outage of more than about 4 seconds nothing retries by itself (except on the browser's `online` event); "Retry all" recovers the chips and every card.
+- Zero-weight portfolio: the footer still says "Renormalised to 100%", and the all-zero weights are not kept in the link.
+- Each analytics request loads its own prices, so opening Overview with 25 assets over 5Y runs the same query four times (about 1.4 s in all). Sharing one load would help, but its key must include the ticker versions.
+- `/correlations/leadlag` is the slowest endpoint (about 1.1 s for 25 assets over 5Y when not cached), mostly in the per-lag correlations.
+- Ingestion takes about 1 s per ticker (2 worker processes), so 25 new assets need about 25 s.
+- At 768px the header wraps to four rows.
 
 ## Next steps
 1. None: every task in the roadmap is done.
@@ -52,3 +59,4 @@ Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 - [x] Task 14 rate-kind CSV imports
 
 - [x] Task 15 brief, header, smoke tests
+- [x] Exploratory QA: faster all-pairs statistics, search, outages, false "no data" messages while loading
