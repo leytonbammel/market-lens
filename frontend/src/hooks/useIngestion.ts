@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { fetchJobStatuses, postLoadAssets } from '../api/marketApi.ts'
+import { createCoalescer } from '../utils/coalesce.ts'
 import type { DateRange } from '../utils/dates.ts'
 import {
   formatIngestionError,
   groupLoadBatches,
+  INVALIDATE_INTERVAL_MS,
   isJobTerminal,
   isJobTimedOut,
+  isJobUnsatisfied,
+  JOB_TIMEOUT_MESSAGE,
   JOB_TIMEOUT_MS,
   POLL_INTERVAL_MS,
   POLL_REQUEST_TIMEOUT_MS,
@@ -54,11 +58,17 @@ export function useIngestion(
     }
   }, [])
 
-  const invalidateDataQueries = useCallback(() => {
-    for (const queryKey of DATA_QUERY_KEYS) {
-      void queryClient.invalidateQueries({ queryKey: [...queryKey] })
-    }
-  }, [queryClient])
+  // Every invalidation recomputes all analytics, so jobs that finish close together share one.
+  const invalidation = useMemo(
+    () =>
+      createCoalescer(() => {
+        for (const queryKey of DATA_QUERY_KEYS) {
+          void queryClient.invalidateQueries({ queryKey: [...queryKey] })
+        }
+      }, INVALIDATE_INTERVAL_MS),
+    [queryClient]
+  )
+  useEffect(() => () => invalidation.cancel(), [invalidation])
 
   const dispatchBatch = useCallback(
     async (tickersToLoad: string[], start: string, end: string) => {
@@ -193,7 +203,10 @@ export function useIngestion(
   )
 
   useEffect(() => {
-    if (!hasNonTerminalJobs) return
+    if (!hasNonTerminalJobs) {
+      invalidation.flush() // the last job is done: show everything now
+      return
+    }
 
     let cancelled = false
     let inFlight = false
@@ -202,7 +215,7 @@ export function useIngestion(
     const poll = async () => {
       if (cancelled) return
 
-      // Always check 90s timeouts first — even if a GET is in flight or a POST has no jobId yet.
+      // Always check job timeouts first — even if a GET is in flight or a POST has no jobId yet.
       const now = Date.now()
       const snapshot = statusesRef.current
       const timedOutTickers: string[] = []
@@ -236,7 +249,7 @@ export function useIngestion(
               next[ticker] = {
                 ...cur,
                 state: 'error',
-                detail: 'Timed out after 90s waiting for data ingestion.',
+                detail: JOB_TIMEOUT_MESSAGE,
               }
             }
           }
@@ -266,24 +279,19 @@ export function useIngestion(
         if (cancelled) return
 
         const latestSnapshot = statusesRef.current
-        const finishedTickers: string[] = []
-        const erroredTickers: string[] = []
+        let anyStored = false
 
         for (const item of results) {
           const ticker = jobIdToTicker.get(item.job_id)
           if (!ticker) continue
           const current = latestSnapshot[ticker]
           if (!current || current.jobId !== item.job_id) continue
-          if (!isJobTerminal(current.state) && isJobTerminal(item.state)) {
-            finishedTickers.push(ticker)
-            if (item.state === 'error') {
-              erroredTickers.push(ticker)
-            }
+          if (isJobTerminal(current.state) || !isJobTerminal(item.state)) continue
+          if (isJobUnsatisfied(item.state)) {
+            delete requestedRangesRef.current[ticker]
+          } else {
+            anyStored = true
           }
-        }
-
-        for (const ticker of erroredTickers) {
-          delete requestedRangesRef.current[ticker]
         }
 
         setStatuses((prev) => {
@@ -307,11 +315,9 @@ export function useIngestion(
           return changed ? next : prev
         })
 
-        if (finishedTickers.length > 0) {
-          invalidateDataQueries()
-        }
+        if (anyStored) invalidation.request()
       } catch {
-        // Transient polling error or per-request timeout: keep polling until 90s job timeout
+        // Transient polling error or per-request timeout: keep polling until the job times out
       } finally {
         window.clearTimeout(pollTimeoutId)
         if (activePollController === pollController) {
@@ -332,7 +338,7 @@ export function useIngestion(
         activePollController.abort()
       }
     }
-  }, [hasNonTerminalJobs, invalidateDataQueries])
+  }, [hasNonTerminalJobs, invalidation])
 
   const retryTicker = useCallback(
     (ticker: string) => {

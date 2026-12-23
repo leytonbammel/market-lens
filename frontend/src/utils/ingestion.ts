@@ -1,6 +1,6 @@
 import type { DateRange } from './dates.ts'
 
-export type JobState = 'pending' | 'running' | 'ok' | 'no_data' | 'error'
+export type JobState = 'pending' | 'running' | 'retrying' | 'ok' | 'no_data' | 'error'
 
 export interface TickerIngestionStatus {
   state: JobState
@@ -21,12 +21,20 @@ export interface ErrorSummaryItem {
 }
 
 export const POLL_INTERVAL_MS = 1500
-export const JOB_TIMEOUT_MS = 90_000
+// Longer than the backend's slowest retry schedule (FRED: 3 retries, 60s apart).
+export const JOB_TIMEOUT_MS = 300_000
+export const JOB_TIMEOUT_MESSAGE = 'Timed out after 5 minutes waiting for data ingestion.'
+export const INVALIDATE_INTERVAL_MS = 4000
 export const POST_TIMEOUT_MS = 15_000
 export const POLL_REQUEST_TIMEOUT_MS = 10_000
 
 export function isJobTerminal(state: JobState): boolean {
   return state === 'ok' || state === 'no_data' || state === 'error'
+}
+
+/** The job stored nothing, so its range must not count as loaded. */
+export function isJobUnsatisfied(state: JobState): boolean {
+  return state === 'no_data' || state === 'error'
 }
 
 export function isJobTimedOut(

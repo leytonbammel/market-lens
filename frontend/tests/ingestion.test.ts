@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import type { JobState } from '../src/utils/ingestion.ts'
 import {
   findTickersNeedingLoad,
   formatIngestionError,
   groupLoadBatches,
   isJobTerminal,
   isJobTimedOut,
+  isJobUnsatisfied,
   JOB_TIMEOUT_MS,
   mergeRequestedRange,
   summarizeIngestionErrors,
@@ -75,14 +77,23 @@ describe('ingestion utilities', () => {
     expect(mixed ?? '').toMatch(/^2 assets failed to load/)
   })
 
-  it('detects terminal job states and 90s timeout boundary', () => {
+  it('detects terminal job states and the timeout boundary', () => {
     expect(isJobTerminal('pending')).toBe(false)
     expect(isJobTerminal('running')).toBe(false)
+    expect(isJobTerminal('retrying')).toBe(false)
     expect(isJobTerminal('ok')).toBe(true)
     expect(isJobTerminal('no_data')).toBe(true)
     expect(isJobTerminal('error')).toBe(true)
 
     expect(isJobTimedOut(1000, 1000 + JOB_TIMEOUT_MS - 1)).toBe(false)
     expect(isJobTimedOut(1000, 1000 + JOB_TIMEOUT_MS)).toBe(true)
+    // Three FRED retries 60s apart, each allowed a 30s request.
+    expect(JOB_TIMEOUT_MS).toBeGreaterThanOrEqual(300_000)
+  })
+
+  it('does not count a range as loaded when the job stored nothing', () => {
+    expect(['no_data', 'error', 'ok', 'retrying'].map((s) => isJobUnsatisfied(s as JobState))).toEqual(
+      [true, true, false, false]
+    )
   })
 })

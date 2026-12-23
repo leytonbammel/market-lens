@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatChipTooltip, formatCoverageSummary } from '../src/utils/coverage.ts'
+import { formatChipTooltip, formatCoverageSummary, latestCoverageDate } from '../src/utils/coverage.ts'
 
 describe('asset coverage tooltip formatting', () => {
   it('formats coverage with a "Data as of" date, range, and row count', () => {
@@ -34,5 +34,13 @@ describe('asset coverage tooltip formatting', () => {
 
   it('falls back to ticker when no metadata is available', () => {
     expect(formatChipTooltip('SPY', undefined, undefined, null)).toBe('SPY')
+  })
+
+  it('finds the newest stored date, ignoring empty rows', () => {
+    const row = (last: string, rows = 5) => ({ ticker: 'X', first: '2020-01-01', last, rows })
+    expect(latestCoverageDate([row('2026-11-01'), row('2026-12-22'), row('2027-01-01', 0)])).toBe(
+      '2026-12-22'
+    )
+    expect(latestCoverageDate(undefined)).toBeNull()
   })
 })

@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react'
 import { useAssetCoverage, type AssetCoverage } from '../api/marketApi.ts'
 import { useMarketStore } from '../store/useMarketStore.ts'
-import { formatChipTooltip } from '../utils/coverage.ts'
+import { formatChipTooltip, latestCoverageDate } from '../utils/coverage.ts'
 import { summarizeIngestionErrors, TickerIngestionStatus } from '../utils/ingestion.ts'
 
 export interface TickerChipsProps {
@@ -26,6 +26,30 @@ function renderStatus(
     )
   }
 
+  if (status.state === 'retrying') {
+    return (
+      <span
+        className="chip-status chip-status--warning"
+        role="status"
+        title={status.detail ?? 'The data provider failed; trying again shortly.'}
+      >
+        <span className="spinner" aria-hidden="true" />
+        Retrying
+      </span>
+    )
+  }
+
+  const retryButton = (
+    <button
+      type="button"
+      className="chip-retry"
+      onClick={() => onRetryTicker(ticker)}
+      aria-label={`Retry loading ${ticker}`}
+    >
+      Retry
+    </button>
+  )
+
   if (status.state === 'ok') {
     return (
       <span className="chip-status chip-status--good">
@@ -43,6 +67,7 @@ function renderStatus(
       >
         <span className="status-dot status-dot--warning" aria-hidden="true" />
         No data
+        {retryButton}
       </span>
     )
   }
@@ -54,14 +79,7 @@ function renderStatus(
     >
       <span className="status-dot status-dot--critical" aria-hidden="true" />
       Error
-      <button
-        type="button"
-        className="chip-retry"
-        onClick={() => onRetryTicker(ticker)}
-        aria-label={`Retry loading ${ticker}`}
-      >
-        Retry
-      </button>
+      {retryButton}
     </span>
   )
 }
@@ -84,6 +102,10 @@ export default function TickerChips({
     }
     return map
   }, [coverageRows])
+
+  const latestDate = latestCoverageDate(
+    coverageRows?.filter((row) => selectedTickers.includes(row.ticker))
+  )
 
   if (selectedTickers.length === 0) return null
 
@@ -110,6 +132,7 @@ export default function TickerChips({
             .filter(Boolean)
             .join(' ')
 
+          const lastDate = coverageByTicker.get(ticker)?.last
           const tooltip = formatChipTooltip(
             ticker,
             name,
@@ -125,6 +148,9 @@ export default function TickerChips({
             >
               <span className="ticker-chip-symbol">{ticker}</span>
               {renderStatus(ticker, status, onRetryTicker)}
+              {lastDate && lastDate !== latestDate ? (
+                <span className="chip-asof mono">to {lastDate}</span>
+              ) : null}
               <button
                 type="button"
                 className="chip-remove"
@@ -140,6 +166,11 @@ export default function TickerChips({
       </div>
 
       <div className="chips-actions">
+        {latestDate ? (
+          <span className="chips-asof">
+            Data as of <time dateTime={latestDate} className="mono">{latestDate}</time>
+          </span>
+        ) : null}
         <button
           type="button"
           className="btn btn-ghost btn-sm"
