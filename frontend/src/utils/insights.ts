@@ -40,7 +40,7 @@ export function summarizeDiversification(
       primaryText: '—',
       subheadText: `${nAssets} price ${nAssets === 1 ? 'asset' : 'assets'}`,
       detailText: '',
-      emptyText: 'Need at least 2 price-kind assets (rate series excluded).',
+      emptyText: 'Need at least 2 price-kind assets (rates and index levels excluded).',
     }
   }
 
@@ -62,7 +62,11 @@ export function summarizeDiversification(
       hasValue: true,
       primaryText: `Avg ρ = ${formatSignedCorrValue(data.avg_corr!)}`,
       subheadText,
-      detailText: 'Eff. bets n/a (missing pair overlap)',
+      detailText: `Eff. bets n/a (${
+        data.reason === 'too_few_observations'
+          ? `too few common obs for ${nAssets} assets`
+          : 'some pairs do not overlap'
+      })`,
       emptyText: '',
     }
   }

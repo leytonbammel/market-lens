@@ -69,6 +69,7 @@ describe('summarizeDiversification', () => {
       avg_corr: 0.24,
       effective_bets: 4.18,
       n_assets: 6,
+      reason: null,
     })
 
     expect(summary.hasValue).toBe(true)
@@ -82,11 +83,20 @@ describe('summarizeDiversification', () => {
       avg_corr: -0.15,
       effective_bets: null,
       n_assets: 4,
+      reason: 'missing_overlap',
     })
 
     expect(summary.hasValue).toBe(true)
     expect(summary.primaryText).toBe('Avg ρ = -0.15')
-    expect(summary.detailText).toMatch(/Eff\. bets n\/a/)
+    expect(summary.detailText).toBe('Eff. bets n/a (some pairs do not overlap)')
+    expect(
+      summarizeDiversification({
+        avg_corr: 0.1,
+        effective_bets: null,
+        n_assets: 8,
+        reason: 'too_few_observations',
+      }).detailText
+    ).toBe('Eff. bets n/a (too few common obs for 8 assets)')
   })
 
   it('reports empty state when fewer than 2 price assets are present', () => {
@@ -94,6 +104,7 @@ describe('summarizeDiversification', () => {
       avg_corr: null,
       effective_bets: null,
       n_assets: 1,
+      reason: 'too_few_assets',
     })
 
     expect(summary.hasValue).toBe(false)

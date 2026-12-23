@@ -11,7 +11,7 @@ export default function CCFChart() {
   const dateRange = useResolvedDateRange()
   const tokens = useChartTokens()
 
-  const { data, isLoading, isError, error, refetch } = useCCF(
+  const { data, isLoading, isPlaceholderData, isError, error, refetch } = useCCF(
     focusPair?.a ?? null,
     focusPair?.b ?? null,
     dateRange.start,
@@ -166,6 +166,7 @@ export default function CCFChart() {
       emptyMessage={emptyMessage}
       errorMessage={error instanceof Error ? error.message : 'Failed to load cross-correlation.'}
       onRetry={() => void refetch()}
+      updating={isPlaceholderData}
     >
       {summary ? (
         <div className="ccf-summary">

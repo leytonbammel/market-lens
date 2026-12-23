@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  countSignificantPairs,
   filterLeadLagPairs,
   formatLagObs,
   isLeadLagPairSelected,
@@ -13,8 +12,7 @@ const SAMPLE_ROWS = [
 ]
 
 describe('leadLag utils', () => {
-  it('counts and filters significant rows vs all rows', () => {
-    expect(countSignificantPairs(SAMPLE_ROWS)).toBe(2)
+  it('filters significant rows vs all rows', () => {
     expect(filterLeadLagPairs(SAMPLE_ROWS, false)).toHaveLength(2)
     expect(filterLeadLagPairs(SAMPLE_ROWS, false).every((r) => r.significant)).toBe(true)
     expect(filterLeadLagPairs(SAMPLE_ROWS, true)).toHaveLength(3)

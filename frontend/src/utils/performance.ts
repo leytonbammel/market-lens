@@ -12,7 +12,7 @@ export interface PriceSeriesEntry {
 
 export interface ExtractedPriceSeries {
   series: PriceSeriesEntry[]
-  excludedRates: string[]
+  excluded: string[]
   missingTickers: string[]
 }
 
@@ -23,11 +23,11 @@ export function extractPriceSeries(
   data: AssetSeriesResponse | null | undefined
 ): ExtractedPriceSeries {
   const series: PriceSeriesEntry[] = []
-  const excludedRates: string[] = []
+  const excluded: string[] = []
   const missingTickers: string[] = []
 
   if (!data) {
-    return { series, excludedRates, missingTickers }
+    return { series, excluded, missingTickers }
   }
 
   for (const ticker of selectedTickers) {
@@ -36,8 +36,8 @@ export function extractPriceSeries(
       missingTickers.push(ticker)
       continue
     }
-    if (item.kind !== 'price') {
-      excludedRates.push(ticker)
+    if (item.kind !== 'price' || !item.investable) {
+      excluded.push(ticker)
       continue
     }
     series.push({
@@ -48,7 +48,7 @@ export function extractPriceSeries(
     })
   }
 
-  return { series, excludedRates, missingTickers }
+  return { series, excluded, missingTickers }
 }
 
 export function shouldHidePerformanceWeekends(series: PriceSeriesEntry[]): boolean {

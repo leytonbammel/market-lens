@@ -14,6 +14,7 @@ const SAMPLE_ROWS: AssetStatRow[] = [
   {
     ticker: 'SPY',
     kind: 'price',
+    investable: true,
     observations: 252,
     start: '2025-01-02',
     end: '2025-12-31',
@@ -28,6 +29,7 @@ const SAMPLE_ROWS: AssetStatRow[] = [
   {
     ticker: 'FRED:DGS10',
     kind: 'rate',
+    investable: false,
     observations: 250,
     start: '2025-01-02',
     end: '2025-12-31',
@@ -42,6 +44,7 @@ const SAMPLE_ROWS: AssetStatRow[] = [
   {
     ticker: 'FRED:T10Y2Y',
     kind: 'rate',
+    investable: false,
     observations: 250,
     start: '2025-01-02',
     end: '2025-12-31',
@@ -56,6 +59,7 @@ const SAMPLE_ROWS: AssetStatRow[] = [
   {
     ticker: 'TLT',
     kind: 'price',
+    investable: true,
     observations: 252,
     start: '2025-01-02',
     end: '2025-12-31',

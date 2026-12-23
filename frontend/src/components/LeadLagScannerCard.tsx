@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react'
 import { useLeadLag } from '../api/marketApi.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import {
-  countSignificantPairs,
   filterLeadLagPairs,
   formatLagObs,
   isLeadLagPairSelected,
@@ -25,7 +24,7 @@ export default function LeadLagScannerCard() {
   const [maxLag, setMaxLag] = useState<number>(10)
   const [showNonSignificant, setShowNonSignificant] = useState(false)
 
-  const { data, isLoading, isError, error, refetch } = useLeadLag(
+  const { data, isLoading, isPlaceholderData, isError, error, refetch } = useLeadLag(
     selectedTickers,
     dateRange.start,
     dateRange.end,
@@ -35,7 +34,7 @@ export default function LeadLagScannerCard() {
   const pairs = data?.pairs ?? []
   const tested = data?.tested ?? 0
 
-  const significantCount = useMemo(() => countSignificantPairs(pairs), [pairs])
+  const significantTotal = data?.significant_total ?? 0
   const visibleRows = useMemo(
     () => filterLeadLagPairs(pairs, showNonSignificant),
     [pairs, showNonSignificant]
@@ -89,7 +88,7 @@ export default function LeadLagScannerCard() {
                   aria-pressed={!showNonSignificant}
                   onClick={() => setShowNonSignificant(false)}
                 >
-                  Sig ({significantCount})
+                  Sig ({significantTotal})
                 </button>
                 <button
                   type="button"
@@ -109,6 +108,7 @@ export default function LeadLagScannerCard() {
       emptyMessage={emptyMessage}
       errorMessage={error instanceof Error ? error.message : 'Failed to scan lead/lag pairs.'}
       onRetry={() => void refetch()}
+      updating={isPlaceholderData}
     >
       {visibleRows.length === 0 ? (
         <div className="scanner-filtered-empty" role="status">
@@ -201,6 +201,12 @@ export default function LeadLagScannerCard() {
           </table>
         </div>
       )}
+
+      {!showNonSignificant && significantTotal > visibleRows.length ? (
+        <p className="table-footnote">
+          Showing the strongest {visibleRows.length} of {significantTotal} significant pairs.
+        </p>
+      ) : null}
 
       <p className="table-footnote">
         Historical, not predictive. Click any row to inspect the pair. Lags count common

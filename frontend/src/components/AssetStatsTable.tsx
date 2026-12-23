@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react'
-import { useAssetStats } from '../api/marketApi.ts'
+import { type AssetStatRow, useAssetStats } from '../api/marketApi.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import {
   AssetStatSortKey,
@@ -43,6 +43,10 @@ function toneClass(value: number | null | undefined): string {
   return 'tone-neutral'
 }
 
+function isIndexLevel(row: AssetStatRow): boolean {
+  return row.kind === 'price' && !row.investable
+}
+
 export default function AssetStatsTable() {
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
   const tickerNames = useMarketStore((s) => s.tickerNames)
@@ -51,7 +55,7 @@ export default function AssetStatsTable() {
   const [sortKey, setSortKey] = useState<AssetStatSortKey>('total_return')
   const [sortDir, setSortDir] = useState<SortDirection>('desc')
 
-  const { data, isLoading, isError, error, refetch } = useAssetStats(
+  const { data, isLoading, isPlaceholderData, isError, error, refetch } = useAssetStats(
     selectedTickers,
     dateRange.start,
     dateRange.end
@@ -63,8 +67,8 @@ export default function AssetStatsTable() {
   )
 
   const missingTickers = useMemo(
-    () => (data ? getMissingStatTickers(selectedTickers, data) : []),
-    [selectedTickers, data]
+    () => (data && !isPlaceholderData ? getMissingStatTickers(selectedTickers, data) : []),
+    [selectedTickers, data, isPlaceholderData]
   )
 
   const handleSort = (col: ColumnDef) => {
@@ -111,6 +115,7 @@ export default function AssetStatsTable() {
             type="button"
             className="btn btn-sm"
             onClick={handleExportCsv}
+            disabled={isPlaceholderData}
             aria-label="Export asset summary statistics as CSV"
           >
             Export CSV
@@ -122,6 +127,7 @@ export default function AssetStatsTable() {
       emptyMessage="No asset statistics available for the selected date range."
       errorMessage={error instanceof Error ? error.message : 'Failed to load asset statistics.'}
       onRetry={() => void refetch()}
+      updating={isPlaceholderData}
     >
       {missingTickers.length > 0 && (
         <div className="notice-banner" role="status">
@@ -180,6 +186,7 @@ export default function AssetStatsTable() {
                   <td className="stats-ticker-cell" title={name ?? row.ticker}>
                     <span className="mono stats-ticker">{row.ticker}</span>
                     {row.kind === 'rate' ? <span className="kind-badge">rate</span> : null}
+                    {isIndexLevel(row) ? <span className="kind-badge">index</span> : null}
                   </td>
                   <td className="is-num mono">{formatLevel(row.last)}</td>
                   <td className={`is-num mono ${toneClass(row.total_return)}`}>
@@ -213,6 +220,13 @@ export default function AssetStatsTable() {
           {isGroupedByKind
             ? ' Price and rate series are grouped separately when sorting by Last, Change, or Ann. Vol.'
             : ''}
+        </p>
+      ) : null}
+
+      {sortedRows.some(isIndexLevel) ? (
+        <p className="table-footnote">
+          Index-level series (tagged <span className="kind-badge">index</span>) cannot be held as an
+          investment, so they have no Sharpe ratio.
         </p>
       ) : null}
     </Card>

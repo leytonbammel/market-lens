@@ -14,7 +14,7 @@ export default function EmptyState() {
   return (
     <section className="onboarding" aria-label="Get started">
       <div className="onboarding-header">
-        <h1 className="onboarding-title">Explore market correlations &amp; lead-lag structure</h1>
+        <h2 className="onboarding-title">Explore market correlations &amp; lead-lag structure</h2>
         <p className="onboarding-lead">
           {hasOne
             ? `You have selected ${selectedTickers[0]}. Add at least one more asset from search or pick a preset basket below to build a correlation matrix.`
@@ -48,7 +48,7 @@ export default function EmptyState() {
 
       {watchlists.length > 0 ? (
         <div className="onboarding-section">
-          <h2 className="onboarding-section-title">Saved watchlists</h2>
+          <h3 className="onboarding-section-title">Saved watchlists</h3>
           <div className="preset-grid" aria-label="Saved watchlists">
             {watchlists.map((wl) => (
               <button

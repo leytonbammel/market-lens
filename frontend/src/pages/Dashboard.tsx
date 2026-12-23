@@ -108,10 +108,10 @@ export default function Dashboard() {
     <div className="app-shell">
       <header className="app-header">
         <div className="header-row">
-          <div className="brand">
+          <h1 className="brand">
             <span className="brand-mark" aria-hidden="true" />
             <span>MarketLens</span>
-          </div>
+          </h1>
 
           <div className="header-controls">
             <AssetSearch inputRef={searchInputRef} />
@@ -165,8 +165,14 @@ export default function Dashboard() {
       />
 
       <main className="app-main">
-        {selectedTickers.length < 2 ? (
+        {selectedTickers.length === 0 ? (
           <EmptyState />
+        ) : selectedTickers.length === 1 ? (
+          <div className="workspace-stack">
+            <PerformanceCard />
+            <AssetStatsTable />
+            <EmptyState />
+          </div>
         ) : (
           <div className="workspace-stack">
             <div className="workspace-grid">

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { CCFBest, CCFPoint } from '../utils/ccf.ts'
 import type { JobState } from '../utils/ingestion.ts'
 import type { SeriesKind } from '../utils/pairChart.ts'
+import { keepForSameBasket, keepForSamePair } from '../utils/placeholder.ts'
 
 const BASE = '/api'
 
@@ -83,6 +84,7 @@ export interface RollingPairResponse {
 export interface AssetStatRow {
   ticker: string
   kind: 'price' | 'rate'
+  investable: boolean
   observations: number
   start: string
   end: string
@@ -97,6 +99,7 @@ export interface AssetStatRow {
 
 export interface AssetSeriesItem {
   kind: SeriesKind
+  investable: boolean
   dates: string[]
   index: (number | null)[]
   drawdown: (number | null)[] | null
@@ -123,6 +126,7 @@ export interface LeadLagRow {
 export interface LeadLagResponse {
   pairs: LeadLagRow[]
   tested: number
+  significant_total: number
 }
 
 export interface ScatterPoint {
@@ -145,6 +149,8 @@ export interface DiversificationResponse {
   avg_corr: number | null
   effective_bets: number | null
   n_assets: number
+  /** Why effective_bets is null. */
+  reason: 'too_few_assets' | 'missing_overlap' | 'too_few_observations' | null
 }
 
 export interface LoadJobEntry {
@@ -189,7 +195,7 @@ export function useAssetSearch(query: string) {
   const trimmed = query.trim()
   return useQuery<AssetResult[]>({
     queryKey: ['assetSearch', trimmed],
-    queryFn: () => fetchJson(`${BASE}/assets/search?q=${encodeURIComponent(trimmed)}`),
+    queryFn: ({ signal }) => fetchJson(`${BASE}/assets/search?q=${encodeURIComponent(trimmed)}`, { signal }),
     enabled: trimmed.length >= 1,
     staleTime: 86_400_000,
     retry: 1,
@@ -204,11 +210,13 @@ export function useCorrelationMatrix(
 ) {
   return useQuery<CorrelationMatrixResponse>({
     queryKey: ['correlationMatrix', tickers, start, end, window],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/correlations/matrix?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&window=${window}`
+        `${BASE}/correlations/matrix?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&window=${window}`,
+        { signal }
       ),
     enabled: tickers.length >= 2,
+    placeholderData: keepForSameBasket(tickers),
   })
 }
 
@@ -220,11 +228,13 @@ export function usePairChart(
 ) {
   return useQuery<PairChartData>({
     queryKey: ['pairChart', a, b, start, end],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/pairs/chart?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`
+        `${BASE}/pairs/chart?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+        { signal }
       ),
     enabled: Boolean(a && b),
+    placeholderData: keepForSamePair(a, b),
   })
 }
 
@@ -237,11 +247,13 @@ export function useCCF(
 ) {
   return useQuery<CCFResponse>({
     queryKey: ['ccf', a, b, start, end, maxLag],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/pairs/ccf?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&max_lag=${maxLag}`
+        `${BASE}/pairs/ccf?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&max_lag=${maxLag}`,
+        { signal }
       ),
     enabled: Boolean(a && b),
+    placeholderData: keepForSamePair(a, b),
   })
 }
 
@@ -253,11 +265,13 @@ export function useCointegration(
 ) {
   return useQuery<CointegrationResult>({
     queryKey: ['cointegration', a, b, start, end],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/pairs/cointegration?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`
+        `${BASE}/pairs/cointegration?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+        { signal }
       ),
     enabled: Boolean(a && b),
+    placeholderData: keepForSamePair(a, b),
   })
 }
 
@@ -270,44 +284,52 @@ export function useRollingPair(
 ) {
   return useQuery<RollingPairResponse>({
     queryKey: ['rollingPair', a, b, start, end, window],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/pairs/rolling?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&window=${window}`
+        `${BASE}/pairs/rolling?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&window=${window}`,
+        { signal }
       ),
     enabled: Boolean(a && b),
+    placeholderData: keepForSamePair(a, b),
   })
 }
 
 export function useAssetStats(tickers: string[], start: string, end: string) {
   return useQuery<AssetStatRow[]>({
     queryKey: ['assetStats', tickers, start, end],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/assets/stats?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`
+        `${BASE}/assets/stats?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+        { signal }
       ),
     enabled: tickers.length >= 1,
+    placeholderData: keepForSameBasket(tickers),
   })
 }
 
 export function useAssetSeries(tickers: string[], start: string, end: string) {
   return useQuery<AssetSeriesResponse>({
     queryKey: ['assetSeries', tickers, start, end],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/assets/series?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`
+        `${BASE}/assets/series?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+        { signal }
       ),
     enabled: tickers.length >= 1,
+    placeholderData: keepForSameBasket(tickers),
   })
 }
 
 export function useAssetCoverage(tickers: string[]) {
   return useQuery<AssetCoverage[]>({
     queryKey: ['assetCoverage', tickers],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/assets/coverage?tickers=${encodeURIComponent(tickers.join(','))}`
+        `${BASE}/assets/coverage?tickers=${encodeURIComponent(tickers.join(','))}`,
+        { signal }
       ),
     enabled: tickers.length >= 1,
+    placeholderData: keepForSameBasket(tickers),
   })
 }
 
@@ -319,11 +341,13 @@ export function useLeadLag(
 ) {
   return useQuery<LeadLagResponse>({
     queryKey: ['leadLag', tickers, start, end, maxLag],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/correlations/leadlag?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&max_lag=${maxLag}`
+        `${BASE}/correlations/leadlag?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&max_lag=${maxLag}`,
+        { signal }
       ),
     enabled: tickers.length >= 2,
+    placeholderData: keepForSameBasket(tickers),
   })
 }
 
@@ -335,11 +359,13 @@ export function usePairScatter(
 ) {
   return useQuery<PairScatterResponse>({
     queryKey: ['pairScatter', a, b, start, end],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/pairs/scatter?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`
+        `${BASE}/pairs/scatter?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+        { signal }
       ),
     enabled: Boolean(a && b),
+    placeholderData: keepForSamePair(a, b),
   })
 }
 
@@ -351,10 +377,12 @@ export function useDiversification(
 ) {
   return useQuery<DiversificationResponse>({
     queryKey: ['diversification', tickers, start, end, window],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/correlations/diversification?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&window=${window}`
+        `${BASE}/correlations/diversification?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&window=${window}`,
+        { signal }
       ),
     enabled: tickers.length >= 2,
+    placeholderData: keepForSameBasket(tickers),
   })
 }

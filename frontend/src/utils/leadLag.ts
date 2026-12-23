@@ -1,14 +1,6 @@
 import type { LeadLagRow } from '../api/marketApi.ts'
 import type { FocusPair } from './urlState.ts'
 
-export function countSignificantPairs(pairs: readonly LeadLagRow[]): number {
-  let count = 0
-  for (const row of pairs) {
-    if (row.significant) count += 1
-  }
-  return count
-}
-
 export function filterLeadLagPairs(
   pairs: readonly LeadLagRow[],
   showNonSignificant: boolean

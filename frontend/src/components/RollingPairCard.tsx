@@ -21,7 +21,7 @@ export default function RollingPairCard() {
   const dateRange = useResolvedDateRange()
   const tokens = useChartTokens()
 
-  const { data, isLoading, isError, error, refetch } = useRollingPair(
+  const { data, isLoading, isPlaceholderData, isError, error, refetch } = useRollingPair(
     focusPair?.a ?? null,
     focusPair?.b ?? null,
     dateRange.start,
@@ -172,6 +172,7 @@ export default function RollingPairCard() {
       emptyMessage={emptyMessage}
       errorMessage={error instanceof Error ? error.message : 'Failed to load rolling metrics.'}
       onRetry={() => void refetch()}
+      updating={isPlaceholderData}
     >
       <div className="subchart-block">
         <div className="subchart-header">

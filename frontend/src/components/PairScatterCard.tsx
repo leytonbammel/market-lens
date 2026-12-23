@@ -16,7 +16,7 @@ export default function PairScatterCard() {
   const dateRange = useResolvedDateRange()
   const tokens = useChartTokens()
 
-  const { data, isLoading, isError, error, refetch } = usePairScatter(
+  const { data, isLoading, isPlaceholderData, isError, error, refetch } = usePairScatter(
     focusPair?.a ?? null,
     focusPair?.b ?? null,
     dateRange.start,
@@ -138,6 +138,7 @@ export default function PairScatterCard() {
       emptyMessage={emptyMessage}
       errorMessage={error instanceof Error ? error.message : 'Failed to load pair scatter.'}
       onRetry={() => void refetch()}
+      updating={isPlaceholderData}
     >
       <Plot
         data={plotData}

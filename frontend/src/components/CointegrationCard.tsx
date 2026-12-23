@@ -25,7 +25,7 @@ export default function CointegrationCard() {
   const dateRange = useResolvedDateRange()
   const tokens = useChartTokens()
 
-  const { data, isLoading, isError, error, refetch } = useCointegration(
+  const { data, isLoading, isPlaceholderData, isError, error, refetch } = useCointegration(
     focusPair?.a ?? null,
     focusPair?.b ?? null,
     dateRange.start,
@@ -159,6 +159,7 @@ export default function CointegrationCard() {
       emptyMessage="Select a pair to run the Engle-Granger cointegration test."
       errorMessage={error instanceof Error ? error.message : 'Failed to run cointegration test.'}
       onRetry={() => void refetch()}
+      updating={isPlaceholderData}
     >
       {data ? (
         <>

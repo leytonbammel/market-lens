@@ -12,18 +12,21 @@ describe('performance utils', () => {
     const result = extractPriceSeries(['SPY', 'FRED:DGS10', 'GLD', 'MISSING'], {
       GLD: {
         kind: 'price',
+        investable: true,
         dates: ['2025-01-02', '2025-01-03'],
         index: [100, 101.5],
         drawdown: [0, 0],
       },
       SPY: {
         kind: 'price',
+        investable: true,
         dates: ['2025-01-02', '2025-01-03'],
         index: [100, 99],
         drawdown: [0, -0.01],
       },
       'FRED:DGS10': {
         kind: 'rate',
+        investable: false,
         dates: ['2025-01-02', '2025-01-03'],
         index: [4.2, 4.25],
         drawdown: null,
@@ -31,7 +34,7 @@ describe('performance utils', () => {
     })
 
     expect(result.series.map((s) => s.ticker)).toEqual(['SPY', 'GLD'])
-    expect(result.excludedRates).toEqual(['FRED:DGS10'])
+    expect(result.excluded).toEqual(['FRED:DGS10'])
     expect(result.missingTickers).toEqual(['MISSING'])
   })
 
@@ -95,5 +98,15 @@ describe('performance utils', () => {
     expect(getSeriesLineStyle(0, palette)).toEqual({ color: '#111', dash: 'solid' })
     expect(getSeriesLineStyle(4, palette)).toEqual({ color: '#555', dash: 'solid' })
     expect(getSeriesLineStyle(5, palette)).toEqual({ color: '#111', dash: 'dash' })
+  })
+
+  it('excludes price-kind index levels that cannot be held, such as CPI', () => {
+    const item = { kind: 'price' as const, dates: ['2025-01-01'], index: [100], drawdown: [0] }
+    const out = extractPriceSeries(['SPY', 'FRED:CPIAUCSL'], {
+      SPY: { ...item, investable: true },
+      'FRED:CPIAUCSL': { ...item, investable: false },
+    })
+    expect(out.series.map((s) => s.ticker)).toEqual(['SPY'])
+    expect(out.excluded).toEqual(['FRED:CPIAUCSL'])
   })
 })

@@ -31,13 +31,13 @@ export default function PerformanceCard() {
     return () => observer.disconnect()
   }, [plotWrapEl])
 
-  const { data, isLoading, isError, error, refetch } = useAssetSeries(
+  const { data, isLoading, isPlaceholderData, isError, error, refetch } = useAssetSeries(
     selectedTickers,
     dateRange.start,
     dateRange.end
   )
 
-  const { series, excludedRates, missingTickers } = useMemo(
+  const { series, excluded, missingTickers } = useMemo(
     () => extractPriceSeries(selectedTickers, data),
     [selectedTickers, data]
   )
@@ -148,8 +148,8 @@ export default function PerformanceCard() {
     status = 'error'
   } else if (series.length === 0) {
     status = 'empty'
-    if (excludedRates.length > 0 && missingTickers.length === 0) {
-      emptyMessage = `Only rate/spread series selected (${excludedRates.join(', ')}). Rebased performance and drawdown apply to price assets.`
+    if (excluded.length > 0 && missingTickers.length === 0) {
+      emptyMessage = `Only rate, spread or index-level series selected (${excluded.join(', ')}). Rebased performance and drawdown apply to investable assets.`
     } else {
       emptyMessage = 'No price-asset observations available in the selected date range.'
     }
@@ -193,8 +193,9 @@ export default function PerformanceCard() {
       emptyMessage={emptyMessage}
       errorMessage={error instanceof Error ? error.message : 'Failed to load performance series.'}
       onRetry={() => void refetch()}
+      updating={isPlaceholderData}
     >
-      {missingTickers.length > 0 && (
+      {missingTickers.length > 0 && !isPlaceholderData && (
         <div className="notice-banner" role="status">
           <span className="notice-banner-tag">No data</span>
           <span>
@@ -203,11 +204,12 @@ export default function PerformanceCard() {
         </div>
       )}
 
-      {excludedRates.length > 0 && (
+      {excluded.length > 0 && (
         <div className="notice-banner" role="status">
-          <span className="notice-banner-tag">Rates excluded</span>
+          <span className="notice-banner-tag">Excluded</span>
           <span>
-            Rate/spread series (<span className="mono">{excludedRates.join(', ')}</span>) are
+            Rate, spread and index-level series (
+            <span className="mono">{excluded.join(', ')}</span>) cannot be held, so they are
             omitted from base-100 performance and drawdown.
           </span>
         </div>

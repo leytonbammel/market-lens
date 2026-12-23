@@ -31,7 +31,7 @@ export default function InsightsCard() {
   const setFocusPair = useMarketStore((s) => s.setFocusPair)
   const dateRange = useResolvedDateRange()
 
-  const { data, isLoading, isError, error, refetch } = useCorrelationMatrix(
+  const { data, isLoading, isPlaceholderData, isError, error, refetch } = useCorrelationMatrix(
     selectedTickers,
     dateRange.start,
     dateRange.end,
@@ -41,6 +41,7 @@ export default function InsightsCard() {
   const {
     data: divData,
     isLoading: divLoading,
+    isPlaceholderData: divPlaceholder,
     isError: divError,
     refetch: refetchDiv,
   } = useDiversification(selectedTickers, dateRange.start, dateRange.end, windowDays)
@@ -135,6 +136,7 @@ export default function InsightsCard() {
       emptyMessage="Need at least 2 assets with data to summarize pair relationships."
       errorMessage={error instanceof Error ? error.message : 'Failed to compute pair insights.'}
       onRetry={() => void refetch()}
+      updating={isPlaceholderData || divPlaceholder}
     >
       <div className="insights-grid">
         {cards.map((item) => {

@@ -660,6 +660,13 @@ button {
   text-decoration: underline;
 }
 
+.chip-asof,
+.chips-asof {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
 .chip-remove {
   display: inline-flex;
   align-items: center;
@@ -818,6 +825,11 @@ button {
   flex-direction: column;
   gap: var(--space-3);
   min-width: 0;
+}
+
+.card-body.is-updating {
+  opacity: 0.55;
+  transition: opacity 0.15s ease 0.1s;
 }
 
 .card-state {
@@ -1842,5 +1854,17 @@ dialog.modal-dialog::backdrop {
 
   .ml-plot-wrap--heatmap {
     height: 360px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
   }
 }

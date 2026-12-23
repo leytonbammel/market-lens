@@ -11,6 +11,8 @@ export interface CardProps {
   emptyMessage?: string
   errorMessage?: string
   onRetry?: () => void
+  /** The content is the previous result while a new one loads. */
+  updating?: boolean
   className?: string
   children?: React.ReactNode
 }
@@ -24,6 +26,7 @@ export default function Card({
   emptyMessage = 'No data available.',
   errorMessage = 'Something went wrong while loading this section.',
   onRetry,
+  updating = false,
   className,
   children,
 }: CardProps) {
@@ -37,7 +40,7 @@ export default function Card({
         {actions ? <div className="card-actions">{actions}</div> : null}
       </header>
 
-      <div className="card-body">
+      <div className={updating ? 'card-body is-updating' : 'card-body'} aria-busy={updating}>
         {status === 'loading' && (
           <div className="card-state" role="status" aria-live="polite">
             <span className="spinner spinner--lg" aria-hidden="true" />

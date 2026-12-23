@@ -14,7 +14,7 @@ export default function PairChart() {
   const dateRange = useResolvedDateRange()
   const tokens = useChartTokens()
 
-  const { data, isLoading, isError, error, refetch } = usePairChart(
+  const { data, isLoading, isPlaceholderData, isError, error, refetch } = usePairChart(
     focusPair?.a ?? null,
     focusPair?.b ?? null,
     dateRange.start,
@@ -206,6 +206,7 @@ export default function PairChart() {
       emptyMessage={emptyMessage}
       errorMessage={error instanceof Error ? error.message : 'Failed to load pair series.'}
       onRetry={() => void refetch()}
+      updating={isPlaceholderData}
     >
       <Plot
         data={plotData}

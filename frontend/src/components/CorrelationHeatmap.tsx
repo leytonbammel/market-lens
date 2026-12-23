@@ -29,7 +29,7 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
   const dateRange = useResolvedDateRange()
   const tokens = useChartTokens()
 
-  const { data, isLoading, isError, error, refetch } = useCorrelationMatrix(
+  const { data, isLoading, isPlaceholderData, isError, error, refetch } = useCorrelationMatrix(
     selectedTickers,
     dateRange.start,
     dateRange.end,
@@ -327,7 +327,7 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
     setFocusPair({ a: nextA, b: nextB })
   }
 
-  const missingTickers = data?.missing ?? []
+  const missingTickers = isPlaceholderData ? [] : data?.missing ?? []
 
   let cardStatus: 'ready' | 'loading' | 'empty' | 'error' = 'ready'
   let emptyMessage = 'Add at least 2 assets to compute a correlation matrix.'
@@ -419,6 +419,7 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
               type="button"
               className="btn btn-sm"
               onClick={handleExportCsv}
+              disabled={isPlaceholderData}
               aria-label="Export matrix as CSV"
             >
               CSV
@@ -426,7 +427,7 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
             <button
               type="button"
               className="btn btn-sm"
-              disabled={isExportingPng}
+              disabled={isExportingPng || isPlaceholderData}
               onClick={() => void handleExportPng()}
               aria-label="Export heatmap as PNG image"
             >
@@ -440,6 +441,7 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
       emptyMessage={emptyMessage}
       errorMessage={error instanceof Error ? error.message : 'Failed to load correlation matrix.'}
       onRetry={() => void refetch()}
+      updating={isPlaceholderData}
     >
       {pngError && (
         <div className="notice-banner notice-banner--error" role="alert">
