@@ -364,12 +364,26 @@ async function runSmokeFlow(page: Page, viewport: { width: number; height: numbe
     await expect(page.getByPlaceholder(/Add tickers first|Watchlist name/i)).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(moreBtn).toBeFocused()
+
+    // Opening Import CSV from More restores focus to More trigger after close
+    await moreBtn.click()
+    await page.getByRole('button', { name: /Import CSV/i }).click()
+    await expect(page.getByRole('heading', { name: /Import CSV/i })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(moreBtn).toBeFocused()
+
+    // Opening Keyboard shortcuts from More restores focus to More trigger after close
+    await moreBtn.click()
+    await page.getByRole('button', { name: /Keyboard shortcuts/i }).click()
+    await expect(page.getByRole('heading', { name: /Keyboard Shortcuts/i })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(moreBtn).toBeFocused()
   }
 
   // 2. Apply a preset from empty state
   await page.getByRole('button', { name: /Cross-Asset/i }).first().click()
 
-  // 3. Overview view renders Summary card, Heatmap, Pair Insights, Performance
+  // 3. Overview view renders Summary card, Heatmap, Pair Insights, Performance with content
   await expect(page.getByRole('tab', { name: /Overview/i })).toHaveAttribute('aria-selected', 'true')
   const summaryCard = page.locator('.summary-card')
   await expect(summaryCard).toBeVisible()
@@ -377,29 +391,37 @@ async function runSmokeFlow(page: Page, viewport: { width: number; height: numbe
   await expect(page.getByRole('heading', { name: 'Correlation Matrix' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Pair Insights' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Performance' })).toBeVisible()
+  await expect(page.locator('.insight-tile .insight-value').first()).toBeVisible()
+  await expect(page.locator('.js-plotly-plot').first()).toBeVisible()
 
-  // 4. Click a pair button in the Summary card -> switches to Pair view
+  // 4. Click a pair button in the Summary card -> switches to Pair view and renders charts/metrics
   await summaryCard.locator('.summary-pair-btn').first().click()
   await expect(page.getByRole('tab', { name: /Pair/i })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('heading', { name: /Rolling .*Correlation & Beta/i })).toBeVisible()
   await expect(page.getByRole('heading', { name: /Return Scatter/i })).toBeVisible()
   await expect(page.getByRole('heading', { name: /Cross-Correlation/i })).toBeVisible()
   await expect(page.getByRole('heading', { name: /Engle-Granger Cointegration/i })).toBeVisible()
+  await expect(page.getByText(/No strong evidence of cointegration/i)).toBeVisible()
+  await expect(page.locator('.js-plotly-plot').nth(4)).toBeVisible()
 
-  // 5. Scanner view
+  // 5. Scanner view renders lead/lag table rows
   await page.getByRole('tab', { name: /Scanner/i }).click()
   await expect(page.getByRole('tab', { name: /Scanner/i })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('heading', { name: /Lead\/Lag Scanner/i })).toBeVisible()
+  await expect(page.locator('table tbody tr').first()).toBeVisible()
 
-  // 6. Stats view
+  // 6. Stats view renders asset statistics table rows
   await page.getByRole('tab', { name: /Stats/i }).click()
   await expect(page.getByRole('tab', { name: /Stats/i })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('heading', { name: /Asset Summary Statistics/i })).toBeVisible()
+  await expect(page.locator('table tbody tr').first()).toBeVisible()
 
-  // 7. Portfolio view
+  // 7. Portfolio view renders metrics and charts
   await page.getByRole('tab', { name: /Portfolio/i }).click()
   await expect(page.getByRole('tab', { name: /Portfolio/i })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('heading', { name: /Portfolio Weights/i })).toBeVisible()
+  await expect(page.getByText('+14.2%')).toBeVisible()
+  await expect(page.locator('.js-plotly-plot').first()).toBeVisible()
 
   expect(consoleErrors, `Console errors at ${viewport.width}px`).toEqual([])
   expect(pageErrors, `Page errors at ${viewport.width}px`).toEqual([])

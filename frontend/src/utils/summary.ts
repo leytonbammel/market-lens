@@ -5,6 +5,9 @@ import type {
 } from '../api/marketApi.ts'
 import { computeMatrixInsights } from './insights.ts'
 
+export const MIN_SUMMARY_CORR = 0.15
+export const MAX_PERIOD_DIFF_DAYS = 7
+
 export interface SummaryTextSegment {
   type: 'text'
   text: string
@@ -49,11 +52,10 @@ export interface SummarySentence {
 export interface OverviewSummaryInput {
   matrix?: Pick<
     CorrelationMatrixResponse,
-    'tickers' | 'matrix' | 'changes' | 'observations' | 'window'
+    'tickers' | 'matrix' | 'changes' | 'observations'
   > | null
   stats?: AssetStatRow[] | null
   diversification?: DiversificationResponse | null
-  window?: number
 }
 
 function formatSignedCorr(value: number): string {
@@ -65,6 +67,29 @@ function formatSignedPct(value: number): string {
   const pct = value * 100
   const prefix = pct > 0 ? '+' : ''
   return `${prefix}${pct.toFixed(1)}%`
+}
+
+function parseIsoDateDays(iso: string | null | undefined): number | null {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null
+  const ms = Date.parse(`${iso}T00:00:00Z`)
+  return Number.isFinite(ms) ? Math.round(ms / 86_400_000) : null
+}
+
+function periodsDifferMaterially(
+  a: Pick<AssetStatRow, 'start' | 'end'>,
+  b: Pick<AssetStatRow, 'start' | 'end'>
+): boolean {
+  const aStart = parseIsoDateDays(a.start)
+  const bStart = parseIsoDateDays(b.start)
+  const aEnd = parseIsoDateDays(a.end)
+  const bEnd = parseIsoDateDays(b.end)
+  if (aStart === null || bStart === null || aEnd === null || bEnd === null) {
+    return false
+  }
+  return (
+    Math.abs(aStart - bStart) > MAX_PERIOD_DIFF_DAYS ||
+    Math.abs(aEnd - bEnd) > MAX_PERIOD_DIFF_DAYS
+  )
 }
 
 function segmentsToText(segments: SummarySegment[]): string {
@@ -89,27 +114,26 @@ function makeSentence(id: SummarySentenceId, segments: SummarySegment[]): Summar
 export function buildOverviewSummary(input: OverviewSummaryInput): SummarySentence[] {
   const sentences: SummarySentence[] = []
   const insights = computeMatrixInsights(input.matrix)
-  const windowObs = input.matrix?.window ?? input.window
 
-  // 1. Tightest positive pair
-  if (insights.strongestPositive) {
-    const { a, b, value } = insights.strongestPositive
-    const windowPhrase =
-      typeof windowObs === 'number' && Number.isFinite(windowObs) && windowObs > 0
-        ? ` over the latest ${windowObs}-observation window`
+  // 1. Tightest positive pair (above minimum |rho| threshold, using actual common observations)
+  if (insights.strongestPositive && insights.strongestPositive.value >= MIN_SUMMARY_CORR) {
+    const { a, b, value, observations } = insights.strongestPositive
+    const obsPhrase =
+      typeof observations === 'number' && Number.isFinite(observations) && observations > 0
+        ? ` over ${observations} common observations`
         : ''
     sentences.push(
       makeSentence('tightest-pair', [
         { type: 'pair', a, b },
-        { type: 'text', text: ` moved most closely together${windowPhrase} (` },
+        { type: 'text', text: ` moved most closely together${obsPhrase} (` },
         { type: 'value', text: `ρ = ${formatSignedCorr(value)}`, tone: 'positive' },
         { type: 'text', text: ').' },
       ])
     )
   }
 
-  // 2. Most negative pair
-  if (insights.mostNegative) {
+  // 2. Most negative pair (above minimum |rho| threshold)
+  if (insights.mostNegative && Math.abs(insights.mostNegative.value) >= MIN_SUMMARY_CORR) {
     const { a, b, value } = insights.mostNegative
     sentences.push(
       makeSentence('most-negative-pair', [
@@ -176,35 +200,67 @@ export function buildOverviewSummary(input: OverviewSummaryInput): SummarySenten
         const second = investable.find((r) => r.ticker !== best.ticker) ?? investable[1]
         const tone: 'positive' | 'negative' | 'neutral' =
           best.total_return > 0 ? 'positive' : best.total_return < 0 ? 'negative' : 'neutral'
-        sentences.push(
-          makeSentence('returns-range', [
-            { type: 'text', text: 'Across the selected range, ' },
-            { type: 'ticker', ticker: best.ticker },
-            { type: 'text', text: ' and ' },
-            { type: 'ticker', ticker: second.ticker },
-            { type: 'text', text: ' posted matching total returns of ' },
-            { type: 'value', text: formatSignedPct(best.total_return), tone },
-            { type: 'text', text: '.' },
-          ])
-        )
+        const differentPeriods = periodsDifferMaterially(best, second)
+        if (differentPeriods) {
+          sentences.push(
+            makeSentence('returns-range', [
+              { type: 'text', text: 'Over different date spans, ' },
+              { type: 'ticker', ticker: best.ticker },
+              { type: 'text', text: ` (${best.start} to ${best.end}) and ` },
+              { type: 'ticker', ticker: second.ticker },
+              { type: 'text', text: ` (${second.start} to ${second.end}) posted matching total returns of ` },
+              { type: 'value', text: formatSignedPct(best.total_return), tone },
+              { type: 'text', text: '.' },
+            ])
+          )
+        } else {
+          sentences.push(
+            makeSentence('returns-range', [
+              { type: 'text', text: 'Across the selected range, ' },
+              { type: 'ticker', ticker: best.ticker },
+              { type: 'text', text: ' and ' },
+              { type: 'ticker', ticker: second.ticker },
+              { type: 'text', text: ' posted matching total returns of ' },
+              { type: 'value', text: formatSignedPct(best.total_return), tone },
+              { type: 'text', text: '.' },
+            ])
+          )
+        }
       } else {
         const bestTone: 'positive' | 'negative' | 'neutral' =
           best.total_return > 0 ? 'positive' : best.total_return < 0 ? 'negative' : 'neutral'
         const worstTone: 'positive' | 'negative' | 'neutral' =
           worst.total_return > 0 ? 'positive' : worst.total_return < 0 ? 'negative' : 'neutral'
-        sentences.push(
-          makeSentence('returns-range', [
-            { type: 'text', text: 'Across the selected range, ' },
-            { type: 'ticker', ticker: best.ticker },
-            { type: 'text', text: ' posted the highest total return (' },
-            { type: 'value', text: formatSignedPct(best.total_return), tone: bestTone },
-            { type: 'text', text: ') while ' },
-            { type: 'ticker', ticker: worst.ticker },
-            { type: 'text', text: ' posted the lowest (' },
-            { type: 'value', text: formatSignedPct(worst.total_return), tone: worstTone },
-            { type: 'text', text: ').' },
-          ])
-        )
+        const differentPeriods = periodsDifferMaterially(best, worst)
+        if (differentPeriods) {
+          sentences.push(
+            makeSentence('returns-range', [
+              { type: 'text', text: 'Over different date spans, ' },
+              { type: 'ticker', ticker: best.ticker },
+              { type: 'text', text: ' posted the highest total return (' },
+              { type: 'value', text: formatSignedPct(best.total_return), tone: bestTone },
+              { type: 'text', text: `, ${best.start} to ${best.end}) while ` },
+              { type: 'ticker', ticker: worst.ticker },
+              { type: 'text', text: ' posted the lowest (' },
+              { type: 'value', text: formatSignedPct(worst.total_return), tone: worstTone },
+              { type: 'text', text: `, ${worst.start} to ${worst.end}).` },
+            ])
+          )
+        } else {
+          sentences.push(
+            makeSentence('returns-range', [
+              { type: 'text', text: 'Across the selected range, ' },
+              { type: 'ticker', ticker: best.ticker },
+              { type: 'text', text: ' posted the highest total return (' },
+              { type: 'value', text: formatSignedPct(best.total_return), tone: bestTone },
+              { type: 'text', text: ') while ' },
+              { type: 'ticker', ticker: worst.ticker },
+              { type: 'text', text: ' posted the lowest (' },
+              { type: 'value', text: formatSignedPct(worst.total_return), tone: worstTone },
+              { type: 'text', text: ').' },
+            ])
+          )
+        }
       }
     }
   }

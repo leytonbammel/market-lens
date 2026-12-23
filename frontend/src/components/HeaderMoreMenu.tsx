@@ -176,7 +176,6 @@ export default function HeaderMoreMenu({
         className="btn"
         aria-expanded={open}
         aria-controls={popoverId}
-        aria-haspopup="true"
         aria-label="More actions"
         onClick={() => setOpen((prev) => !prev)}
         onKeyDown={handleTriggerKeyDown}
@@ -194,6 +193,7 @@ export default function HeaderMoreMenu({
         <div
           ref={popoverRef}
           id={popoverId}
+          role="group"
           className="menu-popover menu-popover--wide more-menu-popover"
           aria-label="More actions"
           onKeyDown={handlePopoverKeyDown}
@@ -206,6 +206,7 @@ export default function HeaderMoreMenu({
               aria-haspopup="dialog"
               onClick={() => {
                 setOpen(false)
+                triggerRef.current?.focus()
                 onImportCsv()
               }}
             >
@@ -251,6 +252,7 @@ export default function HeaderMoreMenu({
               aria-expanded={shortcutsOpen}
               onClick={() => {
                 setOpen(false)
+                triggerRef.current?.focus()
                 onOpenShortcuts()
               }}
             >

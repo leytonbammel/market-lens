@@ -87,7 +87,7 @@ describe('buildOverviewSummary', () => {
     const tightest = sentences[0]
     expect(tightest.text).toContain('SPY × QQQ')
     expect(tightest.text).toContain('+0.92')
-    expect(tightest.text).toContain('90')
+    expect(tightest.text).toContain('90 common observations')
     expect(tightest.segments.find((seg): seg is SummaryPairSegment => seg.type === 'pair')).toEqual({
       type: 'pair',
       a: 'SPY',
@@ -241,5 +241,100 @@ describe('buildOverviewSummary', () => {
     expect(sentences.map((s) => s.id)).toEqual(['largest-change'])
     expect(sentences[0].text).toContain('-0.25')
     expect(sentences[0].text).not.toContain('from ')
+  })
+
+  it('uses the pair actual observations rather than the requested matrix window', () => {
+    const shortObsMatrix: CorrelationMatrixResponse = {
+      tickers: ['SPY', 'CSV:MONTHLY'],
+      missing: [],
+      window: 180,
+      order: ['SPY', 'CSV:MONTHLY'],
+      matrix: {
+        SPY: { SPY: 1, 'CSV:MONTHLY': 0.72 },
+        'CSV:MONTHLY': { SPY: 0.72, 'CSV:MONTHLY': 1 },
+      },
+      changes: {
+        SPY: { SPY: 0, 'CSV:MONTHLY': null },
+        'CSV:MONTHLY': { SPY: null, 'CSV:MONTHLY': 0 },
+      },
+      observations: {
+        SPY: { SPY: 180, 'CSV:MONTHLY': 24 },
+        'CSV:MONTHLY': { SPY: 24, 'CSV:MONTHLY': 24 },
+      },
+    }
+
+    const sentences = buildOverviewSummary({ matrix: shortObsMatrix })
+    expect(sentences).toHaveLength(1)
+    expect(sentences[0].text).toContain('24 common observations')
+    expect(sentences[0].text).not.toContain('180')
+  })
+
+  it('omits tightest and inverse sentences when |rho| is below the minimum threshold', () => {
+    const weakMatrix: CorrelationMatrixResponse = {
+      tickers: ['SPY', 'GLD', 'TLT'],
+      missing: [],
+      window: 90,
+      order: ['SPY', 'GLD', 'TLT'],
+      matrix: {
+        SPY: { SPY: 1, GLD: 0.08, TLT: -0.05 },
+        GLD: { SPY: 0.08, GLD: 1, TLT: -0.12 },
+        TLT: { SPY: -0.05, GLD: -0.12, TLT: 1 },
+      },
+      changes: {
+        SPY: { SPY: 0, GLD: 0, TLT: 0 },
+        GLD: { SPY: 0, GLD: 0, TLT: 0 },
+        TLT: { SPY: 0, GLD: 0, TLT: 0 },
+      },
+      observations: {
+        SPY: { SPY: 90, GLD: 90, TLT: 90 },
+        GLD: { SPY: 90, GLD: 90, TLT: 90 },
+        TLT: { SPY: 90, GLD: 90, TLT: 90 },
+      },
+    }
+
+    expect(buildOverviewSummary({ matrix: weakMatrix })).toEqual([])
+  })
+
+  it('names each asset date span when best and worst returns cover materially different periods', () => {
+    const differentPeriods = buildOverviewSummary({
+      stats: [
+        makeStat({
+          ticker: 'BTC-USD',
+          total_return: 0.425,
+          start: '2025-06-01',
+          end: '2025-12-31',
+        }),
+        makeStat({
+          ticker: 'TLT',
+          total_return: -0.062,
+          start: '2025-01-02',
+          end: '2025-12-31',
+        }),
+      ],
+    })
+    expect(differentPeriods).toHaveLength(1)
+    expect(differentPeriods[0].text).toContain('Over different date spans')
+    expect(differentPeriods[0].text).toContain('2025-06-01 to 2025-12-31')
+    expect(differentPeriods[0].text).toContain('2025-01-02 to 2025-12-31')
+
+    const closePeriods = buildOverviewSummary({
+      stats: [
+        makeStat({
+          ticker: 'BTC-USD',
+          total_return: 0.425,
+          start: '2025-01-01',
+          end: '2025-12-31',
+        }),
+        makeStat({
+          ticker: 'TLT',
+          total_return: -0.062,
+          start: '2025-01-04',
+          end: '2025-12-30',
+        }),
+      ],
+    })
+    expect(closePeriods).toHaveLength(1)
+    expect(closePeriods[0].text).toContain('Across the selected range')
+    expect(closePeriods[0].text).not.toContain('Over different date spans')
   })
 })
