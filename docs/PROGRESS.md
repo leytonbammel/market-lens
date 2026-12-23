@@ -2,7 +2,7 @@
 
 ## Status
 Branch `improvements` (local, never pushed, not merged). Tasks 1-12 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23: 296 backend tests, 125 frontend tests, build; dev stack with live Yahoo/FRED data; upgrade from a `main` install with `up --build`; production stack smoke test.
+Verified 2026-12-23: 311 backend tests, 145 frontend tests, build; dev stack with live Yahoo/FRED data; upgrade from a `main` install with `up --build`; production stack smoke test.
 
 - [x] Task 1 statistics
 - [x] Task 2 ingestion/backend
@@ -16,6 +16,7 @@ Verified 2026-12-23: 296 backend tests, 125 frontend tests, build; dev stack wit
 - [x] Task 10 portfolio/stress backend
 - [x] Task 11 portfolio/stress UI
 - [x] Task 12 CSV import
+- [x] Fix wave 4: portfolio frequency and cut ends, on-demand stress benchmark, weight input, pending states, `ALLOWED_HOSTS`, stress settings in the link
 
 Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 
@@ -40,8 +41,10 @@ Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 - Only `FRED:CPIAUCSL` is non-investable; other FRED index levels count as prices.
 - A Yahoo error inside a successful timezone response ends as `no_data` (chip Retry covers it).
 - Aborted browser requests do not stop backend computation.
+- A stress benchmark outside the basket has no chip; its status shows only in the heatmap card.
+- With monthly data, the portfolio's start notice can name the monthly series for a gap of about a month.
+- `ALLOWED_HOSTS` cannot hold IPv6 addresses (Starlette splits the Host header at the first colon).
 
 ## Next steps
 1. Skip re-ingestion when a ticker was fetched recently for the range (store fetch time + requested range; Retry bypasses; full refetch when stale). Limit daily refresh to recently used tickers.
-2. Stress view: auto-ingest the chosen benchmark when it is not loaded (US sectors preset has no SPY).
-3. Let CSV imports be marked price or rate.
+2. Let CSV imports be marked price or rate.
