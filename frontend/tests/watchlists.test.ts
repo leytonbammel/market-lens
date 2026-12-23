@@ -115,4 +115,55 @@ describe('watchlists utilities', () => {
     ])
     expect(normalizeWatchlistName('a'.repeat(80))).toHaveLength(48)
   })
+
+  it('saves, sanitizes, and restores portfolio weights on watchlists', () => {
+    const storage = createMemoryStorage(false)
+    const saved = persistUpsertWatchlist(
+      '60/40 Mix',
+      ['SPY', 'TLT'],
+      { SPY: 'S&P 500' },
+      storage,
+      '2026-01-03T00:00:00.000Z',
+      { spy: 60, TLT: 40, UNKNOWN: 10, BAD: -5 }
+    )
+    expect(saved.ok).toBe(true)
+    expect(saved.watchlists[0].portfolioWeights).toEqual({ SPY: 60, TLT: 40 })
+
+    // All-zero custom weights are preserved as well
+    const zeroSaved = persistUpsertWatchlist(
+      'Zeroed',
+      ['SPY', 'GLD'],
+      {},
+      storage,
+      '2026-01-04T00:00:00.000Z',
+      { SPY: 0, GLD: 0 }
+    )
+    expect(zeroSaved.ok).toBe(true)
+    expect(zeroSaved.watchlists[0].portfolioWeights).toEqual({ SPY: 0, GLD: 0 })
+
+    // Legacy stored watchlists without portfolioWeights default to {}
+    const parsedLegacy = parseWatchlists(
+      JSON.stringify([
+        {
+          id: 'legacy-1',
+          name: 'Legacy',
+          tickers: ['SPY', 'GLD'],
+          tickerNames: {},
+          savedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ])
+    )
+    expect(parsedLegacy[0].portfolioWeights).toEqual({})
+
+    // Reloading from storage preserves weights
+    const reloaded = parseWatchlists(storage.getItem(WATCHLISTS_STORAGE_KEY))
+    expect(reloaded.find((w) => w.name === '60/40 Mix')?.portfolioWeights).toEqual({
+      SPY: 60,
+      TLT: 40,
+    })
+    expect(reloaded.find((w) => w.name === 'Zeroed')?.portfolioWeights).toEqual({
+      SPY: 0,
+      GLD: 0,
+    })
+  })
 })

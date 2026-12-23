@@ -200,10 +200,7 @@ export function serializeUrlState(state: SerializableUrlState): string {
     hasCustomWeights(state.selectedTickers, state.portfolioWeights)
   ) {
     const resolved = resolvePortfolioWeights(state.selectedTickers, state.portfolioWeights)
-    const sum = resolved.reduce((acc, value) => acc + value, 0)
-    if (sum > 0) {
-      parts.push(`w_p=${resolved.map((v) => encodeURIComponent(formatWeightForUrl(v))).join(',')}`)
-    }
+    parts.push(`w_p=${resolved.map((v) => encodeURIComponent(formatWeightForUrl(v))).join(',')}`)
   }
   if (state.heatmapRegime && state.heatmapRegime !== DEFAULT_REGIME) {
     parts.push(`regime=${state.heatmapRegime}`)

@@ -9,6 +9,7 @@ import {
   formatPortfolioExclusionReason,
   formatPortfolioReason,
   formatPortfolioDate,
+  formatWeightFooterStatus,
   getPortfolioHoverFormat,
   getPortfolioPeriodLabels,
   getPortfolioPending,
@@ -73,11 +74,15 @@ describe('portfolio utilities', () => {
 
     expect(parseUrlWeightsParam('60,30,10')).toEqual([60, 30, 10])
     expect(parseUrlWeightsParam('0.5, 0.5')).toEqual([0.5, 0.5])
-    expect(parseUrlWeightsParam('0,0')).toBeNull()
+    expect(parseUrlWeightsParam('0,0')).toEqual([0, 0])
     expect(parseUrlWeightsParam('50,-10')).toBeNull()
     expect(parseUrlWeightsParam('50,bad')).toBeNull()
     expect(parseUrlWeightsParam('')).toBeNull()
     expect(parseUrlWeightsParam(null)).toBeNull()
+
+    expect(formatWeightFooterStatus(100)).toBe('Renormalised to 100%')
+    expect(formatWeightFooterStatus(0)).toBe('Not renormalised (all zero)')
+    expect(formatWeightFooterStatus(-1)).toBe('Not renormalised (all zero)')
 
     expect(formatWeightForUrl(33.333333)).toBe('33.3333')
     expect(formatWeightForInput(33.3333)).toBe('33.3333')

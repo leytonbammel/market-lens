@@ -61,17 +61,20 @@ export function parseUrlWeightsParam(raw: string | null | undefined): number[] |
   if (!trimmed) return null
   const parts = trimmed.split(',')
   const parsed: number[] = []
-  let total = 0
   for (const part of parts) {
     const token = part.trim()
     if (!token || !/^(?:\d+\.?\d*|\.\d+)$/.test(token)) return null
     const value = Number(token)
     if (!Number.isFinite(value) || value < 0) return null
     parsed.push(roundWeight(value, 4))
-    total += value
   }
-  if (parsed.length === 0 || total <= 0) return null
+  if (parsed.length === 0) return null
   return parsed
+}
+
+/** Footer status beside Input sum: avoids claiming renormalisation when all weights are zero. */
+export function formatWeightFooterStatus(previewTotal: number): string {
+  return previewTotal > 0 ? 'Renormalised to 100%' : 'Not renormalised (all zero)'
 }
 
 /** Whether the store holds custom weights for at least one currently selected ticker. */

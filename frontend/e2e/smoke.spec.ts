@@ -518,4 +518,101 @@ test.describe('MarketLens smoke suite', () => {
     await page.keyboard.press('4')
     await expect(page.getByRole('tab', { name: /Stats/i })).toHaveAttribute('aria-selected', 'true')
   })
+
+  test('header does not wrap past two rows at 768px', async ({ page }) => {
+    await page.setViewportSize({ width: 768, height: 900 })
+    await mockAllApiRoutes(page)
+    await page.goto('/')
+
+    const headerRow = page.locator('.header-row')
+    const box = await headerRow.boundingBox()
+    expect(box).not.toBeNull()
+    expect(box!.height).toBeLessThanOrEqual(88)
+
+    // Count distinct visual rows across visible header controls
+    const rowTops = await page
+      .locator('.header-row .brand, .header-row .search-box, .header-row .header-actions, .header-row .control-group')
+      .evaluateAll((els) => {
+        const tops = els.map((el) => Math.round(el.getBoundingClientRect().top))
+        const rows: number[] = []
+        for (const t of tops) {
+          if (!rows.some((r) => Math.abs(r - t) <= 10)) rows.push(t)
+        }
+        return rows.length
+      })
+    expect(rowTops).toBeLessThanOrEqual(2)
+  })
+
+  test('watchlists save and restore portfolio weights, and all-zero weights update footer and URL', async ({
+    page,
+  }) => {
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=SPY,GLD&view=portfolio&w_p=70,30')
+
+    const spyInput = page.getByLabel('Weight for SPY')
+    const gldInput = page.getByLabel('Weight for GLD')
+    await expect(spyInput).toHaveValue('70')
+    await expect(gldInput).toHaveValue('30')
+
+    // Save watchlist with 70/30 weights
+    await page.getByRole('button', { name: 'More actions' }).click()
+    await page.getByRole('button', { name: /Watchlists/i }).click()
+    await page.getByPlaceholder(/Watchlist name/i).fill('Weighted Mix')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.getByText('Saved "Weighted Mix"')).toBeVisible()
+    await page.keyboard.press('Escape')
+
+    // Zero out both weights -> footer and URL reflect all-zero weights
+    await spyInput.fill('0')
+    await spyInput.blur()
+    await gldInput.fill('0')
+    await gldInput.blur()
+
+    await expect(page.getByText('Not renormalised (all zero)')).toBeVisible()
+    await expect(page).toHaveURL(/[?&]w_p=0,0(?:&|$)/)
+
+    // Reloading the all-zero share link keeps the weights at 0
+    await page.reload()
+    await expect(page.getByLabel('Weight for SPY')).toHaveValue('0')
+    await expect(page.getByLabel('Weight for GLD')).toHaveValue('0')
+    await expect(page.getByText('Not renormalised (all zero)')).toBeVisible()
+
+    // Loading the saved watchlist restores 70/30 weights
+    await page.getByRole('button', { name: 'More actions' }).click()
+    await page.getByRole('button', { name: /Watchlists/i }).click()
+    await page.locator('.watchlist-load-btn', { hasText: 'Weighted Mix' }).click()
+    await expect(page.getByLabel('Weight for SPY')).toHaveValue('70')
+    await expect(page.getByLabel('Weight for GLD')).toHaveValue('30')
+    await expect(page.getByText('Renormalised to 100%')).toBeVisible()
+  })
+
+  test('recovers automatically after a backend outage without Retry all', async ({ page }) => {
+    await mockAllApiRoutes(page)
+    let loadFailures = 3
+    let matrixFailures = 3
+    await page.route('**/api/assets/load', async (route) => {
+      if (loadFailures > 0) {
+        loadFailures -= 1
+        return route.fulfill({ status: 503, json: { detail: 'restarting' } })
+      }
+      const payload = route.request().postDataJSON() as { tickers?: string[] } | null
+      return route.fulfill({ status: 200, json: { jobs: [], fresh: payload?.tickers ?? [] } })
+    })
+    await page.route('**/api/correlations/matrix?*', async (route) => {
+      if (matrixFailures > 0) {
+        matrixFailures -= 1
+        return route.fulfill({ status: 503, json: { detail: 'restarting' } })
+      }
+      return route.fallback()
+    })
+
+    await page.goto('/?t=SPY,GLD&view=overview')
+    // Shows retrying status during outage, then recovers automatically past the old 4s cutoff
+    await expect(page.locator('.ticker-chip').first()).toContainText(/Retrying|Loading/)
+    await expect(page.locator('.ticker-chip', { hasText: 'SPY' })).toContainText('OK', {
+      timeout: 20_000,
+    })
+    await expect(page.locator('.js-plotly-plot').first()).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByRole('button', { name: /Retry all/i })).toHaveCount(0)
+  })
 })

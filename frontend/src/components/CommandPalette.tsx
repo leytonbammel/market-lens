@@ -178,7 +178,7 @@ export default function CommandPalette({
     if (payload.kind === 'watchlist') {
       const wl = watchlists.find((w) => w.id === payload.watchlistId)
       if (wl) {
-        replaceTickers(watchlistToPresetAssets(wl))
+        replaceTickers(watchlistToPresetAssets(wl), wl.portfolioWeights)
       }
       onClose()
       return

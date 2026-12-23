@@ -1,4 +1,5 @@
-import { getKnownTickerName, sanitizeTickers } from './presets.ts'
+import { roundWeight } from './portfolio.ts'
+import { canonicalTicker, getKnownTickerName, sanitizeTickers } from './presets.ts'
 import type { PresetAsset } from './presets.ts'
 
 export const WATCHLISTS_STORAGE_KEY = 'marketlens-watchlists-v1'
@@ -14,6 +15,7 @@ export interface SavedWatchlist {
   name: string
   tickers: string[]
   tickerNames: Record<string, string>
+  portfolioWeights: Record<string, number>
   savedAt: string
 }
 
@@ -21,6 +23,25 @@ export interface WatchlistMutationResult {
   ok: boolean
   watchlists: SavedWatchlist[]
   error: string | null
+}
+
+function sanitizeWatchlistWeights(
+  raw: unknown,
+  tickers: readonly string[]
+): Record<string, number> {
+  if (!raw || typeof raw !== 'object') return {}
+  const map = raw as Record<string, unknown>
+  const allowed = new Set(tickers)
+  const clean: Record<string, number> = {}
+  for (const [ticker, value] of Object.entries(map)) {
+    const canon = canonicalTicker(ticker)
+    if (!allowed.has(canon)) continue
+    const preferred = Object.prototype.hasOwnProperty.call(map, canon) ? map[canon] : value
+    if (typeof preferred === 'number' && Number.isFinite(preferred) && preferred >= 0) {
+      clean[canon] = roundWeight(preferred, 4)
+    }
+  }
+  return clean
 }
 
 export function normalizeWatchlistName(raw: string): string {
@@ -58,10 +79,12 @@ export function parseWatchlists(raw: string | null | undefined): SavedWatchlist[
         }
       }
 
+      const portfolioWeights = sanitizeWatchlistWeights(rec.portfolioWeights, tickers)
+
       const savedAt =
         typeof rec.savedAt === 'string' && rec.savedAt ? rec.savedAt : new Date(0).toISOString()
 
-      valid.push({ id, name, tickers, tickerNames, savedAt })
+      valid.push({ id, name, tickers, tickerNames, portfolioWeights, savedAt })
     }
     return valid
   } catch {
@@ -74,7 +97,8 @@ export function upsertWatchlist(
   rawName: string,
   tickers: string[],
   tickerNames: Record<string, string>,
-  nowIso = new Date().toISOString()
+  nowIso = new Date().toISOString(),
+  portfolioWeights: Record<string, number> = {}
 ): SavedWatchlist[] {
   const name = normalizeWatchlistName(rawName)
   const cleanTickers = sanitizeTickers(tickers)
@@ -85,6 +109,8 @@ export function upsertWatchlist(
     const resolved = tickerNames[t] ?? getKnownTickerName(t)
     if (resolved) cleanNames[t] = resolved
   }
+
+  const cleanWeights = sanitizeWatchlistWeights(portfolioWeights, cleanTickers)
 
   const lower = name.toLowerCase()
   const matchIdx = existing.findIndex((item) => item.name.toLowerCase() === lower)
@@ -98,6 +124,7 @@ export function upsertWatchlist(
     name,
     tickers: cleanTickers,
     tickerNames: cleanNames,
+    portfolioWeights: cleanWeights,
     savedAt: nowIso,
   }
 
@@ -155,10 +182,11 @@ export function persistUpsertWatchlist(
   tickers: string[],
   tickerNames: Record<string, string>,
   storage: StorageLike | null = getDefaultStorage(),
-  nowIso = new Date().toISOString()
+  nowIso = new Date().toISOString(),
+  portfolioWeights: Record<string, number> = {}
 ): WatchlistMutationResult {
   const latest = loadWatchlistsFromStorage(storage)
-  const next = upsertWatchlist(latest, rawName, tickers, tickerNames, nowIso)
+  const next = upsertWatchlist(latest, rawName, tickers, tickerNames, nowIso, portfolioWeights)
   if (next === latest) {
     return {
       ok: false,

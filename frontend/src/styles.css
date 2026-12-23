@@ -2425,6 +2425,37 @@ dialog.command-palette {
 
 /* ── Responsive Breakpoints ──────────────────────────────────────────── */
 
+@media (min-width: 700px) and (max-width: 1199px) {
+  .header-controls {
+    display: contents;
+  }
+
+  .header-row .brand {
+    order: 1;
+  }
+
+  .header-row .search-box {
+    order: 2;
+    flex: 1 1 200px;
+    max-width: none;
+  }
+
+  .header-row .header-actions {
+    order: 3;
+    margin-left: 0;
+  }
+
+  .header-controls > .control-group {
+    order: 4;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+
+  .header-row .date-inputs {
+    flex-wrap: nowrap;
+  }
+}
+
 @media (max-width: 1099px) {
   .overview-grid,
   .workspace-grid,

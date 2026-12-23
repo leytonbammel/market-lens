@@ -63,7 +63,7 @@ export default function EmptyState({ onImportCsv }: EmptyStateProps) {
                 key={wl.id}
                 type="button"
                 className="preset-card"
-                onClick={() => replaceTickers(watchlistToPresetAssets(wl))}
+                onClick={() => replaceTickers(watchlistToPresetAssets(wl), wl.portfolioWeights)}
               >
                 <span className="preset-card-title">{wl.name}</span>
                 <div className="preset-card-tickers">

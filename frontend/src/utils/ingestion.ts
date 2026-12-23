@@ -123,7 +123,8 @@ export function applyLoadResponse(
   prev: Readonly<Record<string, TickerIngestionStatus>>,
   requestedTickers: readonly string[],
   response: LoadResponsePartition,
-  startedAt: number
+  startedAt: number,
+  jobStartedAt: number = startedAt
 ): {
   next: Record<string, TickerIngestionStatus>
   unhandledTickers: string[]
@@ -147,7 +148,7 @@ export function applyLoadResponse(
           state: 'pending',
           detail: null,
           jobId,
-          startedAt,
+          startedAt: jobStartedAt,
         }
       }
     } else if (freshSet.has(ticker)) {
@@ -156,7 +157,7 @@ export function applyLoadResponse(
           state: 'ok',
           detail: null,
           jobId: null,
-          startedAt,
+          startedAt: jobStartedAt,
         }
       }
     } else {
@@ -166,7 +167,7 @@ export function applyLoadResponse(
           state: 'error',
           detail: 'No ingestion job was created for this ticker.',
           jobId: null,
-          startedAt,
+          startedAt: jobStartedAt,
         }
       }
     }

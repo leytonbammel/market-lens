@@ -20,6 +20,7 @@ describe('command palette utilities', () => {
         name: 'Core Macro',
         tickers: ['SPY', 'TLT', 'FRED:DGS10'],
         tickerNames: {},
+        portfolioWeights: {},
         savedAt: '2026-12-23T00:00:00.000Z',
       },
     ],

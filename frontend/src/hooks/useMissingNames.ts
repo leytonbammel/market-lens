@@ -20,7 +20,10 @@ export function useMissingNames(selectedTickers: readonly string[]): void {
         if (askedRef.current.has(ticker)) continue
         askedRef.current.add(ticker)
         try {
-          const results = await queryClient.fetchQuery(assetSearchQuery(ticker))
+          const results = await queryClient.fetchQuery({
+            ...assetSearchQuery(ticker),
+            retry: false,
+          })
           const name = results.find((item) => item.ticker === ticker)?.name
           if (name && name !== ticker) setTickerName(ticker, name)
         } catch {

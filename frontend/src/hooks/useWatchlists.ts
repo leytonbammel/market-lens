@@ -13,7 +13,8 @@ export interface WatchlistsStore {
   saveWatchlist: (
     name: string,
     tickers: string[],
-    tickerNames: Record<string, string>
+    tickerNames: Record<string, string>,
+    portfolioWeights?: Record<string, number>
   ) => WatchlistMutationResult
   removeWatchlist: (id: string) => WatchlistMutationResult
   reloadFromStorage: () => void
@@ -22,8 +23,15 @@ export interface WatchlistsStore {
 export const useWatchlistsStore = create<WatchlistsStore>((set) => ({
   watchlists: loadWatchlistsFromStorage(),
 
-  saveWatchlist: (name, tickers, tickerNames) => {
-    const result = persistUpsertWatchlist(name, tickers, tickerNames)
+  saveWatchlist: (name, tickers, tickerNames, portfolioWeights = {}) => {
+    const result = persistUpsertWatchlist(
+      name,
+      tickers,
+      tickerNames,
+      undefined,
+      undefined,
+      portfolioWeights
+    )
     set({ watchlists: result.watchlists })
     return result
   },

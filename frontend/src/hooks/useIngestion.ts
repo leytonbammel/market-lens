@@ -19,7 +19,7 @@ import {
   TickerIngestionStatus,
 } from '../utils/ingestion.ts'
 import { isCsvTicker, MAX_TICKERS } from '../utils/presets.ts'
-import { retryTransient, TRANSIENT_RETRY_DELAYS_MS } from '../utils/retry.ts'
+import { cappedBackoffDelay, retryTransient } from '../utils/retry.ts'
 
 const DATA_QUERY_KEYS = [
   ['correlationMatrix'],
@@ -67,8 +67,13 @@ export function useIngestion(
 
   useEffect(() => {
     mountedRef.current = true
+    const controllers = postControllersRef.current
     return () => {
       mountedRef.current = false
+      for (const ctrl of controllers.values()) {
+        ctrl.abort()
+      }
+      controllers.clear()
     }
   }, [])
 
@@ -93,10 +98,18 @@ export function useIngestion(
 
       const startedAt = Date.now()
       const controller = new AbortController()
-      const timeoutId = window.setTimeout(() => controller.abort(), POST_TIMEOUT_MS)
+      let hadTransientRetry = false
 
       for (const ticker of tickersToLoad) {
+        const prevCtrl = postControllersRef.current.get(ticker)
         postControllersRef.current.set(ticker, controller)
+        if (
+          prevCtrl &&
+          prevCtrl !== controller &&
+          !Array.from(postControllersRef.current.values()).includes(prevCtrl)
+        ) {
+          prevCtrl.abort()
+        }
       }
 
       setStatuses((prev) => {
@@ -114,11 +127,67 @@ export function useIngestion(
 
       try {
         const response = await retryTransient(
-          () => postLoadAssets(tickersToLoad, start, end, controller.signal, force),
+          async () => {
+            const attemptCtrl = new AbortController()
+            const onOuterAbort = () => attemptCtrl.abort()
+            if (controller.signal.aborted) {
+              attemptCtrl.abort()
+            } else {
+              controller.signal.addEventListener('abort', onOuterAbort, { once: true })
+            }
+            const attemptTimeoutId = window.setTimeout(
+              () => attemptCtrl.abort(),
+              POST_TIMEOUT_MS
+            )
+            try {
+              return await postLoadAssets(tickersToLoad, start, end, attemptCtrl.signal, force)
+            } catch (err) {
+              // A per-attempt timeout (outer signal still active) is transient and retried.
+              if (
+                !controller.signal.aborted &&
+                err &&
+                typeof err === 'object' &&
+                (err as { name?: unknown }).name === 'AbortError'
+              ) {
+                throw new TypeError('Request timed out while loading market data.')
+              }
+              throw err
+            } finally {
+              window.clearTimeout(attemptTimeoutId)
+              controller.signal.removeEventListener('abort', onOuterAbort)
+            }
+          },
           controller.signal,
-          TRANSIENT_RETRY_DELAYS_MS,
+          (attempt) => cappedBackoffDelay(attempt),
           // Not once newer requests own every ticker.
-          () => tickersToLoad.some((t) => postControllersRef.current.get(t) === controller)
+          () => tickersToLoad.some((t) => postControllersRef.current.get(t) === controller),
+          (_attempt, _delayMs, err) => {
+            hadTransientRetry = true
+            if (!mountedRef.current) return
+            const detail = formatIngestionError(err)
+            setStatuses((prev) => {
+              let changed = false
+              const next = { ...prev }
+              for (const ticker of tickersToLoad) {
+                if (postControllersRef.current.get(ticker) !== controller) continue
+                const current = next[ticker]
+                if (
+                  current &&
+                  current.startedAt === startedAt &&
+                  !isJobTerminal(current.state) &&
+                  (current.state !== 'retrying' || current.detail !== detail)
+                ) {
+                  changed = true
+                  next[ticker] = {
+                    ...current,
+                    state: 'retrying',
+                    detail,
+                  }
+                }
+              }
+              return changed ? next : prev
+            })
+          }
         )
         if (!mountedRef.current) return
 
@@ -138,7 +207,13 @@ export function useIngestion(
           }
         }
 
-        setStatuses((prev) => applyLoadResponse(prev, tickersToLoad, response, startedAt).next)
+        const recoveredAt = Date.now()
+        setStatuses(
+          (prev) => applyLoadResponse(prev, tickersToLoad, response, startedAt, recoveredAt).next
+        )
+        if (hadTransientRetry) {
+          invalidateMarketData(queryClient)
+        }
       } catch (err) {
         if (!mountedRef.current) return
         const detail = formatIngestionError(err)
@@ -168,11 +243,9 @@ export function useIngestion(
           }
           return next
         })
-      } finally {
-        window.clearTimeout(timeoutId)
       }
     },
-    []
+    [queryClient]
   )
 
   useEffect(() => {
@@ -222,7 +295,7 @@ export function useIngestion(
 
       for (const [ticker, entry] of Object.entries(snapshot)) {
         if (isJobTerminal(entry.state)) continue
-        if (isJobTimedOut(entry.startedAt, now, JOB_TIMEOUT_MS)) {
+        if (entry.jobId && isJobTimedOut(entry.startedAt, now, JOB_TIMEOUT_MS)) {
           timedOutTickers.push(ticker)
         } else if (entry.jobId) {
           pollableEntries.push({ ticker, jobId: entry.jobId })
@@ -360,10 +433,25 @@ export function useIngestion(
     }
   }, [selectedTickers, benchmark, dateRange.start, dateRange.end, dispatchBatch])
 
+  const retryOnReconnect = useCallback(() => {
+    const wanted = benchmark ? [...selectedTickers, benchmark] : selectedTickers
+    const toRetry = wanted.filter((ticker) => {
+      const entry = statusesRef.current[ticker]
+      return entry?.state === 'error' || (entry?.state === 'retrying' && entry.jobId === null)
+    })
+    if (toRetry.length === 0) return
+    for (const ticker of toRetry) {
+      delete requestedRangesRef.current[ticker]
+    }
+    for (let i = 0; i < toRetry.length; i += MAX_TICKERS) {
+      void dispatchBatch(toRetry.slice(i, i + MAX_TICKERS), dateRange.start, dateRange.end, false)
+    }
+  }, [selectedTickers, benchmark, dateRange.start, dateRange.end, dispatchBatch])
+
   useEffect(() => {
-    window.addEventListener('online', retryAllFailed)
-    return () => window.removeEventListener('online', retryAllFailed)
-  }, [retryAllFailed])
+    window.addEventListener('online', retryOnReconnect)
+    return () => window.removeEventListener('online', retryOnReconnect)
+  }, [retryOnReconnect])
 
   const isAnyLoading = selectedTickers.some((ticker) => {
     const entry = statuses[ticker]

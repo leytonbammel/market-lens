@@ -17,6 +17,7 @@ import {
   formatPortfolioDate,
   formatPortfolioExclusionReason,
   formatPortfolioReason,
+  formatWeightFooterStatus,
   formatWeightForInput,
   getPortfolioHoverFormat,
   getPortfolioPending,
@@ -548,7 +549,7 @@ export default function PortfolioView({ statuses, isAnyLoading }: PortfolioViewP
             <span className="mono">
               Input sum: {formatWeightForInput(previewTotal)}
             </span>
-            <span>Renormalised to 100%</span>
+            <span>{formatWeightFooterStatus(previewTotal)}</span>
           </div>
 
           <p className="descriptive-note">

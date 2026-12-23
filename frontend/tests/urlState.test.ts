@@ -206,5 +206,21 @@ describe('urlState utilities', () => {
       portfolioWeights: {},
     })
     expect(noWeightsQs).toBe('?t=SPY,GLD&range=2Y&w=90&view=portfolio')
+
+    // All-zero custom weights are preserved in w_p= and round-tripped
+    const zeroWeightsQs = serializeUrlState({
+      selectedTickers: ['SPY', 'GLD'],
+      datePreset: '2Y',
+      dateRange: { start: '2024-12-23', end: '2026-12-23' },
+      window: 90,
+      focusPair: null,
+      activeView: 'portfolio',
+      portfolioWeights: { SPY: 0, GLD: 0 },
+    })
+    expect(zeroWeightsQs).toBe('?t=SPY,GLD&range=2Y&w=90&view=portfolio&w_p=0,0')
+    expect(parseUrlState(zeroWeightsQs, '2026-12-23').portfolioWeights).toEqual({
+      SPY: 0,
+      GLD: 0,
+    })
   })
 })

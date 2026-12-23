@@ -81,5 +81,14 @@ describe('useMarketStore view & pair state', () => {
       { ticker: 'ETH-USD', name: 'Ethereum' },
     ])
     expect(useMarketStore.getState().portfolioWeights).toEqual({})
+
+    store.replaceTickers(
+      [
+        { ticker: 'SPY', name: 'S&P 500' },
+        { ticker: 'TLT', name: '20Y Treasury' },
+      ],
+      { spy: 60, TLT: 40, EXTRA: 10, NEG: -1 }
+    )
+    expect(useMarketStore.getState().portfolioWeights).toEqual({ SPY: 60, TLT: 40 })
   })
 })

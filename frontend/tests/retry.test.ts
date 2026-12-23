@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { fetchJobStatuses } from '../src/api/marketApi.ts'
-import { isTransientError, retryTransient } from '../src/utils/retry.ts'
+import { cappedBackoffDelay, isTransientError, retryTransient } from '../src/utils/retry.ts'
 
 describe('retryTransient', () => {
   it('tries again while the server is unreachable or restarting', async () => {
@@ -43,6 +43,50 @@ describe('retryTransient for a request that was replaced', () => {
     setTimeout(() => (wanted = false), 0)
     await expect(run).rejects.toEqual({ status: 503 })
     expect(later).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('cappedBackoffDelay and unbounded transient retries', () => {
+  it('doubles backoff up to the cap', () => {
+    expect(cappedBackoffDelay(0)).toBe(1000)
+    expect(cappedBackoffDelay(1)).toBe(2000)
+    expect(cappedBackoffDelay(2)).toBe(4000)
+    expect(cappedBackoffDelay(3)).toBe(8000)
+    expect(cappedBackoffDelay(4)).toBe(16000)
+    expect(cappedBackoffDelay(5)).toBe(30000)
+    expect(cappedBackoffDelay(20)).toBe(30000)
+  })
+
+  it('keeps retrying transient errors with a schedule function and notifies onRetry', async () => {
+    const task = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockRejectedValueOnce({ status: 503 })
+      .mockRejectedValueOnce({ status: 502 })
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue('recovered')
+    const retries: number[] = []
+    const result = await retryTransient(
+      task,
+      undefined,
+      (attempt) => Math.min(2, attempt),
+      () => true,
+      (attempt) => retries.push(attempt)
+    )
+    expect(result).toBe('recovered')
+    expect(task).toHaveBeenCalledTimes(5)
+    expect(retries).toEqual([0, 1, 2, 3])
+  })
+
+  it('stops immediately when aborted during a long backoff wait', async () => {
+    const controller = new AbortController()
+    const down = vi.fn().mockRejectedValue({ status: 503 })
+    const start = Date.now()
+    const run = retryTransient(down, controller.signal, () => 60_000)
+    setTimeout(() => controller.abort(), 10)
+    await expect(run).rejects.toEqual({ status: 503 })
+    expect(Date.now() - start).toBeLessThan(1000)
+    expect(down).toHaveBeenCalledTimes(1)
   })
 })
 

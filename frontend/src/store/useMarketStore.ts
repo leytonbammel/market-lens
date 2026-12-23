@@ -46,7 +46,7 @@ export interface MarketStore extends PersistedSlice {
 
   addTicker: (ticker: string, name?: string) => void
   removeTicker: (ticker: string) => void
-  replaceTickers: (assets: PresetAsset[]) => void
+  replaceTickers: (assets: PresetAsset[], weights?: Record<string, number>) => void
   setTickerName: (ticker: string, name: string) => void
   clearTickers: () => void
 
@@ -225,7 +225,7 @@ export const useMarketStore = create<MarketStore>()(
           }
         }),
 
-      replaceTickers: (assets) =>
+      replaceTickers: (assets, weights) =>
         set(() => {
           const uniqueTickers: string[] = []
           const names: Record<string, string> = {}
@@ -240,7 +240,7 @@ export const useMarketStore = create<MarketStore>()(
           return {
             selectedTickers: uniqueTickers,
             tickerNames: names,
-            portfolioWeights: {},
+            portfolioWeights: weights ? sanitizeWeightsMap(weights, uniqueTickers) : {},
             focusPair: null,
           }
         }),

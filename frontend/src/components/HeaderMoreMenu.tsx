@@ -39,6 +39,7 @@ export default function HeaderMoreMenu({
 
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
   const tickerNames = useMarketStore((s) => s.tickerNames)
+  const portfolioWeights = useMarketStore((s) => s.portfolioWeights)
   const replaceTickers = useMarketStore((s) => s.replaceTickers)
 
   const watchlists = useWatchlistsStore((s) => s.watchlists)
@@ -138,7 +139,7 @@ export default function HeaderMoreMenu({
   const handleSave = (event: React.FormEvent) => {
     event.preventDefault()
     if (!canSave) return
-    const result = saveWatchlist(normalizedName, selectedTickers, tickerNames)
+    const result = saveWatchlist(normalizedName, selectedTickers, tickerNames, portfolioWeights)
     if (result.ok) {
       setFeedback({ tone: 'good', message: `Saved "${normalizedName}"` })
       setNameInput('')
@@ -163,7 +164,7 @@ export default function HeaderMoreMenu({
   }
 
   const handleLoad = (wl: SavedWatchlist) => {
-    replaceTickers(watchlistToPresetAssets(wl))
+    replaceTickers(watchlistToPresetAssets(wl), wl.portfolioWeights)
     setOpen(false)
     triggerRef.current?.focus()
   }
