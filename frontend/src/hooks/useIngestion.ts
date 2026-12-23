@@ -46,10 +46,6 @@ export function useIngestion(
     mountedRef.current = true
     return () => {
       mountedRef.current = false
-      for (const controller of postControllersRef.current.values()) {
-        controller.abort()
-      }
-      postControllersRef.current.clear()
     }
   }, [])
 
