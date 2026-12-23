@@ -362,6 +362,7 @@ def test_asset_series_price_rate_and_masked_points():
     assert out["P"]["drawdown"] == [0, 0, None, -0.25]
     assert out[RATE] == {
         "kind": "rate",
+        "investable": False,
         "dates": [str(DAYS[0].date()), str(DAYS[2].date())],
         "index": [0.2, -0.1],
         "drawdown": None,
@@ -371,7 +372,7 @@ def test_asset_series_price_rate_and_masked_points():
 def test_diversification_ranges_from_one_bet_to_n():
     a = walk(DAYS, 1)
     same = stats.diversification(pd.DataFrame({"A": a, "B": a * 2, "C": a * 3}), list("ABC"), 300)
-    assert same == {"avg_corr": 1, "effective_bets": 1, "n_assets": 3}
+    assert same == {"avg_corr": 1, "effective_bets": 1, "n_assets": 3, "reason": None}
     frame = pd.DataFrame({t: walk(DAYS, i) for i, t in enumerate("ABCD")})
     spread = stats.diversification(frame, list("ABCD"), 300)
     assert 3.8 < spread["effective_bets"] <= 4 and abs(spread["avg_corr"]) < 0.1
@@ -384,7 +385,7 @@ def test_diversification_uses_only_measurable_price_assets():
     out = stats.diversification(frame, list(frame), 90)
     assert out == stats.diversification(frame, ["A", "B"], 90) and out["n_assets"] == 2
     assert stats.diversification(frame, ["A", RATE], 90) == {
-        "avg_corr": None, "effective_bets": None, "n_assets": 1,
+        "avg_corr": None, "effective_bets": None, "n_assets": 1, "reason": "too_few_assets",
     }
 
 

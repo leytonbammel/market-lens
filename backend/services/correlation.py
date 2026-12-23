@@ -93,9 +93,11 @@ async def lead_lag(
 
 async def diversification(
     tickers: list[str], start: date, end: date, window: int
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], bool]:
+    """The summary, and whether every ticker had data (so it is safe to cache)."""
     prices = await _load_prices(tickers, start, end)
-    return await asyncio.to_thread(stats.diversification, prices, tickers, window)
+    complete = all(t in prices.columns for t in tickers)
+    return await asyncio.to_thread(stats.diversification, prices, tickers, window), complete
 
 
 async def _run_pair(func, a: str, b: str, start: date, end: date, *args) -> dict[str, Any]:

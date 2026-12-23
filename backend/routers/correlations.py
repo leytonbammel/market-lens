@@ -24,8 +24,8 @@ async def get_correlation_matrix(
     window: int = Query(90, ge=10, le=365),
 ):
     ticker_list = parse_tickers(tickers)
-    # v2: response shape changed, and it now follows the requested order.
-    cache_key = f"corr:v2:{_version_key(ticker_list)}:{start}:{end}:{window}"
+    # Bump the version when the shape or the statistics (e.g. a ticker's kind) change.
+    cache_key = f"corr:v3:{_version_key(ticker_list)}:{start}:{end}:{window}"
     cached = cache_get(cache_key)
     if cached is not None:
         return cached
@@ -44,7 +44,7 @@ async def get_lead_lag(
     max_lag: int = Query(10, ge=1, le=60),
 ):
     ticker_list = parse_tickers(tickers)
-    cache_key = f"leadlag:v1:{_version_key(ticker_list)}:{start}:{end}:{max_lag}"
+    cache_key = f"leadlag:v2:{_version_key(ticker_list)}:{start}:{end}:{max_lag}"
     cached = cache_get(cache_key)
     if cached is not None:
         return cached
@@ -62,4 +62,13 @@ async def get_diversification(
     end: date = Query(...),
     window: int = Query(90, ge=10, le=365),
 ):
-    return await correlation.diversification(parse_tickers(tickers), start, end, window)
+    ticker_list = parse_tickers(tickers)
+    cache_key = f"div:v1:{_version_key(ticker_list)}:{start}:{end}:{window}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    result, complete = await correlation.diversification(ticker_list, start, end, window)
+    if complete:  # a missing ticker may still be loading
+        cache_set(cache_key, result, ttl=3600)
+    return result

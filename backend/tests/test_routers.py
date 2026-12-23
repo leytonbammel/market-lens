@@ -70,7 +70,7 @@ def test_asset_stats(client):
     out = get(client, "/assets/stats", tickers="GLD,NOPE,FRED:DGS10", **RANGE)
     assert [r["ticker"] for r in out] == ["GLD", "FRED:DGS10"]
     assert set(out[0]) == {
-        "ticker", "kind", "observations", "start", "end", "last", "total_return",
+        "ticker", "kind", "investable", "observations", "start", "end", "last", "total_return",
         "ann_return", "ann_vol", "sharpe", "max_drawdown", "change",
     }
 
@@ -123,14 +123,16 @@ def test_asset_series(client):
 
 def test_diversification(client):
     out = get(client, "/correlations/diversification", tickers="SPY,GLD,FRED:DGS10", window=60, **RANGE)
-    assert set(out) == {"avg_corr", "effective_bets", "n_assets"} and out["n_assets"] == 2
+    assert set(out) == {"avg_corr", "effective_bets", "n_assets", "reason"} and out["n_assets"] == 2
 
 
 def test_new_endpoints_with_no_data(client):
-    assert get(client, "/correlations/leadlag", tickers="NOPE", **RANGE) == {"pairs": [], "tested": 0}
+    assert get(client, "/correlations/leadlag", tickers="NOPE", **RANGE) == {
+        "pairs": [], "tested": 0, "significant_total": 0,
+    }
     assert get(client, "/assets/series", tickers="NOPE", **RANGE) == {}
     assert get(client, "/correlations/diversification", tickers="NOPE", **RANGE) == {
-        "avg_corr": None, "effective_bets": None, "n_assets": 0,
+        "avg_corr": None, "effective_bets": None, "n_assets": 0, "reason": "too_few_assets",
     }
 
 

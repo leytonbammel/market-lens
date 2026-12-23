@@ -18,7 +18,15 @@ import pandas as pd
 
 logger = logging.getLogger(__name__)
 
-RATE_TICKERS = frozenset({"FRED:DGS10", "FRED:T10Y2Y", "FRED:BAMLH0A0HYM2"})
+RATE_TICKERS = frozenset(
+    {
+        "FRED:DGS10", "FRED:T10Y2Y", "FRED:BAMLH0A0HYM2",
+        "^TNX", "^IRX", "^FVX", "^TYX",  # Yahoo's Treasury yield indices
+    }
+)
+# Index levels nobody can hold: "price" kind for changes, but no Sharpe ratio,
+# performance or diversification.
+NON_INVESTABLE_TICKERS = frozenset({"FRED:CPIAUCSL"})
 MIN_OBSERVATIONS = 10
 MIN_COINT_OBSERVATIONS = 30
 MAX_LEAD_LAG_ROWS = 25
@@ -28,6 +36,10 @@ _EPS = 1e-10  # standard deviations below this are floating-point noise
 
 def kind_of(ticker: str) -> str:
     return "rate" if ticker in RATE_TICKERS else "price"
+
+
+def is_investable(ticker: str) -> bool:
+    return kind_of(ticker) == "price" and ticker not in NON_INVESTABLE_TICKERS
 
 
 def _num(value: Any, digits: int = 4) -> float | None:
@@ -278,7 +290,8 @@ def lead_lag(prices: pd.DataFrame, tickers: list[str], max_lag: int) -> dict[str
     """Strongest lagged correlation of every unordered pair, both directions.
 
     Lags count common observations (months if either series is monthly). "tested"
-    is the number of pairs with enough data, before truncation to the top rows.
+    is the number of pairs with enough data and "significant_total" how many of them
+    are significant, both before truncation. Significant rows come first, then by strength.
     """
     present = [t for t in dict.fromkeys(tickers) if t in prices.columns]
     lags = [lag for size in range(1, max_lag + 1) for lag in (size, -size)]
@@ -292,23 +305,27 @@ def lead_lag(prices: pd.DataFrame, tickers: list[str], max_lag: int) -> dict[str
             leader, follower = (x, y) if lag > 0 else (y, x)
             found.append((joint, leader, follower, lag, defined[lag], n))
     if not found:
-        return {"pairs": [], "tested": 0}
+        return {"pairs": [], "tested": 0, "significant_total": 0}
 
     z = _bonferroni_z(len(found) * 2 * max_lag)  # every pair, direction and lag tried
-    found.sort(key=lambda row: -abs(row[4]) * math.sqrt(row[5]))
+    rows = [
+        {
+            "leader": leader,
+            "follower": follower,
+            "lag": abs(lag),
+            "corr": _num(corr),
+            "n": n,
+            "significant": _is_significant(joint, lag, corr, n, z),
+        }
+        for joint, leader, follower, lag, corr, n in sorted(
+            found, key=lambda row: -abs(row[4]) * math.sqrt(row[5])
+        )
+    ]
+    rows.sort(key=lambda row: not row["significant"])  # stable, so strength order is kept
     return {
-        "pairs": [
-            {
-                "leader": leader,
-                "follower": follower,
-                "lag": abs(lag),
-                "corr": _num(corr),
-                "n": n,
-                "significant": _is_significant(joint, lag, corr, n, z),
-            }
-            for joint, leader, follower, lag, corr, n in found[:MAX_LEAD_LAG_ROWS]
-        ],
-        "tested": len(found),
+        "pairs": rows[:MAX_LEAD_LAG_ROWS],
+        "tested": len(rows),
+        "significant_total": sum(row["significant"] for row in rows),
     }
 
 
@@ -472,12 +489,13 @@ def _asset_row(ticker: str, s: pd.Series) -> dict[str, Any]:
                     ann_return = math.expm1(math.log(last / first) / years)
                 except OverflowError:  # an extreme move over a short span
                     pass
-        if ann_return is not None and ann_vol is not None and ann_vol > _EPS:
+        if is_investable(ticker) and None not in (ann_return, ann_vol) and ann_vol > _EPS:
             sharpe = ann_return / ann_vol
 
     return {
         "ticker": ticker,
         "kind": kind,
+        "investable": is_investable(ticker),
         "observations": n,
         "start": s.index[0].strftime("%Y-%m-%d"),
         "end": s.index[-1].strftime("%Y-%m-%d"),
@@ -524,6 +542,7 @@ def asset_series(prices: pd.DataFrame, tickers: list[str]) -> dict[str, dict[str
             drawdown = [_num(v) for v in s / s.cummax() - 1]
         out[ticker] = {
             "kind": kind,
+            "investable": is_investable(ticker),
             "dates": _dates(s.index),
             "index": index,
             "drawdown": drawdown,
@@ -537,14 +556,20 @@ def asset_series(prices: pd.DataFrame, tickers: list[str]) -> dict[str, dict[str
 def diversification(prices: pd.DataFrame, tickers: list[str], window: int) -> dict[str, Any]:
     """Average correlation and effective number of independent bets.
 
-    Covers price-kind assets with a measurable correlation, over the same window
-    as the matrix. Effective bets = exp(entropy of the eigenvalue shares).
+    Covers investable assets with a measurable correlation, over the same window
+    as the matrix. Effective bets = exp(entropy of the eigenvalue shares); when it
+    is None, "reason" is too_few_assets, missing_overlap or too_few_observations.
     """
-    priced = [t for t in tickers if kind_of(t) == "price"]
+    priced = [t for t in tickers if is_investable(t)]
     out = correlation_matrix(prices, priced, window)
     matrix, observations = out["matrix"], out["observations"]
     names = [t for t in matrix if matrix[t][t] is not None]
-    result: dict[str, Any] = {"avg_corr": None, "effective_bets": None, "n_assets": len(names)}
+    result: dict[str, Any] = {
+        "avg_corr": None,
+        "effective_bets": None,
+        "n_assets": len(names),
+        "reason": None,
+    }
     pairs = [matrix[x][y] for x, y in combinations(names, 2)]
     known = [rho for rho in pairs if rho is not None]
     if known:
@@ -552,7 +577,13 @@ def diversification(prices: pd.DataFrame, tickers: list[str], window: int) -> di
     # An unknown pair cannot be assumed uncorrelated: that would overstate the count.
     # With few observations per asset the eigenvalues are mostly sampling noise.
     fewest = min((observations[x][y] for x, y in combinations(names, 2)), default=0)
-    if pairs and len(known) == len(pairs) and fewest >= 2 * len(names):
+    if not pairs:
+        result["reason"] = "too_few_assets"
+    elif len(known) < len(pairs):
+        result["reason"] = "missing_overlap"
+    elif fewest < 2 * len(names):
+        result["reason"] = "too_few_observations"
+    else:
         values = np.linalg.eigvalsh([[matrix[x][y] for y in names] for x in names])
         # Pairwise samples can leave slightly negative eigenvalues.
         shares = values[values > _EPS]
