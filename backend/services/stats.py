@@ -31,6 +31,11 @@ def _num(value: Any, digits: int = 4) -> float | None:
     return round(float(value), digits)
 
 
+def _level(value: float) -> float:
+    """A finite price or rate to 8 significant digits, so tiny prices survive."""
+    return float(f"{value:.8g}")
+
+
 def _dates(index: pd.DatetimeIndex) -> list[str]:
     return index.strftime("%Y-%m-%d").tolist()
 
@@ -344,13 +349,13 @@ def _asset_row(ticker: str, s: pd.Series) -> dict[str, Any]:
         "observations": n,
         "start": s.index[0].strftime("%Y-%m-%d"),
         "end": s.index[-1].strftime("%Y-%m-%d"),
-        "last": _num(last),
+        "last": _level(last),
         "total_return": _num(total_return),
         "ann_return": _num(ann_return),
         "ann_vol": _num(ann_vol),
         "sharpe": _num(sharpe),
         "max_drawdown": _num(max_drawdown),
-        "change": _num(last - first),
+        "change": _level(last - first),
     }
 
 

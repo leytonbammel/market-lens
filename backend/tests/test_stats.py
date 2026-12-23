@@ -186,3 +186,10 @@ def test_every_output_is_json_safe(name, kinds):
     if name == "constant":
         assert results[0]["matrix"][list(frame)[0]]["B"] is None
         assert results[4]["corr"] == []
+
+
+def test_asset_stats_keeps_sub_cent_prices():
+    tiny = pd.Series([1.23e-5, 1.3e-5, 1.5e-5], index=DAYS[:3])
+    row = stats.asset_stats(pd.DataFrame({"SHIB-USD": tiny}), ["SHIB-USD"])[0]
+    assert row["last"] == 1.5e-5
+    assert row["change"] == pytest.approx(2.7e-6)
