@@ -10,8 +10,9 @@ import {
 } from '../utils/dates.ts'
 import { getKnownTickerName, MAX_TICKERS, PresetAsset, sanitizeTickers, TICKER_RE } from '../utils/presets.ts'
 import { FocusPair, parseUrlState } from '../utils/urlState.ts'
+import { DashboardView, DEFAULT_VIEW, isDashboardView } from '../utils/views.ts'
 
-export type { FocusPair, DateRange, DatePreset, DatePresetMode }
+export type { FocusPair, DateRange, DatePreset, DatePresetMode, DashboardView }
 
 export type ThemeMode = 'system' | 'dark' | 'light'
 
@@ -22,6 +23,7 @@ interface PersistedSlice {
   customDateRange: DateRange
   window: number
   focusPair: FocusPair | null
+  activeView: DashboardView
   themeMode: ThemeMode
 }
 
@@ -39,6 +41,7 @@ export interface MarketStore extends PersistedSlice {
   setFocusPair: (pair: FocusPair | null) => void
   swapFocusPair: () => void
 
+  setActiveView: (view: DashboardView) => void
   setThemeMode: (mode: ThemeMode) => void
 }
 
@@ -83,6 +86,7 @@ function applyUrlOverrides(base: PersistedSlice): PersistedSlice {
     customDateRange: parsed.customDateRange ?? base.customDateRange,
     window: parsed.window ?? base.window,
     focusPair,
+    activeView: parsed.activeView ?? base.activeView,
   }
 }
 
@@ -93,6 +97,7 @@ const initialPersisted: PersistedSlice = applyUrlOverrides({
   customDateRange: defaultCustomRange(),
   window: 90,
   focusPair: null,
+  activeView: DEFAULT_VIEW,
   themeMode: 'system',
 })
 
@@ -169,10 +174,15 @@ export const useMarketStore = create<MarketStore>()(
       setWindow: (window) => set({ window }),
 
       // A card may still show the previous basket while the new one loads.
+      // Selecting a valid pair anywhere switches focus to the Pair view.
       setFocusPair: (focusPair) =>
-        set((state) =>
-          focusPair && !isPairSelected(focusPair, state.selectedTickers) ? state : { focusPair }
-        ),
+        set((state) => {
+          if (focusPair === null) return { focusPair: null }
+          if (focusPair.a === focusPair.b || !isPairSelected(focusPair, state.selectedTickers)) {
+            return state
+          }
+          return { focusPair, activeView: 'pair' }
+        }),
 
       swapFocusPair: () =>
         set((state) =>
@@ -180,6 +190,8 @@ export const useMarketStore = create<MarketStore>()(
             ? { focusPair: { a: state.focusPair.b, b: state.focusPair.a } }
             : state
         ),
+
+      setActiveView: (activeView) => set({ activeView }),
 
       setThemeMode: (themeMode) => set({ themeMode }),
     }),
@@ -192,6 +204,7 @@ export const useMarketStore = create<MarketStore>()(
         customDateRange: state.customDateRange,
         window: state.window,
         focusPair: state.focusPair,
+        activeView: state.activeView,
         themeMode: state.themeMode,
       }),
       merge: (persistedState, currentState) => {
@@ -208,6 +221,9 @@ export const useMarketStore = create<MarketStore>()(
           customDateRange: persisted.customDateRange ?? currentState.customDateRange,
           window: typeof persisted.window === 'number' ? persisted.window : currentState.window,
           focusPair: persisted.focusPair ?? currentState.focusPair,
+          activeView: isDashboardView(persisted.activeView)
+            ? persisted.activeView
+            : currentState.activeView,
           themeMode: persisted.themeMode ?? currentState.themeMode,
         }
         if (combined.focusPair && !isPairSelected(combined.focusPair, combined.selectedTickers)) {

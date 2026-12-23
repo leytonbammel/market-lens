@@ -100,4 +100,36 @@ describe('urlState utilities', () => {
     expect(range('2027-01-01', '2028-01-01')).toBeUndefined()
     expect(range('2024-02-31', '2024-03-01')).toBeUndefined()
   })
+
+  it('parses, validates, and round-trips view= query parameter', () => {
+    expect(parseUrlState('?view=pair', '2026-12-23')).toMatchObject({
+      hasParams: true,
+      activeView: 'pair',
+    })
+    expect(parseUrlState('?view=SCANNER', '2026-12-23')).toMatchObject({
+      hasParams: true,
+      activeView: 'scanner',
+    })
+    expect(parseUrlState('?view=stats', '2026-12-23')).toMatchObject({
+      hasParams: true,
+      activeView: 'stats',
+    })
+    expect(parseUrlState('?view=invalid', '2026-12-23')).toEqual({
+      hasParams: false,
+    })
+
+    const qs = serializeUrlState({
+      selectedTickers: ['SPY', 'GLD'],
+      datePreset: '2Y',
+      dateRange: { start: '2024-12-23', end: '2026-12-23' },
+      window: 90,
+      focusPair: { a: 'SPY', b: 'GLD' },
+      activeView: 'pair',
+    })
+    expect(qs).toBe('?t=SPY,GLD&range=2Y&w=90&pair=SPY,GLD&view=pair')
+
+    const reparsed = parseUrlState(qs, '2026-12-23')
+    expect(reparsed.activeView).toBe('pair')
+    expect(reparsed.focusPair).toEqual({ a: 'SPY', b: 'GLD' })
+  })
 })

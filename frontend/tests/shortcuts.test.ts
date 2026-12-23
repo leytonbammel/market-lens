@@ -111,4 +111,103 @@ describe('global keyboard shortcuts', () => {
       )
     ).toBe('toggle-help')
   })
+
+  it('matches view keys 1-4 outside inputs and suppresses them in inputs or modals', () => {
+    expect(
+      matchGlobalShortcut(
+        { key: '1', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: bodyTarget },
+        false
+      )
+    ).toBe('view-overview')
+    expect(
+      matchGlobalShortcut(
+        { key: '2', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: bodyTarget },
+        false
+      )
+    ).toBe('view-pair')
+    expect(
+      matchGlobalShortcut(
+        { key: '3', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: bodyTarget },
+        false
+      )
+    ).toBe('view-scanner')
+    expect(
+      matchGlobalShortcut(
+        { key: '4', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: bodyTarget },
+        false
+      )
+    ).toBe('view-stats')
+
+    expect(
+      matchGlobalShortcut(
+        { key: '2', ctrlKey: false, metaKey: false, altKey: false, target: inputTarget },
+        false
+      )
+    ).toBeNull()
+
+    expect(
+      matchGlobalShortcut(
+        { key: '3', ctrlKey: false, metaKey: false, altKey: false, target: bodyTarget },
+        true
+      )
+    ).toBeNull()
+
+    expect(
+      matchGlobalShortcut(
+        { key: '4', ctrlKey: false, metaKey: false, altKey: false, target: bodyTarget },
+        false,
+        true
+      )
+    ).toBeNull()
+  })
+
+  it('matches Ctrl+K / Cmd+K everywhere and suppresses background shortcuts while palette is open', () => {
+    expect(
+      matchGlobalShortcut(
+        { key: 'k', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, target: bodyTarget },
+        false,
+        false
+      )
+    ).toBe('toggle-palette')
+
+    expect(
+      matchGlobalShortcut(
+        { key: 'K', ctrlKey: false, metaKey: true, altKey: false, shiftKey: false, target: inputTarget },
+        false,
+        false
+      )
+    ).toBe('toggle-palette')
+
+    expect(
+      matchGlobalShortcut(
+        { key: 'k', ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, target: inputTarget },
+        false,
+        true
+      )
+    ).toBe('toggle-palette')
+
+    expect(
+      matchGlobalShortcut(
+        { key: 'Escape', ctrlKey: false, metaKey: false, altKey: false, target: inputTarget },
+        false,
+        true
+      )
+    ).toBe('close-palette')
+
+    expect(
+      matchGlobalShortcut(
+        { key: '?', ctrlKey: false, metaKey: false, altKey: false, shiftKey: true, target: bodyTarget },
+        false,
+        true
+      )
+    ).toBeNull()
+
+    expect(
+      matchGlobalShortcut(
+        { key: 't', ctrlKey: false, metaKey: false, altKey: false, target: bodyTarget },
+        false,
+        true
+      )
+    ).toBeNull()
+  })
 })

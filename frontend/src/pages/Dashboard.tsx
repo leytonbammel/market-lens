@@ -1,8 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import AssetSearch from '../components/AssetSearch.tsx'
 import AssetStatsTable from '../components/AssetStatsTable.tsx'
+import Card from '../components/Card.tsx'
 import CCFChart from '../components/CCFChart.tsx'
 import CointegrationCard from '../components/CointegrationCard.tsx'
+import CommandPalette from '../components/CommandPalette.tsx'
 import CorrelationHeatmap from '../components/CorrelationHeatmap.tsx'
 import DateRangePicker from '../components/DateRangePicker.tsx'
 import EmptyState from '../components/EmptyState.tsx'
@@ -10,11 +12,13 @@ import InsightsCard from '../components/InsightsCard.tsx'
 import LeadLagScannerCard from '../components/LeadLagScannerCard.tsx'
 import PairChart from '../components/PairChart.tsx'
 import PairScatterCard from '../components/PairScatterCard.tsx'
+import PairSelectorBar from '../components/PairSelectorBar.tsx'
 import PerformanceCard from '../components/PerformanceCard.tsx'
 import PresetsMenu from '../components/PresetsMenu.tsx'
 import RollingPairCard from '../components/RollingPairCard.tsx'
 import ShortcutsHelpModal from '../components/ShortcutsHelpModal.tsx'
 import TickerChips from '../components/TickerChips.tsx'
+import ViewTabs from '../components/ViewTabs.tsx'
 import WatchlistsMenu from '../components/WatchlistsMenu.tsx'
 import WindowSelector from '../components/WindowSelector.tsx'
 import { useIngestion } from '../hooks/useIngestion.ts'
@@ -25,6 +29,10 @@ import { matchGlobalShortcut } from '../utils/shortcuts.ts'
 
 export default function Dashboard() {
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
+  const focusPair = useMarketStore((s) => s.focusPair)
+  const activeView = useMarketStore((s) => s.activeView)
+  const setActiveView = useMarketStore((s) => s.setActiveView)
+  const setFocusPair = useMarketStore((s) => s.setFocusPair)
   const swapFocusPair = useMarketStore((s) => s.swapFocusPair)
   const dateRange = useResolvedDateRange()
   const { resolvedTheme, toggleTheme } = useResolvedTheme()
@@ -34,9 +42,30 @@ export default function Dashboard() {
     dateRange
   )
 
+  const appShellRef = useRef<HTMLDivElement>(null)
+  const headerRef = useRef<HTMLElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const [copyFeedback, setCopyFeedback] = useState<'idle' | 'copied' | 'error'>('idle')
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
+
+  // Keep sticky tab bar docked cleanly below the sticky header regardless of header wrap height.
+  useEffect(() => {
+    const headerEl = headerRef.current
+    const shellEl = appShellRef.current
+    if (!headerEl || !shellEl) return
+
+    const syncHeaderHeight = () => {
+      const height = Math.round(headerEl.getBoundingClientRect().height)
+      shellEl.style.setProperty('--header-height', `${height}px`)
+    }
+
+    syncHeaderHeight()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(syncHeaderHeight)
+    observer.observe(headerEl)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     if (copyFeedback === 'idle') return
@@ -46,8 +75,21 @@ export default function Dashboard() {
 
   useEffect(() => {
     const onGlobalKeyDown = (event: KeyboardEvent) => {
-      const action = matchGlobalShortcut(event, shortcutsOpen)
+      const action = matchGlobalShortcut(event, shortcutsOpen, paletteOpen)
       if (!action) return
+
+      if (action === 'toggle-palette') {
+        event.preventDefault()
+        setShortcutsOpen(false)
+        setPaletteOpen((prev) => !prev)
+        return
+      }
+
+      if (action === 'close-palette') {
+        event.preventDefault()
+        setPaletteOpen(false)
+        return
+      }
 
       if (action === 'focus-search') {
         const input = searchInputRef.current
@@ -78,14 +120,38 @@ export default function Dashboard() {
       if (action === 'close-help') {
         event.preventDefault()
         setShortcutsOpen(false)
+        return
+      }
+
+      if (action === 'view-overview') {
+        event.preventDefault()
+        setActiveView('overview')
+        return
+      }
+
+      if (action === 'view-pair') {
+        event.preventDefault()
+        setActiveView('pair')
+        return
+      }
+
+      if (action === 'view-scanner') {
+        event.preventDefault()
+        setActiveView('scanner')
+        return
+      }
+
+      if (action === 'view-stats') {
+        event.preventDefault()
+        setActiveView('stats')
       }
     }
 
     document.addEventListener('keydown', onGlobalKeyDown)
     return () => document.removeEventListener('keydown', onGlobalKeyDown)
-  }, [shortcutsOpen, toggleTheme, swapFocusPair])
+  }, [shortcutsOpen, paletteOpen, toggleTheme, swapFocusPair, setActiveView])
 
-  const handleCopyLink = async () => {
+  const handleCopyLink = useCallback(async () => {
     const shareUrl = `${window.location.origin}${window.location.pathname}${queryString}`
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -102,11 +168,120 @@ export default function Dashboard() {
     } catch {
       setCopyFeedback('error')
     }
+  }, [queryString])
+
+  const renderActiveView = () => {
+    if (activeView === 'overview') {
+      if (selectedTickers.length === 1) {
+        return (
+          <div className="workspace-stack">
+            <PerformanceCard />
+            <EmptyState />
+          </div>
+        )
+      }
+      return (
+        <div className="overview-grid">
+          <div className="heatmap-column">
+            <CorrelationHeatmap isAnyLoading={isAnyLoading} />
+          </div>
+          <div className="overview-side-column">
+            <InsightsCard />
+            <PerformanceCard />
+          </div>
+        </div>
+      )
+    }
+
+    if (activeView === 'pair') {
+      if (selectedTickers.length < 2) {
+        return (
+          <div className="workspace-stack">
+            <Card
+              title="Pair Analysis"
+              status="empty"
+              emptyMessage={`You currently have ${selectedTickers.length} asset selected (${selectedTickers[0]}). Add at least one more asset to inspect pairwise series, rolling correlation, scatter, cross-correlation, and cointegration.`}
+            />
+            <EmptyState />
+          </div>
+        )
+      }
+
+      if (!focusPair) {
+        const firstA = selectedTickers[0]
+        const firstB = selectedTickers[1]
+        return (
+          <div className="workspace-stack">
+            <PairSelectorBar />
+            <Card
+              title="Select a Pair to Inspect"
+              subtitle="Pair series, rolling correlation & beta, return scatter, cross-correlation, and cointegration"
+              status="ready"
+            >
+              <div className="card-state">
+                <p>
+                  Choose Asset A and Asset B above, or select a pair from the Correlation Matrix in
+                  Overview or the Lead/Lag Scanner.
+                </p>
+                <div className="pair-empty-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => setFocusPair({ a: firstA, b: firstB })}
+                  >
+                    Inspect <span className="mono">{firstA} × {firstB}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setActiveView('overview')}
+                  >
+                    Go to Overview
+                  </button>
+                </div>
+              </div>
+            </Card>
+          </div>
+        )
+      }
+
+      return (
+        <div className="workspace-stack">
+          <PairSelectorBar />
+
+          <div className="workspace-pair-row">
+            <PairChart />
+            <RollingPairCard />
+          </div>
+
+          <div className="workspace-pair-row">
+            <PairScatterCard />
+            <CCFChart />
+          </div>
+
+          <CointegrationCard />
+        </div>
+      )
+    }
+
+    if (activeView === 'scanner') {
+      return (
+        <div className="workspace-stack">
+          <LeadLagScannerCard />
+        </div>
+      )
+    }
+
+    return (
+      <div className="workspace-stack">
+        <AssetStatsTable />
+      </div>
+    )
   }
 
   return (
-    <div className="app-shell">
-      <header className="app-header">
+    <div ref={appShellRef} className="app-shell">
+      <header ref={headerRef} className="app-header">
         <div className="header-row">
           <h1 className="brand">
             <span className="brand-mark" aria-hidden="true" />
@@ -164,45 +339,47 @@ export default function Dashboard() {
         onRetryAllFailed={retryAllFailed}
       />
 
+      {selectedTickers.length > 0 ? (
+        <ViewTabs
+          activeView={activeView}
+          onSelectView={setActiveView}
+          onOpenPalette={() => setPaletteOpen(true)}
+          paletteOpen={paletteOpen}
+        />
+      ) : null}
+
       <main className="app-main">
         {selectedTickers.length === 0 ? (
           <EmptyState />
-        ) : selectedTickers.length === 1 ? (
-          <div className="workspace-stack">
-            <PerformanceCard />
-            <AssetStatsTable />
-            <EmptyState />
-          </div>
         ) : (
-          <div className="workspace-stack">
-            <div className="workspace-grid">
-              <div className="heatmap-column">
-                <CorrelationHeatmap isAnyLoading={isAnyLoading} />
-              </div>
-              <div className="pair-column">
-                <PairChart />
-                <RollingPairCard />
-              </div>
-            </div>
-
-            <InsightsCard />
-
-            <PerformanceCard />
-
-            <div className="workspace-pair-row">
-              <PairScatterCard />
-              <CCFChart />
-            </div>
-
-            <div className="workspace-pair-row">
-              <CointegrationCard />
-              <LeadLagScannerCard />
-            </div>
-
-            <AssetStatsTable />
+          <div
+            id={`view-panel-${activeView}`}
+            role="tabpanel"
+            aria-labelledby={`view-tab-${activeView}`}
+            tabIndex={0}
+            className="view-tabpanel"
+          >
+            {renderActiveView()}
           </div>
         )}
       </main>
+
+      <span className="sr-only" aria-live="polite">
+        {copyFeedback === 'copied'
+          ? 'Shareable link copied to clipboard.'
+          : copyFeedback === 'error'
+            ? 'Failed to copy shareable link.'
+            : ''}
+      </span>
+
+      <CommandPalette
+        open={paletteOpen}
+        resolvedTheme={resolvedTheme}
+        onClose={() => setPaletteOpen(false)}
+        onToggleTheme={toggleTheme}
+        onCopyLink={() => void handleCopyLink()}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+      />
 
       <ShortcutsHelpModal
         open={shortcutsOpen}

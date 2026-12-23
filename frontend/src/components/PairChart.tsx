@@ -21,11 +21,14 @@ export default function PairChart() {
     dateRange.end
   )
 
+  // Subscribe to cached matrix correlation when already fetched, without triggering
+  // a network request when the Overview view is inactive.
   const { data: matrixData } = useCorrelationMatrix(
     selectedTickers,
     dateRange.start,
     dateRange.end,
-    windowDays
+    windowDays,
+    false
   )
 
   const singleAxis = data ? isSingleAxisPair(data.a_kind, data.b_kind) : true
@@ -159,7 +162,7 @@ export default function PairChart() {
   const obs = focusPair ? matrixData?.observations?.[focusPair.a]?.[focusPair.b] : null
 
   let status: 'ready' | 'loading' | 'empty' | 'error' = 'ready'
-  let emptyMessage = 'Select a pair in the correlation heatmap to compare both series.'
+  let emptyMessage = 'Choose Asset A and Asset B above, or select a pair from the Correlation Matrix or Scanner.'
   if (!focusPair) {
     status = 'empty'
   } else if (isLoading) {

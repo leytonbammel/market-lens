@@ -6,6 +6,8 @@ import {
   todayIso,
 } from './dates.ts'
 import { sanitizeTickers, TICKER_RE } from './presets.ts'
+import type { DashboardView } from './views.ts'
+import { parseViewParam } from './views.ts'
 
 export interface FocusPair {
   a: string
@@ -19,6 +21,7 @@ export interface ParsedUrlState {
   customDateRange?: DateRange
   window?: number
   focusPair?: FocusPair | null
+  activeView?: DashboardView
 }
 
 export interface SerializableUrlState {
@@ -27,6 +30,7 @@ export interface SerializableUrlState {
   dateRange: DateRange
   window: number
   focusPair: FocusPair | null
+  activeView?: DashboardView
 }
 
 const VALID_MIN_WINDOW = 10
@@ -98,6 +102,12 @@ export function parseUrlState(search: string, today: string = todayIso()): Parse
     result.focusPair = null
   }
 
+  const parsedView = parseViewParam(params.get('view'))
+  if (parsedView !== undefined) {
+    result.hasParams = true
+    result.activeView = parsedView
+  }
+
   return result
 }
 
@@ -117,6 +127,9 @@ export function serializeUrlState(state: SerializableUrlState): string {
     parts.push(
       `pair=${encodeURIComponent(state.focusPair.a)},${encodeURIComponent(state.focusPair.b)}`
     )
+  }
+  if (state.activeView !== undefined) {
+    parts.push(`view=${encodeURIComponent(state.activeView)}`)
   }
   return `?${parts.join('&')}`
 }

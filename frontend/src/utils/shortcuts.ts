@@ -4,6 +4,12 @@ export type ShortcutAction =
   | 'swap-pair'
   | 'toggle-help'
   | 'close-help'
+  | 'toggle-palette'
+  | 'close-palette'
+  | 'view-overview'
+  | 'view-pair'
+  | 'view-scanner'
+  | 'view-stats'
 
 export interface KeyboardEventLike {
   key: string
@@ -36,14 +42,34 @@ export function isEditableTarget(target: EventTarget | null): boolean {
 
 export function matchGlobalShortcut(
   event: KeyboardEventLike,
-  helpOpen: boolean
+  helpOpen: boolean,
+  paletteOpen = false
 ): ShortcutAction | null {
-  if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) {
+  if (event.repeat) {
+    return null
+  }
+
+  // Ctrl/Cmd+K works everywhere (including inside inputs) to toggle the command palette.
+  if (
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.key.toLowerCase() === 'k'
+  ) {
+    return 'toggle-palette'
+  }
+
+  if (event.ctrlKey || event.metaKey || event.altKey) {
     return null
   }
 
   if (event.key === 'Escape') {
+    if (paletteOpen) return 'close-palette'
     return helpOpen ? 'close-help' : null
+  }
+
+  if (paletteOpen) {
+    return null
   }
 
   if (isEditableTarget(event.target)) {
@@ -69,6 +95,13 @@ export function matchGlobalShortcut(
 
   if (lower === 's' && !event.shiftKey) {
     return 'swap-pair'
+  }
+
+  if (!event.shiftKey) {
+    if (event.key === '1') return 'view-overview'
+    if (event.key === '2') return 'view-pair'
+    if (event.key === '3') return 'view-scanner'
+    if (event.key === '4') return 'view-stats'
   }
 
   return null

@@ -206,7 +206,8 @@ export function useCorrelationMatrix(
   tickers: string[],
   start: string,
   end: string,
-  window: number
+  window: number,
+  enabled = true
 ) {
   return useQuery<CorrelationMatrixResponse>({
     queryKey: ['correlationMatrix', tickers, start, end, window],
@@ -215,7 +216,7 @@ export function useCorrelationMatrix(
         `${BASE}/correlations/matrix?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&window=${window}`,
         { signal }
       ),
-    enabled: tickers.length >= 2,
+    enabled: enabled && tickers.length >= 2,
     placeholderData: keepForSameBasket(tickers),
   })
 }

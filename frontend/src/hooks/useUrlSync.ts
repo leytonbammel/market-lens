@@ -7,6 +7,7 @@ export function useUrlSync(): string {
   const datePreset = useMarketStore((s) => s.datePreset)
   const windowDays = useMarketStore((s) => s.window)
   const focusPair = useMarketStore((s) => s.focusPair)
+  const activeView = useMarketStore((s) => s.activeView)
   const dateRange = useResolvedDateRange()
 
   const queryString = serializeUrlState({
@@ -15,6 +16,7 @@ export function useUrlSync(): string {
     dateRange,
     window: windowDays,
     focusPair,
+    activeView,
   })
 
   useEffect(() => {
