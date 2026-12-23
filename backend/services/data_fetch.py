@@ -61,7 +61,13 @@ def _get_cookie_and_crumb(self, timeout):
     global _no_crumb_until
     if self._crumb is None and time.monotonic() < _no_crumb_until:
         return None, self._cookie_strategy
-    crumb, strategy = _fetch_cookie_and_crumb(self, timeout)
+    try:
+        crumb, strategy = _fetch_cookie_and_crumb(self, timeout)
+    except Exception:
+        # On a 429 yfinance has already stored the error text as the crumb.
+        self._crumb = None
+        _no_crumb_until = time.monotonic() + CRUMB_RETRY_SECONDS
+        raise
     if crumb is None:
         _no_crumb_until = time.monotonic() + CRUMB_RETRY_SECONDS
     return crumb, strategy

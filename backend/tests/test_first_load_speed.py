@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import psycopg2
 import psycopg2.extras
 import pytest
+from yfinance.exceptions import YFRateLimitError
 from yfinance.data import YfData
 from yfinance.data import requests as yf_requests
 
@@ -150,3 +151,27 @@ def test_the_cookie_is_tried_again_later(yahoo, monkeypatch):
     assert yahoo._session.count("fc.yahoo.com") == 2
     assert yahoo._session.count("getcrumb") == 1
     assert yahoo._crumb == "crumb123"
+
+
+@pytest.mark.parametrize("failure", ["rate_limit", "timeout"])
+def test_a_raising_crumb_exchange_starts_the_cooldown(yahoo, failure):
+    yahoo._session.blocked = False
+    get = yahoo._session.get
+
+    def failing_get(url, **kwargs):
+        response = get(url, **kwargs)
+        if "getcrumb" not in url:
+            return response
+        if failure == "timeout":
+            raise yf_requests.exceptions.Timeout("timed out")
+        return SimpleNamespace(status_code=429, text="Too Many Requests", url=url)
+
+    yahoo._session.get = failing_get
+    expected = YFRateLimitError if failure == "rate_limit" else yf_requests.exceptions.Timeout
+
+    with pytest.raises(expected):
+        yahoo._get_cookie_and_crumb(30)
+
+    assert yahoo._crumb is None
+    assert yahoo._get_cookie_and_crumb(30)[0] is None
+    assert yahoo._session.count("getcrumb") == 1
