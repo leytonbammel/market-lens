@@ -32,12 +32,13 @@ export function formatWeightForInput(value: number): string {
   return String(clean)
 }
 
-/** Parse a user-typed weight string into a finite non-negative number, or null if invalid. */
+/** Parse a user-typed weight string into a finite non-negative number, or null if invalid.
+ * A comma is a decimal separator, never a thousands separator. */
 export function parseWeightInput(raw: string): number | null {
   const trimmed = raw.trim()
   if (trimmed === '') return 0
-  if (!/^(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) return null
-  const num = Number(trimmed)
+  if (!/^(?:\d+[.,]?\d*|[.,]\d+)$/.test(trimmed)) return null
+  const num = Number(trimmed.replace(',', '.'))
   if (!Number.isFinite(num) || num < 0) return null
   return num
 }

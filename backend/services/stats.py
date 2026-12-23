@@ -30,6 +30,7 @@ NON_INVESTABLE_TICKERS = frozenset({"FRED:CPIAUCSL"})
 # Fear gauges: stress is a sharp rise, not a fall.
 STRESS_ON_RISE_TICKERS = frozenset({"FRED:BAMLH0A0HYM2", "^VIX"})
 MIN_OBSERVATIONS = 10
+LIMITED_BY_MIN_DAYS = 7  # smaller gaps are weekends and holidays, not a shorter history
 MIN_COINT_OBSERVATIONS = 30
 MAX_LEAD_LAG_ROWS = 25
 STRESS_QUANTILE = 0.1
@@ -693,7 +694,7 @@ def portfolio(prices: pd.DataFrame, tickers: list[str], weights: list[float]) ->
 
     Weights are renormalised over the usable assets. Risk contribution is each
     asset's share of portfolio variance; it is negative for an asset that offsets
-    the others. "limited_by" is the asset whose later start cuts the common history.
+    the others. "limited_by" is the asset whose start, over a week later, cuts the common history.
     With no result, "reason" is no_assets or no_common_dates.
     """
     series, raw, excluded = {}, {}, []
@@ -738,7 +739,8 @@ def portfolio(prices: pd.DataFrame, tickers: list[str], weights: list[float]) ->
         return result
 
     starts = {t: series[t].index[0] for t in held}
-    if levels.index[0] > min(starts.values()):
+    first, last = min(starts.values()), max(starts.values())
+    if levels.index[0] > first and (last - first).days > LIMITED_BY_MIN_DAYS:
         result["limited_by"] = max(starts, key=starts.get)
 
     returns = (levels / levels.shift() - 1).iloc[1:]

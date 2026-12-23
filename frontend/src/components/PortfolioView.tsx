@@ -187,7 +187,11 @@ export default function PortfolioView() {
     dateRange.end
   )
 
-  const excludedList = isPlaceholderData ? [] : data?.excluded ?? []
+  // Kept while new weights load, so the rows and shares do not flicker.
+  const excludedList = useMemo(
+    () => (data?.excluded ?? []).filter((item) => selectedTickers.includes(item.ticker)),
+    [data, selectedTickers]
+  )
   const excludedMap = useMemo(() => {
     const map = new Map<string, string>()
     for (const item of excludedList) {

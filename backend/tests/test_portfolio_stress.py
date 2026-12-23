@@ -99,6 +99,10 @@ def test_portfolio_names_the_asset_that_limits_its_history():
     assert portfolio({"OLD": old, "NEW": new}, [1, 1])["limited_by"] == "NEW"
     assert portfolio({"OLD": old, "NEW": new}, [1, 0])["limited_by"] is None
     assert portfolio({"OLD": old, "ALSO": walk(DAYS, 3)}, [1, 1])["limited_by"] is None
+    # A few days' difference (a weekend, a holiday) does not cut anything worth reporting.
+    for gap in (1, 2, 3):
+        assert portfolio({"OLD": old, "LATE": walk(DAYS[gap:], 2)}, [1, 1])["limited_by"] is None
+    assert portfolio({"OLD": old, "LATE": walk(DAYS[8:], 2)}, [1, 1])["limited_by"] == "LATE"
     # A month's label is its first day, before the daily series' first date.
     months = walk(pd.date_range("2020-01-01", periods=15, freq="MS"), 2)
     assert portfolio({"OLD": old.iloc[3:], "FRED:M": months}, [1, 1])["limited_by"] is None
