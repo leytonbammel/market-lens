@@ -74,6 +74,36 @@ def test_only_known_yahoo_reasons_mean_no_data(monkeypatch, reason, missing):
             fetch()
 
 
+def test_fetch_prices_sets_per_process_writable_tz_cache_location(monkeypatch, tmp_path):
+    locations: list[str] = []
+
+    class FakeTicker:
+        def __init__(self, ticker):
+            pass
+
+        def history(self, **kwargs):
+            return pd.DataFrame()
+
+    monkeypatch.setattr(data_fetch_mod, "_configured_yf_cache_pid", None)
+    monkeypatch.setattr(data_fetch_mod.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr(data_fetch_mod.yf, "set_tz_cache_location", locations.append)
+    monkeypatch.setattr(data_fetch_mod.yf, "Ticker", FakeTicker)
+
+    pids = iter([1111, 1111, 2222])
+    monkeypatch.setattr(data_fetch_mod.os, "getpid", lambda: next(pids))
+
+    data_fetch_mod.fetch_prices("SPY", date(2024, 1, 1), date(2024, 1, 10))
+    data_fetch_mod.fetch_prices("GLD", date(2024, 1, 1), date(2024, 1, 10))
+    data_fetch_mod.fetch_prices("TLT", date(2024, 1, 1), date(2024, 1, 10))
+
+    assert len(locations) == 2
+    assert "1111" in locations[0]
+    assert "2222" in locations[1]
+    for path in locations:
+        assert data_fetch_mod.os.path.isdir(path)
+        assert data_fetch_mod.os.access(path, data_fetch_mod.os.R_OK | data_fetch_mod.os.W_OK)
+
+
 # --- ticker rule and load range -------------------------------------------
 
 

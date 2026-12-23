@@ -1,6 +1,7 @@
 import logging
 import os
 import re
+import tempfile
 from datetime import date, timedelta
 
 import httpx
@@ -24,6 +25,20 @@ _MISSING_DATA_RE = re.compile(r"no data found|data doesn.?t exist|delisted", re.
 
 _URL_WITH_KEY_RE = re.compile(r"https?://[^\s'\"]*api_key=[^\s'\"]*", re.IGNORECASE)
 _API_KEY_PARAM_RE = re.compile(r"(api_key=)[^\s&'\"\)]+", re.IGNORECASE)
+
+_configured_yf_cache_pid: int | None = None
+
+
+def _ensure_yf_cache_location() -> str:
+    """Point yfinance's sqlite caches at a per-process writable temp directory."""
+    global _configured_yf_cache_pid
+    pid = os.getpid()
+    cache_dir = os.path.join(tempfile.gettempdir(), f"marketlens-yf-cache-{pid}")
+    if _configured_yf_cache_pid != pid:
+        os.makedirs(cache_dir, exist_ok=True)
+        yf.set_tz_cache_location(cache_dir)
+        _configured_yf_cache_pid = pid
+    return cache_dir
 
 
 class FredNonRetryableError(Exception):
@@ -53,6 +68,7 @@ def _normalize_exchange_dates(series: pd.Series) -> pd.Series:
 
 
 def fetch_prices(ticker: str, start: date, end: date) -> pd.DataFrame:
+    _ensure_yf_cache_location()
     # Ensure yfinance raises provider/network errors rather than silently returning empty frames.
     yf.config.debug.hide_exceptions = False
     # yfinance memoises raw responses, errors included, so without this a Celery retry in
