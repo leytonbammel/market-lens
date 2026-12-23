@@ -1,4 +1,80 @@
-import type { CorrelationMatrixResponse } from '../api/marketApi.ts'
+import type {
+  CorrelationMatrixResponse,
+  DiversificationResponse,
+} from '../api/marketApi.ts'
+
+export interface DiversificationSummary {
+  hasValue: boolean
+  primaryText: string
+  subheadText: string
+  detailText: string
+  emptyText: string
+}
+
+function formatSignedCorrValue(value: number): string {
+  const prefix = value > 0 ? '+' : ''
+  return `${prefix}${value.toFixed(2)}`
+}
+
+export function summarizeDiversification(
+  data: DiversificationResponse | null | undefined
+): DiversificationSummary {
+  if (!data) {
+    return {
+      hasValue: false,
+      primaryText: '—',
+      subheadText: '',
+      detailText: '',
+      emptyText: 'Diversification requires at least 2 price assets with overlap.',
+    }
+  }
+
+  const nAssets = data.n_assets
+  const hasAvg = typeof data.avg_corr === 'number' && Number.isFinite(data.avg_corr)
+  const hasBets =
+    typeof data.effective_bets === 'number' && Number.isFinite(data.effective_bets)
+
+  if (nAssets < 2) {
+    return {
+      hasValue: false,
+      primaryText: '—',
+      subheadText: `${nAssets} price ${nAssets === 1 ? 'asset' : 'assets'}`,
+      detailText: '',
+      emptyText: 'Need at least 2 price-kind assets (rate series excluded).',
+    }
+  }
+
+  const subheadText = `${nAssets} price assets`
+
+  if (hasBets) {
+    const avgPart = hasAvg ? `Avg ρ = ${formatSignedCorrValue(data.avg_corr!)}` : 'Price-only matrix'
+    return {
+      hasValue: true,
+      primaryText: `${data.effective_bets!.toFixed(2)} eff. bets`,
+      subheadText,
+      detailText: `${avgPart} · max ${nAssets}`,
+      emptyText: '',
+    }
+  }
+
+  if (hasAvg) {
+    return {
+      hasValue: true,
+      primaryText: `Avg ρ = ${formatSignedCorrValue(data.avg_corr!)}`,
+      subheadText,
+      detailText: 'Eff. bets n/a (missing pair overlap)',
+      emptyText: '',
+    }
+  }
+
+  return {
+    hasValue: false,
+    primaryText: '—',
+    subheadText,
+    detailText: '',
+    emptyText: 'Not enough common observations to estimate diversification.',
+  }
+}
 
 export interface PairInsight {
   a: string

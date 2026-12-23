@@ -94,6 +94,51 @@ export interface AssetStatRow {
   change: number
 }
 
+export interface AssetSeriesItem {
+  kind: SeriesKind
+  dates: string[]
+  index: (number | null)[]
+  drawdown: (number | null)[] | null
+}
+
+export type AssetSeriesResponse = Record<string, AssetSeriesItem>
+
+export interface LeadLagRow {
+  leader: string
+  follower: string
+  lag: number
+  corr: number
+  n: number
+  significant: boolean
+}
+
+export interface LeadLagResponse {
+  pairs: LeadLagRow[]
+  tested: number
+}
+
+export interface ScatterPoint {
+  date: string
+  x: number
+  y: number
+}
+
+export interface PairScatterResponse {
+  points: ScatterPoint[]
+  beta: number | null
+  alpha: number | null
+  r2: number | null
+  n: number
+  x_label: string
+  y_label: string
+}
+
+export interface DiversificationResponse {
+  avg_corr: number | null
+  effective_bets: number | null
+  n_assets: number
+}
+
 export interface LoadJobEntry {
   ticker: string
   job_id: string
@@ -233,5 +278,64 @@ export function useAssetStats(tickers: string[], start: string, end: string) {
         `${BASE}/assets/stats?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`
       ),
     enabled: tickers.length >= 1,
+  })
+}
+
+export function useAssetSeries(tickers: string[], start: string, end: string) {
+  return useQuery<AssetSeriesResponse>({
+    queryKey: ['assetSeries', tickers, start, end],
+    queryFn: () =>
+      fetchJson(
+        `${BASE}/assets/series?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`
+      ),
+    enabled: tickers.length >= 1,
+  })
+}
+
+export function useLeadLag(
+  tickers: string[],
+  start: string,
+  end: string,
+  maxLag = 10
+) {
+  return useQuery<LeadLagResponse>({
+    queryKey: ['leadLag', tickers, start, end, maxLag],
+    queryFn: () =>
+      fetchJson(
+        `${BASE}/correlations/leadlag?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&max_lag=${maxLag}`
+      ),
+    enabled: tickers.length >= 2,
+  })
+}
+
+export function usePairScatter(
+  a: string | null,
+  b: string | null,
+  start: string,
+  end: string
+) {
+  return useQuery<PairScatterResponse>({
+    queryKey: ['pairScatter', a, b, start, end],
+    queryFn: () =>
+      fetchJson(
+        `${BASE}/pairs/scatter?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`
+      ),
+    enabled: Boolean(a && b),
+  })
+}
+
+export function useDiversification(
+  tickers: string[],
+  start: string,
+  end: string,
+  window: number
+) {
+  return useQuery<DiversificationResponse>({
+    queryKey: ['diversification', tickers, start, end, window],
+    queryFn: () =>
+      fetchJson(
+        `${BASE}/correlations/diversification?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&window=${window}`
+      ),
+    enabled: tickers.length >= 2,
   })
 }

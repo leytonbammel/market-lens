@@ -21,6 +21,10 @@ const DATA_QUERY_KEYS = [
   ['cointegration'],
   ['rollingPair'],
   ['assetStats'],
+  ['assetSeries'],
+  ['leadLag'],
+  ['pairScatter'],
+  ['diversification'],
 ] as const
 
 export interface UseIngestionResult {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { computeMatrixInsights } from '../src/utils/insights.ts'
+import { computeMatrixInsights, summarizeDiversification } from '../src/utils/insights.ts'
 
 describe('computeMatrixInsights', () => {
   it('identifies strongest positive, most negative, and biggest change off-diagonal pairs', () => {
@@ -60,5 +60,44 @@ describe('computeMatrixInsights', () => {
     expect(insights.strongestPositive?.value).toBe(0.85)
     expect(insights.mostNegative).toBeNull()
     expect(insights.biggestChange).toBeNull()
+  })
+})
+
+describe('summarizeDiversification', () => {
+  it('formats effective bets and average correlation when available', () => {
+    const summary = summarizeDiversification({
+      avg_corr: 0.24,
+      effective_bets: 4.18,
+      n_assets: 6,
+    })
+
+    expect(summary.hasValue).toBe(true)
+    expect(summary.subheadText).toBe('6 price assets')
+    expect(summary.primaryText).toBe('4.18 eff. bets')
+    expect(summary.detailText).toBe('Avg ρ = +0.24 · max 6')
+  })
+
+  it('falls back to average correlation when effective_bets is null due to missing pair overlap', () => {
+    const summary = summarizeDiversification({
+      avg_corr: -0.15,
+      effective_bets: null,
+      n_assets: 4,
+    })
+
+    expect(summary.hasValue).toBe(true)
+    expect(summary.primaryText).toBe('Avg ρ = -0.15')
+    expect(summary.detailText).toMatch(/Eff\. bets n\/a/)
+  })
+
+  it('reports empty state when fewer than 2 price assets are present', () => {
+    const summary = summarizeDiversification({
+      avg_corr: null,
+      effective_bets: null,
+      n_assets: 1,
+    })
+
+    expect(summary.hasValue).toBe(false)
+    expect(summary.subheadText).toBe('1 price asset')
+    expect(summary.emptyText).toMatch(/at least 2 price-kind assets/)
   })
 })

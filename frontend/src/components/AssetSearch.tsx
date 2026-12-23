@@ -19,7 +19,11 @@ const FRED_RESULTS: AssetResult[] = FRED_SERIES.map((item) => ({
   type: item.type ?? 'macro',
 }))
 
-export default function AssetSearch() {
+export interface AssetSearchProps {
+  inputRef?: React.RefObject<HTMLInputElement>
+}
+
+export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchProps) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(-1)
@@ -31,7 +35,8 @@ export default function AssetSearch() {
   const addTicker = useMarketStore((s) => s.addTicker)
 
   const containerRef = useRef<HTMLDivElement>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
+  const internalInputRef = useRef<HTMLInputElement>(null)
+  const inputRef = externalInputRef ?? internalInputRef
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([])
 
   const listboxId = useId()
@@ -65,29 +70,6 @@ export default function AssetSearch() {
     }
     return merged
   }, [trimmedQuery, isRemoteSettled, remoteResults])
-
-  // Global "/" shortcut focuses search input (no-op when disabled)
-  useEffect(() => {
-    const onGlobalKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return
-      if (isAtLimit || inputRef.current?.disabled) return
-      const target = event.target as HTMLElement | null
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return
-      }
-      event.preventDefault()
-      inputRef.current?.focus()
-      setOpen(true)
-    }
-    document.addEventListener('keydown', onGlobalKeyDown)
-    return () => document.removeEventListener('keydown', onGlobalKeyDown)
-  }, [isAtLimit])
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -200,7 +182,7 @@ export default function AssetSearch() {
           aria-controls={listboxId}
           aria-activedescendant={activeOptionId}
           placeholder={
-            isAtLimit ? `Limit reached (${MAX_TICKERS} assets)` : 'Search ticker or FRED series…'
+            isAtLimit ? `Limit reached (${MAX_TICKERS} assets)` : 'Search ticker or FRED…'
           }
           value={query}
           disabled={isAtLimit}

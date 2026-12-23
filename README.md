@@ -7,13 +7,17 @@ Cross-market trend and correlation analysis for stocks, ETFs, crypto, commoditie
 ## Features
 
 - **Correlation Heatmap**: Rolling Pearson correlation matrix across up to 25 assets with hierarchical clustering toggle, correlation vs. Δ-prior-window view, keyboard navigation, CSV export, and PNG export.
-- **Pair Analytics**: Click any matrix cell to inspect:
+- **Pair Analytics**: Click any matrix cell (or scanner row) to inspect:
   - **Normalized Price / Rate Overlay** (rebased to 100 for price series; raw levels for yield/spread rate series).
-  - **Cross-Correlation Function (CCF)** with 95% significance bounds and plain-English lead/lag summary (positive lag = asset A leads asset B).
   - **Rolling Correlation & Beta** over the active rolling window.
+  - **Return Scatter & OLS Regression** plotting changes of A against changes of B with fitted slope (β), intercept (α), and R².
+  - **Cross-Correlation Function (CCF)** with 95% significance bounds and plain-English lead/lag summary (positive lag = asset A leads asset B).
   - **Engle-Granger Cointegration** with p-value, hedge ratio, mean-reversion half-life, and standardized spread z-score chart.
-- **Asset Statistics & Automated Insights**: Sortable per-asset summary table (return, annualized volatility, Sharpe ratio, max drawdown, CSV export) and matrix highlights (strongest positive, most negative, and largest regime-shift pairs).
-- **Workflow & UX**: Themed presets (Cross-Asset, US Sectors, Crypto, Macro, Global Equities), saved watchlists (`localStorage`), URL-shareable state, background Celery ingestion with per-ticker job status, responsive layout, light/dark theme, and lazy-loaded Plotly charts.
+- **Portfolio & Cross-Market Views**:
+  - **Normalized Performance & Drawdown** comparing all selected price assets rebased to 100 or as peak-to-trough drawdowns.
+  - **Lead/Lag Scanner** across all selected pairs showing tested pair count, Bonferroni-significance filter, and click-to-inspect rows (historical, not predictive).
+  - **Asset Statistics & Automated Insights**: Sortable per-asset summary table (return, annualized volatility, Sharpe ratio, max drawdown, CSV export) and highlights (strongest positive, most negative, largest regime shift, and effective-bets diversification tile).
+- **Workflow & UX**: Themed presets (Cross-Asset, US Sectors, Crypto, Macro, Global Equities), saved watchlists (`localStorage`), URL-shareable state, keyboard shortcuts (`?` help, `/` search, `t` theme, `s` swap), background Celery ingestion with per-ticker job status, responsive layout, light/dark theme, and lazy-loaded Plotly charts.
 
 ---
 

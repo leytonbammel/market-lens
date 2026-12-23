@@ -1,7 +1,11 @@
 import React, { useMemo } from 'react'
-import { useCorrelationMatrix } from '../api/marketApi.ts'
+import { useCorrelationMatrix, useDiversification } from '../api/marketApi.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
-import { computeMatrixInsights, PairInsight } from '../utils/insights.ts'
+import {
+  computeMatrixInsights,
+  PairInsight,
+  summarizeDiversification,
+} from '../utils/insights.ts'
 import Card from './Card.tsx'
 
 function formatSignedCorr(value: number): string {
@@ -34,7 +38,15 @@ export default function InsightsCard() {
     windowDays
   )
 
+  const {
+    data: divData,
+    isLoading: divLoading,
+    isError: divError,
+    refetch: refetchDiv,
+  } = useDiversification(selectedTickers, dateRange.start, dateRange.end, windowDays)
+
   const insights = useMemo(() => computeMatrixInsights(data), [data])
+  const diversification = useMemo(() => summarizeDiversification(divData), [divData])
 
   const hasMatrix = Boolean(data && data.tickers.length >= 2)
   let status: 'ready' | 'loading' | 'empty' | 'error' = 'ready'
@@ -163,6 +175,39 @@ export default function InsightsCard() {
             </button>
           )
         })}
+
+        <div className="insight-tile insight-tile--stat" aria-label="Portfolio diversification">
+          <span className="insight-label">Diversification</span>
+          {divLoading ? (
+            <span className="insight-empty">Computing effective bets…</span>
+          ) : divError ? (
+            <>
+              <span className="insight-empty">Failed to load diversification.</span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => void refetchDiv()}
+              >
+                Retry
+              </button>
+            </>
+          ) : diversification.hasValue ? (
+            <>
+              <span className="insight-pair mono">{diversification.subheadText}</span>
+              <span className="insight-value insight-value--accent mono">
+                {diversification.primaryText}
+              </span>
+              <span className="insight-detail mono">{diversification.detailText}</span>
+            </>
+          ) : (
+            <>
+              {diversification.subheadText ? (
+                <span className="insight-pair mono">{diversification.subheadText}</span>
+              ) : null}
+              <span className="insight-empty">{diversification.emptyText}</span>
+            </>
+          )}
+        </div>
       </div>
     </Card>
   )
