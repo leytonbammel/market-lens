@@ -96,3 +96,10 @@ Portfolio view (weight inputs, equal-weight button, value/drawdown chart, risk-c
 
 ### Task 14: Rate-kind CSV imports
 Upload form gets "Series type: Price / Rate or spread" (default price, pre-select rate if any value <= 0). Stored with the series (column `kind` on the upload table, added idempotently for existing databases); every consumer of kind must honour it (first differences, no base-100, excluded from portfolio/performance like other rates). Bump cache versions on upload as now.
+
+## Wave 5
+
+### Task 15: Brief, header and smoke tests
+1. Header stays one row at 1440px (move secondary actions Watchlists/Import CSV/Copy link/?/theme into a compact group or "More" menu; keyboard accessible).
+2. "Summary" card at the top of Overview: 3-5 plain-English sentences built by a pure function from data already fetched (matrix, changes, stats, diversification): tightest pair, most negative pair, largest correlation change, best and worst total return in the range, effective bets. Descriptive past tense only, no advice; omit sentences whose data is missing; each asset pair is clickable. Vitest for the builder.
+3. Browser smoke test `frontend/e2e/smoke.spec.ts` (@playwright/test) that runs against `vite preview` with all `/api` calls mocked: empty state, apply a preset, each of the five views renders without console errors at 1440 and 390px. `npm run test:e2e`; add a CI job that installs chromium and runs it.

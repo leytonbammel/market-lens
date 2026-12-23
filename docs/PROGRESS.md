@@ -50,3 +50,5 @@ Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 
 - [x] Task 13 fresh-data skip
 - [x] Task 14 rate-kind CSV imports
+
+- [ ] Task 15 brief, header, smoke tests
