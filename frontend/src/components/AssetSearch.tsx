@@ -4,7 +4,7 @@ import { AssetResult, useAssetSearch, useUploadedSeries } from '../api/marketApi
 import { useMarketStore } from '../store/useMarketStore.ts'
 import { findUploads, type UploadedSeries } from '../utils/csvImport.ts'
 import { CSV_SERIES_NAME, FRED_SERIES, MAX_TICKERS } from '../utils/presets.ts'
-import { getHighlightedOptionIndex, promoteExactMatch } from '../utils/search.ts'
+import { canAutoAdd, getHighlightedOptionIndex, promoteExactMatch } from '../utils/search.ts'
 
 function useDebounce<T>(value: T, delay: number): T {
   const [debounced, setDebounced] = useState(value)
@@ -128,9 +128,10 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
   useEffect(() => {
     if (queuedQuery === null || !isRemoteSettled) return
     setQueuedQuery(null)
-    if (queuedQuery === trimmedQuery && options[0] && !isAtLimit) selectAsset(options[0])
+    if (queuedQuery !== trimmedQuery || isAtLimit) return
+    if (canAutoAdd(options[0], trimmedQuery, remoteResults, isError)) selectAsset(options[0])
     // selectAsset is new on every render and only sets state.
-  }, [queuedQuery, isRemoteSettled, trimmedQuery, options, isAtLimit])
+  }, [queuedQuery, isRemoteSettled, trimmedQuery, options, isAtLimit, remoteResults, isError])
 
   const handleContainerBlur = (event: React.FocusEvent<HTMLDivElement>) => {
     const nextFocused = event.relatedTarget as Node | null

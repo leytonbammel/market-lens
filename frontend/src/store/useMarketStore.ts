@@ -95,14 +95,36 @@ function isPairSelected(pair: FocusPair, tickers: string[]): boolean {
   return tickers.includes(pair.a) && tickers.includes(pair.b)
 }
 
+/** Entries under one spelling per ticker; one already spelled that way wins. */
+function canonicalEntries(raw: unknown): [string, unknown][] {
+  if (!raw || typeof raw !== 'object') return []
+  const map = raw as Record<string, unknown>
+  return Object.entries(map).map(([ticker, value]) => {
+    const clean = canonicalTicker(ticker)
+    return [clean, Object.prototype.hasOwnProperty.call(map, clean) ? map[clean] : value]
+  })
+}
+
+function sanitizeNames(raw: unknown): Record<string, string> {
+  return Object.fromEntries(
+    canonicalEntries(raw).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+  )
+}
+
+function sanitizePair(raw: unknown): FocusPair | null {
+  const { a, b } = (raw ?? {}) as Partial<Record<keyof FocusPair, unknown>>
+  if (typeof a !== 'string' || typeof b !== 'string') return null
+  const pair = { a: canonicalTicker(a), b: canonicalTicker(b) }
+  return pair.a === pair.b ? null : pair
+}
+
 function sanitizeWeightsMap(
   raw: unknown,
   tickers: readonly string[]
 ): Record<string, number> {
-  if (!raw || typeof raw !== 'object') return {}
   const allowed = new Set(tickers)
   const clean: Record<string, number> = {}
-  for (const [ticker, val] of Object.entries(raw as Record<string, unknown>)) {
+  for (const [ticker, val] of canonicalEntries(raw)) {
     if (!allowed.has(ticker)) continue
     if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
       clean[ticker] = roundWeight(val, 4)
@@ -321,16 +343,20 @@ export const useMarketStore = create<MarketStore>()(
         const selectedTickers = Array.isArray(persisted.selectedTickers)
           ? sanitizeTickers(persisted.selectedTickers)
           : currentState.selectedTickers
+        const storedBenchmark =
+          typeof persisted.stressBenchmark === 'string'
+            ? canonicalTicker(persisted.stressBenchmark)
+            : ''
         const combined: PersistedSlice = {
           selectedTickers,
           tickerNames:
             persisted.tickerNames && typeof persisted.tickerNames === 'object'
-              ? persisted.tickerNames
+              ? sanitizeNames(persisted.tickerNames)
               : currentState.tickerNames,
           datePreset: persisted.datePreset ?? currentState.datePreset,
           customDateRange: persisted.customDateRange ?? currentState.customDateRange,
           window: typeof persisted.window === 'number' ? persisted.window : currentState.window,
-          focusPair: persisted.focusPair ?? currentState.focusPair,
+          focusPair: sanitizePair(persisted.focusPair) ?? currentState.focusPair,
           activeView: isDashboardView(persisted.activeView)
             ? persisted.activeView
             : currentState.activeView,
@@ -339,10 +365,9 @@ export const useMarketStore = create<MarketStore>()(
           heatmapRegime: isHeatmapRegime(persisted.heatmapRegime)
             ? persisted.heatmapRegime
             : currentState.heatmapRegime,
-          stressBenchmark:
-            typeof persisted.stressBenchmark === 'string' && TICKER_RE.test(persisted.stressBenchmark)
-              ? persisted.stressBenchmark
-              : currentState.stressBenchmark,
+          stressBenchmark: TICKER_RE.test(storedBenchmark)
+            ? storedBenchmark
+            : currentState.stressBenchmark,
         }
         if (combined.focusPair && !isPairSelected(combined.focusPair, combined.selectedTickers)) {
           combined.focusPair = null

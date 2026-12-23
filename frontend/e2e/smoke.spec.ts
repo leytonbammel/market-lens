@@ -302,6 +302,7 @@ async function mockAllApiRoutes(page: Page) {
         reason: null,
         limited_by: null,
         end_limited_by: null,
+        stale_in_last_period: [],
         frequency: 'daily',
         frequency_limited_by: null,
       })
@@ -434,6 +435,73 @@ test.describe('MarketLens smoke suite', () => {
 
   test('renders empty state, preset, and all five views at 390px', async ({ page }) => {
     await runSmokeFlow(page, { width: 390, height: 844 })
+  })
+
+  test('monthly portfolio values are shown as months, with stale assets named', async ({ page }) => {
+    await mockAllApiRoutes(page)
+    await page.route('**/api/portfolio?*', async (route) => {
+      await route.fulfill({
+        json: {
+          dates: SAMPLE_DATES,
+          index: [100, 102, 104, 103, 107, 110],
+          drawdown: [0, 0, 0, -0.01, 0, 0],
+          ann_return: 0.1,
+          ann_vol: 0.1,
+          sharpe: 1,
+          max_drawdown: -0.01,
+          risk_contribution: { SPY: 0.5, GLD: 0.5 },
+          excluded: [],
+          weights: { SPY: 0.5, GLD: 0.5 },
+          reason: null,
+          limited_by: null,
+          end_limited_by: null,
+          stale_in_last_period: [{ ticker: 'GLD', last: '2025-12-05' }],
+          frequency: 'monthly',
+          frequency_limited_by: 'SPY',
+        },
+      })
+    })
+    await page.goto('/?t=SPY,GLD&view=portfolio')
+    await expect(page.getByText('Actual period: Jul 2025 to Dec 2025 (6 common months)')).toBeVisible()
+    await expect(page.getByText(/value for Dec 2025 uses older prices: GLD \(last 2025-12-05\)/)).toBeVisible()
+    const plot = page.locator('.ml-plot-wrap--portfolio')
+    await expect(async () => {
+      for (const x of [300, 320]) await plot.locator('.nsewdrag').first().hover({ position: { x, y: 50 } })
+      await expect(plot.locator('.hoverlayer')).toContainText(/[A-Z][a-z]{2} 2025/, { timeout: 500 })
+    }).toPass({ timeout: 10_000 })
+    await expect(plot.locator('.hoverlayer')).not.toContainText(/\d, 2025/)
+  })
+
+  test('Enter leaves the choice open when only FRED series match', async ({ page }) => {
+    await mockAllApiRoutes(page)
+    await page.route('**/api/assets/search?*', (route) =>
+      route.fulfill({ json: [{ ticker: 'FRED:CPIAUCSL', name: 'CPI (Inflation)', type: 'macro' }] })
+    )
+    await page.goto('/')
+    const search = page.getByRole('combobox', { name: /Search ticker/i })
+    await search.fill('inflation')
+    await search.press('Enter')
+    const option = page.getByRole('option', { name: /FRED:CPIAUCSL/ })
+    await expect(option).toHaveAttribute('aria-selected', 'true') // the results have arrived
+    await expect(page).not.toHaveURL(/[?&]t=/)
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(/[?&]t=FRED(:|%3A)CPIAUCSL/)
+  })
+
+  test('a name that could not be looked up is asked for again', async ({ page }) => {
+    await mockAllApiRoutes(page)
+    let down = true
+    await page.route('**/api/assets/search?q=ZZZ', (route) =>
+      down
+        ? route.fulfill({ status: 503, json: { detail: 'down' } })
+        : route.fulfill({ json: [{ ticker: 'ZZZ', name: 'Sleep Holdings', type: 'etf' }] })
+    )
+    const failed = page.waitForResponse('**/api/assets/search?q=ZZZ')
+    await page.goto('/?t=ZZZ,GLD')
+    await failed
+    down = false
+    await page.getByRole('button', { name: 'Remove GLD' }).click()
+    await expect(page.locator('.ticker-chip[title*="Sleep Holdings"]')).toBeVisible()
   })
 
   test('Enter adds the first match even before the results arrive', async ({ page }) => {

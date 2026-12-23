@@ -44,3 +44,40 @@ describe('stress settings across reloads', () => {
     expect(store.getState()).toMatchObject({ heatmapRegime: 'all', stressBenchmark: 'SPY' })
   })
 })
+
+describe('ticker spelling in stored state', () => {
+  beforeEach(() => vi.unstubAllGlobals())
+
+  it('is made uniform everywhere, not only in the basket', async () => {
+    const { store } = await loadStore({
+      selectedTickers: ['spy', 'gld', 'CSV:Sales'],
+      tickerNames: { spy: 'S&P 500', 'CSV:Sales': 'Imported', gld: 7 },
+      portfolioWeights: { spy: 60, gld: 30, 'CSV:Sales': 10 },
+      focusPair: { a: 'spy', b: 'CSV:Sales' },
+      stressBenchmark: 'qqq',
+    })
+    expect(store.getState()).toMatchObject({
+      selectedTickers: ['SPY', 'GLD', 'CSV:Sales'],
+      portfolioWeights: { SPY: 60, GLD: 30, 'CSV:Sales': 10 },
+      focusPair: { a: 'SPY', b: 'CSV:Sales' },
+      stressBenchmark: 'QQQ',
+    })
+    expect(store.getState().tickerNames).toEqual({ SPY: 'S&P 500', 'CSV:Sales': 'Imported' })
+  })
+
+  it('prefers the uniform spelling when both are stored', async () => {
+    const { store } = await loadStore({
+      selectedTickers: ['SPY'],
+      portfolioWeights: { SPY: 60, spy: 5 },
+      focusPair: { a: 'SPY', b: 'spy' },
+    })
+    expect(store.getState().portfolioWeights).toEqual({ SPY: 60 })
+    expect(store.getState().focusPair).toBeNull()
+  })
+
+  it('ignores a stored pair that is not one', async () => {
+    const { store } = await loadStore({ selectedTickers: ['SPY'], focusPair: { a: 1 } })
+    expect(store.getState().focusPair).toBeNull()
+    expect(store.getState().selectedTickers).toEqual(['SPY'])
+  })
+})

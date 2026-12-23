@@ -31,6 +31,21 @@ describe('retryTransient', () => {
   })
 })
 
+describe('retryTransient for a request that was replaced', () => {
+  it('stops before the next attempt, even if replaced during the delay', async () => {
+    const down = vi.fn().mockRejectedValue({ status: 503 })
+    await expect(retryTransient(down, undefined, [0, 0], () => false)).rejects.toEqual({ status: 503 })
+    expect(down).toHaveBeenCalledTimes(1)
+
+    let wanted = true
+    const later = vi.fn().mockRejectedValue({ status: 503 })
+    const run = retryTransient(later, undefined, [5, 5], () => wanted)
+    setTimeout(() => (wanted = false), 0)
+    await expect(run).rejects.toEqual({ status: 503 })
+    expect(later).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('fetchJobStatuses', () => {
   it('splits more jobs than one request may hold', async () => {
     const sizes: number[] = []

@@ -24,7 +24,8 @@ export function useMissingNames(selectedTickers: readonly string[]): void {
           const name = results.find((item) => item.ticker === ticker)?.name
           if (name && name !== ticker) setTickerName(ticker, name)
         } catch {
-          // The ticker alone is enough to go on.
+          // The ticker alone is enough to go on. Ask again when the basket changes.
+          askedRef.current.delete(ticker)
         }
       }
     }

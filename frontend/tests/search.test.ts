@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getHighlightedOptionIndex, promoteExactMatch } from '../src/utils/search.ts'
+import { canAutoAdd, getHighlightedOptionIndex, promoteExactMatch } from '../src/utils/search.ts'
 
 describe('getHighlightedOptionIndex', () => {
   it('returns -1 while typing before remote results settle so local FRED match is not selected on Enter', () => {
@@ -39,5 +39,25 @@ describe('promoteExactMatch', () => {
     expect(promoteExactMatch(options, 'sp')).toEqual(options)
     const shares = [{ ticker: 'BRKC' }, { ticker: 'BRK-B' }]
     expect(promoteExactMatch(shares, 'brk.b')[0].ticker).toBe('BRK-B')
+  })
+})
+
+describe('canAutoAdd', () => {
+  const [spy, cpi, upload] = ['SPY', 'FRED:CPIAUCSL', 'CSV:Sales'].map((ticker) => ({ ticker }))
+
+  it('adds what was typed in full, or the first match of the search service', () => {
+    expect(canAutoAdd(spy, 'spy', [], false)).toBe(true)
+    expect(canAutoAdd(cpi, 'fred:cpiaucsl', [], false)).toBe(true)
+    expect(canAutoAdd(upload, 'csv:sales', [], false)).toBe(true)
+    expect(canAutoAdd({ ticker: 'BRK-B' }, 'brk.b', [], false)).toBe(true)
+    expect(canAutoAdd(spy, 's&p 500', [cpi, spy], false)).toBe(true)
+  })
+
+  it('does not guess from local matches or while the search is down', () => {
+    expect(canAutoAdd(upload, 'sal', [spy], false)).toBe(false)
+    // When Yahoo is down, the server answers with its FRED matches only.
+    expect(canAutoAdd(cpi, 'cp', [cpi], false)).toBe(false)
+    expect(canAutoAdd(spy, 'spy', [spy], true)).toBe(false)
+    expect(canAutoAdd(undefined, 'spy', [], false)).toBe(false)
   })
 })

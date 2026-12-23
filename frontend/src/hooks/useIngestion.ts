@@ -19,7 +19,7 @@ import {
   TickerIngestionStatus,
 } from '../utils/ingestion.ts'
 import { isCsvTicker, MAX_TICKERS } from '../utils/presets.ts'
-import { retryTransient } from '../utils/retry.ts'
+import { retryTransient, TRANSIENT_RETRY_DELAYS_MS } from '../utils/retry.ts'
 
 const DATA_QUERY_KEYS = [
   ['correlationMatrix'],
@@ -115,7 +115,10 @@ export function useIngestion(
       try {
         const response = await retryTransient(
           () => postLoadAssets(tickersToLoad, start, end, controller.signal, force),
-          controller.signal
+          controller.signal,
+          TRANSIENT_RETRY_DELAYS_MS,
+          // Not once newer requests own every ticker.
+          () => tickersToLoad.some((t) => postControllersRef.current.get(t) === controller)
         )
         if (!mountedRef.current) return
 

@@ -9,19 +9,24 @@ export function isTransientError(error: unknown): boolean {
   return error instanceof TypeError // what fetch throws when the connection fails
 }
 
-/** Run `task`, trying again after each delay while it fails for a transient reason. */
+/**
+ * Run `task`, trying again after each delay while it fails for a transient reason and
+ * `isWanted` says that the result is still of use.
+ */
 export async function retryTransient<T>(
   task: () => Promise<T>,
   signal?: AbortSignal,
-  delays: readonly number[] = TRANSIENT_RETRY_DELAYS_MS
+  delays: readonly number[] = TRANSIENT_RETRY_DELAYS_MS,
+  isWanted: () => boolean = () => true
 ): Promise<T> {
+  const isStopped = () => Boolean(signal?.aborted) || !isWanted()
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await task()
     } catch (error) {
-      if (attempt >= delays.length || signal?.aborted || !isTransientError(error)) throw error
+      if (attempt >= delays.length || isStopped() || !isTransientError(error)) throw error
       await new Promise((resolve) => setTimeout(resolve, delays[attempt]))
-      if (signal?.aborted) throw error
+      if (isStopped()) throw error
     }
   }
 }
