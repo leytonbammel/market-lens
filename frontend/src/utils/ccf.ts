@@ -1,3 +1,4 @@
+import { formatSigned } from './numbers.ts'
 import { hasWeekendDates, isLowFrequencyDates } from './pairChart.ts'
 import { isCsvTicker } from './presets.ts'
 
@@ -56,8 +57,7 @@ function pluralizeUnit(unit: LagUnit, count: number): string {
 }
 
 function formatSignedCorr(value: number): string {
-  const formatted = value.toFixed(3)
-  return value > 0 ? `+${formatted}` : formatted
+  return formatSigned(value, 3)
 }
 
 function formatSignedLag(lag: number): string {

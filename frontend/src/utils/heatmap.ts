@@ -1,3 +1,4 @@
+import { formatFixed, formatSigned } from './numbers.ts'
 export interface HeatmapCellCoord {
   row: number
   col: number
@@ -71,10 +72,9 @@ export function formatHeatmapCellText(
 ): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—'
   if (mode === 'change') {
-    const prefix = value > 0 ? '+' : ''
-    return `${prefix}${value.toFixed(2)}`
+    return formatSigned(value, 2)
   }
-  return value.toFixed(2)
+  return formatFixed(value, 2)
 }
 
 export function parseHexColor(hex: string): [number, number, number] | null {

@@ -1,4 +1,4 @@
-import { formatSmall } from './numbers.ts'
+import { formatFixed, formatSigned, formatSmall } from './numbers.ts'
 import type { AssetStatRow } from '../api/marketApi.ts'
 
 export type AssetStatSortKey =
@@ -74,14 +74,12 @@ export function getSignedTone(value: number | null | undefined): SignedTone {
 
 export function formatSignedPercent(value: number | null | undefined, digits = 1): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—'
-  const pct = value * 100
-  const prefix = pct > 0 ? '+' : ''
-  return `${prefix}${pct.toFixed(digits)}%`
+  return `${formatSigned(value * 100, digits)}%`
 }
 
 export function formatPercent(value: number | null | undefined, digits = 1): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—'
-  return `${(value * 100).toFixed(digits)}%`
+  return `${formatFixed(value * 100, digits)}%`
 }
 
 function formatSignificant(value: number, sigDigits: number): string {
@@ -144,6 +142,5 @@ export function formatAnnVol(
 
 export function formatSignedRatio(value: number | null | undefined, digits = 2): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—'
-  const prefix = value > 0 ? '+' : ''
-  return `${prefix}${value.toFixed(digits)}`
+  return formatSigned(value, digits)
 }

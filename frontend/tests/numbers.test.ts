@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { formatAnnVol, formatLevel, formatSignedChange } from '../src/utils/assetStats.ts'
-import { formatSmall } from '../src/utils/numbers.ts'
+import { formatAnnVol, formatLevel, formatSignedChange, formatSignedPercent } from '../src/utils/assetStats.ts'
+import { formatHeatmapCellText } from '../src/utils/heatmap.ts'
+import { formatFixed, formatSigned, formatSmall } from '../src/utils/numbers.ts'
 import { formatStressThreshold } from '../src/utils/stress.ts'
 
 describe('small numbers, such as rates quoted as decimals', () => {
@@ -20,5 +21,18 @@ describe('small numbers, such as rates quoted as decimals', () => {
     expect(formatSignedChange(-0.0125, 'rate')).toBe('-0.0125')
     expect(formatAnnVol(0.0134, 'rate')).toBe('0.0134 lvl')
     expect(formatStressThreshold(-0.00125, 'fall', 'rate')).toBe('≤ -0.00125 level change')
+  })
+})
+
+describe('rounded numbers', () => {
+  it('never shows a sign on a value that rounds to zero', () => {
+    expect(formatFixed(-0.004, 2)).toBe('0.00')
+    expect(formatFixed(-0.006, 2)).toBe('-0.01')
+    expect(formatSigned(0.004, 2)).toBe('0.00')
+    expect(formatSigned(-0.004, 2)).toBe('0.00')
+    expect(formatSigned(0.5, 2)).toBe('+0.50')
+    expect(formatSigned(-0.5, 1)).toBe('-0.5')
+    expect(formatSignedPercent(-0.0004)).toBe('0.0%')
+    expect(formatHeatmapCellText(-0.0012, 'corr')).toBe('0.00')
   })
 })

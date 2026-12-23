@@ -391,7 +391,7 @@ button {
   position: absolute;
   top: calc(100% + 4px);
   left: 0;
-  right: 0;
+  width: max(100%, min(440px, calc(100vw - 2 * var(--space-3))));
   z-index: 60;
   background-color: var(--bg-surface);
   border: 1px solid var(--border);
@@ -785,8 +785,9 @@ button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
+  margin: -3px -4px -3px -3px;
   border-radius: 4px;
   border: none;
   background: transparent;
@@ -1143,11 +1144,11 @@ button {
 }
 
 .ml-plot-wrap--pair {
-  height: 260px;
+  height: 380px;
 }
 
 .ml-plot-wrap--pair-stacked {
-  height: 320px;
+  height: 380px;
 }
 
 .ml-plot-wrap--ccf {
@@ -1792,10 +1793,17 @@ button.insight-tile:hover {
   opacity: 1;
 }
 
-.stats-ticker-cell {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.stats-ticker-cell > * + * {
+  margin-left: 6px;
+}
+
+.stats-asset-name {
+  display: inline-block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  color: var(--text-muted);
 }
 
 .stats-ticker {
@@ -2572,6 +2580,18 @@ dialog.command-palette {
 
   .ml-plot-wrap--heatmap {
     height: 360px;
+  }
+
+  .ml-plot-wrap--pair {
+    height: 260px;
+  }
+
+  .ml-plot-wrap--pair-stacked {
+    height: 320px;
+  }
+
+  .stats-asset-name {
+    display: none;
   }
 }
 

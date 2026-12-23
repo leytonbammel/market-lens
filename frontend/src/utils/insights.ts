@@ -1,3 +1,4 @@
+import { formatSigned } from './numbers.ts'
 import type {
   CorrelationMatrixResponse,
   DiversificationResponse,
@@ -12,8 +13,7 @@ export interface DiversificationSummary {
 }
 
 function formatSignedCorrValue(value: number): string {
-  const prefix = value > 0 ? '+' : ''
-  return `${prefix}${value.toFixed(2)}`
+  return formatSigned(value, 2)
 }
 
 export function summarizeDiversification(

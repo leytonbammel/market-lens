@@ -1,3 +1,4 @@
+import { formatSigned } from './numbers.ts'
 import type {
   AssetStatRow,
   CorrelationMatrixResponse,
@@ -59,14 +60,11 @@ export interface OverviewSummaryInput {
 }
 
 function formatSignedCorr(value: number): string {
-  const prefix = value > 0 ? '+' : ''
-  return `${prefix}${value.toFixed(2)}`
+  return formatSigned(value, 2)
 }
 
 function formatSignedPct(value: number): string {
-  const pct = value * 100
-  const prefix = pct > 0 ? '+' : ''
-  return `${prefix}${pct.toFixed(1)}%`
+  return `${formatSigned(value * 100, 1)}%`
 }
 
 function parseIsoDateDays(iso: string | null | undefined): number | null {
