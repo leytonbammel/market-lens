@@ -3,7 +3,7 @@ import { useCointegration } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
 import { useAwaitingTickers } from '../hooks/useAwaitingTickers.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
-import { formatSmall } from '../utils/numbers.ts'
+import { formatSigned, formatSmall } from '../utils/numbers.ts'
 import { shouldHideWeekends } from '../utils/pairChart.ts'
 import Card from './Card.tsx'
 import Plot from './Plot.tsx'
@@ -196,7 +196,7 @@ export default function CointegrationCard() {
                 </span>
                 <span className="subchart-meta mono">
                   {latestZ !== null
-                    ? `Latest: ${latestZ > 0 ? '+' : ''}${latestZ.toFixed(2)}σ · dashed ±2σ`
+                    ? `Latest: ${formatSigned(latestZ, 2)}σ · dashed ±2σ`
                     : 'Dashed lines at ±2σ'}
                 </span>
               </div>

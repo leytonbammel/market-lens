@@ -3,7 +3,7 @@ import { useRollingPair } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
 import { useAwaitingTickers } from '../hooks/useAwaitingTickers.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
-import { formatSmall } from '../utils/numbers.ts'
+import { formatSigned, formatSmall } from '../utils/numbers.ts'
 import { shouldHideWeekends } from '../utils/pairChart.ts'
 import Card from './Card.tsx'
 import Plot from './Plot.tsx'
@@ -160,8 +160,7 @@ export default function RollingPairCard() {
           <div className="rolling-badges">
             {latestCorr !== null ? (
               <span className="pair-badge">
-                ρ = {latestCorr > 0 ? '+' : ''}
-                {latestCorr.toFixed(3)}
+                ρ = {formatSigned(latestCorr, 3)}
               </span>
             ) : null}
             {latestBeta !== null ? (

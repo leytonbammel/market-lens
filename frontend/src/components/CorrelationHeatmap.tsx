@@ -32,6 +32,7 @@ import {
   getStressRegimeTitle,
   HeatmapRegime,
 } from '../utils/stress.ts'
+import { formatFixed, formatSigned } from '../utils/numbers.ts'
 import Card from './Card.tsx'
 import Plot, { downloadPlotPng } from './Plot.tsx'
 
@@ -207,20 +208,20 @@ export default function CorrelationHeatmap({
               : null
           const sObs = stressData.observations?.stress?.[rowTicker]?.[colTicker] ?? 0
           const cObs = stressData.observations?.calm?.[rowTicker]?.[colTicker] ?? 0
-          const sStr = sVal !== null && sVal !== undefined ? sVal.toFixed(3) : 'n/a'
-          const cStr = cVal !== null && cVal !== undefined ? cVal.toFixed(3) : 'n/a'
+          const sStr = sVal !== null && sVal !== undefined ? formatFixed(sVal, 3) : 'n/a'
+          const cStr = cVal !== null && cVal !== undefined ? formatFixed(cVal, 3) : 'n/a'
           const dStr =
-            diffVal !== null ? `${diffVal > 0 ? '+' : ''}${diffVal.toFixed(3)}` : 'n/a'
+            diffVal !== null ? formatSigned(diffVal, 3) : 'n/a'
           return `${rowTicker} × ${colTicker}<br>Stress ρ = ${sStr} (n = ${sObs})<br>Calm ρ = ${cStr} (n = ${cObs})<br>Stress − Calm = ${dStr}`
         }
 
         const rho = data?.matrix[rowTicker]?.[colTicker]
         const obs = data?.observations?.[rowTicker]?.[colTicker] ?? 0
         const delta = data?.changes?.[rowTicker]?.[colTicker]
-        const rhoStr = rho !== null && rho !== undefined ? rho.toFixed(3) : 'n/a'
+        const rhoStr = rho !== null && rho !== undefined ? formatFixed(rho, 3) : 'n/a'
         const deltaStr =
           delta !== null && delta !== undefined
-            ? `${delta > 0 ? '+' : ''}${delta.toFixed(3)}`
+            ? formatSigned(delta, 3)
             : 'n/a'
         return `${rowTicker} × ${colTicker}<br>ρ = ${rhoStr}<br>Δ vs prior = ${deltaStr}<br>n = ${obs}`
       })
