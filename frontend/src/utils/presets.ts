@@ -12,8 +12,15 @@ export interface ThemedPreset {
 }
 
 // Keep in sync with TICKER_RE in backend/routers/params.py.
-export const TICKER_RE = /^(FRED:)?[A-Za-z0-9.\-=^&_]{1,20}$/
+export const TICKER_RE = /^(?:(?:FRED:)?[A-Za-z0-9.\-=^&_]{1,20}|CSV:[A-Za-z0-9_-]{1,16})$/
+export const CSV_NAME_RE = /^[A-Za-z0-9_-]{1,16}$/
+export const CSV_SERIES_NAME = 'Imported series'
 export const MAX_TICKERS = 25
+
+/** A series the user imported; it is stored by the API and has no data provider. */
+export function isCsvTicker(ticker: string): boolean {
+  return ticker.startsWith('CSV:')
+}
 
 /** Valid, trimmed, unique tickers up to the limit; the API rejects a whole batch otherwise. */
 export function sanitizeTickers(raw: readonly unknown[]): string[] {
@@ -108,5 +115,5 @@ export const KNOWN_TICKER_NAMES: Record<string, string> = Object.fromEntries([
 ])
 
 export function getKnownTickerName(ticker: string): string | undefined {
-  return KNOWN_TICKER_NAMES[ticker]
+  return isCsvTicker(ticker) ? CSV_SERIES_NAME : KNOWN_TICKER_NAMES[ticker]
 }

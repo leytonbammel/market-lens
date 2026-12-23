@@ -1,4 +1,5 @@
 import { hasWeekendDates, isLowFrequencyDates } from './pairChart.ts'
+import { isCsvTicker } from './presets.ts'
 
 export interface CCFPoint {
   lag: number
@@ -31,7 +32,7 @@ export interface CCFLeadLagSummary {
 const LOW_FREQ_TICKERS = new Set(['FRED:CPIAUCSL'])
 
 function isCryptoTicker(ticker: string): boolean {
-  return /-(USD|USDT|EUR|BTC)$/i.test(ticker)
+  return !isCsvTicker(ticker) && /-(USD|USDT|EUR|BTC)$/i.test(ticker)
 }
 
 export function inferLagUnit(a: string, b: string, dates?: string[]): LagUnit {

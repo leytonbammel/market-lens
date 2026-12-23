@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react'
 import { useAssetCoverage, type AssetCoverage } from '../api/marketApi.ts'
 import { useMarketStore } from '../store/useMarketStore.ts'
+import { isCsvTicker } from '../utils/presets.ts'
 import { formatChipTooltip, latestCoverageDate } from '../utils/coverage.ts'
 import { summarizeIngestionErrors, TickerIngestionStatus } from '../utils/ingestion.ts'
 
@@ -8,6 +9,7 @@ export interface TickerChipsProps {
   statuses: Record<string, TickerIngestionStatus>
   onRetryTicker: (ticker: string) => void
   onRetryAllFailed: () => void
+  onImportCsv: () => void
 }
 
 function renderStatus(
@@ -84,16 +86,31 @@ function renderStatus(
   )
 }
 
+/** Imported series have no ingestion job: they are either stored or not. */
+function renderCsvStatus(isMissing: boolean, onImportCsv: () => void) {
+  if (!isMissing) return <span className="chip-kind">Imported</span>
+  return (
+    <span className="chip-status chip-status--warning">
+      <span className="status-dot status-dot--warning" aria-hidden="true" />
+      Not imported
+      <button type="button" className="chip-retry" onClick={onImportCsv}>
+        Import
+      </button>
+    </span>
+  )
+}
+
 export default function TickerChips({
   statuses,
   onRetryTicker,
   onRetryAllFailed,
+  onImportCsv,
 }: TickerChipsProps) {
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
   const tickerNames = useMarketStore((s) => s.tickerNames)
   const removeTicker = useMarketStore((s) => s.removeTicker)
   const clearTickers = useMarketStore((s) => s.clearTickers)
-  const { data: coverageRows } = useAssetCoverage(selectedTickers)
+  const { data: coverageRows, isPlaceholderData } = useAssetCoverage(selectedTickers)
 
   const coverageByTicker = useMemo(() => {
     const map = new Map<string, AssetCoverage>()
@@ -124,10 +141,15 @@ export default function TickerChips({
         {selectedTickers.map((ticker) => {
           const status = statuses[ticker]
           const name = tickerNames[ticker]
+          const isMissingCsv =
+            isCsvTicker(ticker) &&
+            coverageRows !== undefined &&
+            !isPlaceholderData &&
+            !coverageByTicker.has(ticker)
           const chipClass = [
             'ticker-chip',
             status?.state === 'error' ? 'is-error' : '',
-            status?.state === 'no_data' ? 'is-warning' : '',
+            status?.state === 'no_data' || isMissingCsv ? 'is-warning' : '',
           ]
             .filter(Boolean)
             .join(' ')
@@ -137,7 +159,9 @@ export default function TickerChips({
             ticker,
             name,
             coverageByTicker.get(ticker),
-            status?.detail
+            isMissingCsv
+              ? 'This series is not stored here: it was deleted, or the link came from another computer'
+              : status?.detail
           )
 
           return (
@@ -147,7 +171,9 @@ export default function TickerChips({
               title={tooltip}
             >
               <span className="ticker-chip-symbol">{ticker}</span>
-              {renderStatus(ticker, status, onRetryTicker)}
+              {isCsvTicker(ticker)
+                ? renderCsvStatus(isMissingCsv, onImportCsv)
+                : renderStatus(ticker, status, onRetryTicker)}
               {lastDate && lastDate !== latestDate ? (
                 <span className="chip-asof mono">to {lastDate}</span>
               ) : null}

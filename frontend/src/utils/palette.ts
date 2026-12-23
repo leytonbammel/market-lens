@@ -1,4 +1,5 @@
-import { FRED_SERIES, MAX_TICKERS, PresetAsset, THEMED_PRESETS } from './presets.ts'
+import type { UploadedSeries } from './csvImport.ts'
+import { CSV_SERIES_NAME, FRED_SERIES, MAX_TICKERS, PresetAsset, THEMED_PRESETS } from './presets.ts'
 import type { DashboardView } from './views.ts'
 import { VIEW_TABS } from './views.ts'
 import type { SavedWatchlist } from './watchlists.ts'
@@ -12,7 +13,7 @@ export type PalettePayload =
   | { kind: 'asset'; ticker: string; name: string }
   | {
       kind: 'action'
-      action: 'toggle-theme' | 'copy-link' | 'swap-pair' | 'open-shortcuts'
+      action: 'toggle-theme' | 'copy-link' | 'swap-pair' | 'open-shortcuts' | 'import-csv'
     }
 
 export interface PaletteItem {
@@ -46,6 +47,7 @@ export interface BuildStaticPaletteOptions {
   selectedTickers: string[]
   focusPair: { a: string; b: string } | null
   watchlists?: SavedWatchlist[]
+  uploads?: readonly UploadedSeries[]
 }
 
 export const PALETTE_GROUP_ORDER: readonly PaletteGroup[] = [
@@ -97,6 +99,7 @@ export function buildStaticPaletteItems(
     selectedTickers,
     focusPair,
     watchlists = [],
+    uploads = [],
   } = options
   const selectedSet = new Set(selectedTickers)
   const isAtLimit = selectedTickers.length >= MAX_TICKERS
@@ -137,6 +140,16 @@ export function buildStaticPaletteItems(
     keywords: ['copy', 'link', 'url', 'share', 'clipboard'],
     showWhenEmpty: true,
     payload: { kind: 'action', action: 'copy-link' },
+  })
+
+  items.push({
+    id: 'action:import-csv',
+    group: 'action',
+    title: 'Import CSV series',
+    subtitle: 'Add your own date,value series, or delete an imported one',
+    keywords: ['import', 'csv', 'upload', 'file', 'own', 'custom', 'series', 'delete'],
+    showWhenEmpty: true,
+    payload: { kind: 'action', action: 'import-csv' },
   })
 
   if (focusPair) {
@@ -203,7 +216,12 @@ export function buildStaticPaletteItems(
   }
 
   let emptyShownAssets = 0
-  for (const asset of KNOWN_ASSETS) {
+  const uploadedAssets: PresetAsset[] = uploads.map((item) => ({
+    ticker: item.ticker,
+    name: CSV_SERIES_NAME,
+    type: 'csv',
+  }))
+  for (const asset of [...KNOWN_ASSETS, ...uploadedAssets]) {
     const isAdded = selectedSet.has(asset.ticker)
     const showWhenEmpty = !isAdded && emptyShownAssets < EMPTY_STATE_ASSET_LIMIT
     if (showWhenEmpty) {

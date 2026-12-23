@@ -19,6 +19,7 @@ Cross-market trend and correlation analysis for stocks, ETFs, crypto, commoditie
   - **Normalized Performance & Drawdown** comparing all selected price assets rebased to 100 or as peak-to-trough drawdowns.
   - **Lead/Lag Scanner** across all selected pairs showing tested pair count, Bonferroni-significance filter, and click-to-inspect rows (historical, not predictive).
   - **Asset Statistics & Automated Insights**: Sortable per-asset summary table (return, annualized volatility, Sharpe ratio, max drawdown, CSV export) and highlights (strongest positive, most negative, largest regime shift, and effective-bets diversification tile).
+- **CSV Import**: Bring your own series from a `date,value` file (at most 1 MB and 10,000 rows, ISO dates, plain numbers). The dialog checks the file on the server, lists bad rows by line number, and previews the data before storing it as `CSV:<name>`. Imported series work in every view, stay on your own server, and are never fetched or refreshed from a data provider.
 - **Workflow & UX**: Themed presets (Cross-Asset, US Sectors, Crypto, Macro, Global Equities), saved watchlists (`localStorage`), URL-shareable state (including `view=` and `w_p=`), command palette (`Ctrl/Cmd+K` to add assets, apply presets, switch views, toggle theme, or copy link), keyboard shortcuts (`1`–`5` views, `/` search, `t` theme, `s` swap, `?` help), WAI-ARIA tablist arrow-key navigation, background Celery ingestion with per-ticker job status, responsive layout, light/dark theme, and lazy-loaded Plotly charts.
 
 ---
@@ -98,6 +99,10 @@ FastAPI serves interactive OpenAPI docs at [localhost:8000/docs](http://localhos
 | `GET /assets/stats?tickers=...&start=...&end=...` | Per-asset return, volatility, Sharpe ratio, and max drawdown stats |
 | `GET /assets/series?tickers=...&start=...&end=...` | Per-asset series rebased to 100 with drawdown (raw level for rates) |
 | `GET /assets/coverage?tickers=...` | Stored date range and row count (`first`, `last`, `rows`) per ticker |
+| `GET /assets/upload` | List imported series with their date range and row count |
+| `POST /assets/upload` | Store a CSV (multipart `file` and `name`) as `CSV:<name>`, replacing any earlier series of that name |
+| `POST /assets/upload/preview` | Check a CSV (multipart `file`) and return its summary and first and last rows, storing nothing |
+| `DELETE /assets/upload/{name}` | Delete an imported series |
 | `GET /correlations/leadlag?tickers=...&start=...&end=...&max_lag=10` | Strongest lagged correlation per pair, with a Bonferroni-corrected significance flag and a `significant_total` over all pairs |
 | `GET /correlations/diversification?tickers=...&start=...&end=...&window=90` | Average correlation and effective number of independent bets across investable assets (`reason` explains a null `effective_bets`) |
 | `GET /correlations/stress?tickers=...&start=...&end=...&benchmark=SPY` | Correlations on the benchmark's worst decile of days against all other days, with a `note` on the bias of such splits (`reason` explains null matrices) |
@@ -109,6 +114,12 @@ FastAPI serves interactive OpenAPI docs at [localhost:8000/docs](http://localhos
 | `GET /pairs/scatter?a=...&b=...&start=...&end=...` | Changes of A against changes of B with regression beta, alpha, and R² |
 | `GET /pairs/cointegration?a=...&b=...&start=...&end=...` | Engle-Granger test, hedge ratio, half-life, and spread z-score |
 | `GET /macro/series?series_id=...&start=...&end=...` | Fetch a FRED macro series directly |
+
+Uploads and deletes need an `X-Requested-With` header (any value), which stops other websites from posting forms to a local server:
+
+```bash
+curl -H 'X-Requested-With: curl' -F name=my_fund -F file=@fund.csv localhost:8000/assets/upload
+```
 
 ---
 
@@ -141,4 +152,5 @@ npm run dev     # Start local Vite dev server
 - This is an analysis tool only. Nothing in this application constitutes investment advice or a recommendation regarding any asset.
 - Live market data is sourced from Yahoo Finance (`yfinance`) and the FRED API.
 - Matrix, lead/lag, diversification, stress and portfolio responses are cached in Redis for an hour with per-ticker version keys invalidated on ingestion; responses with missing tickers are not cached.
+- Imported CSV series are treated as prices: returns skip values at or below zero, and portfolios exclude a series that has any. The API has no user accounts, so anyone who can reach it can read, replace or delete imported series.
 - `FRED:CPIAUCSL` is an index level, not an asset: it is included in correlations but not in Sharpe ratios, performance, diversification or portfolios. Yields (`FRED:DGS10`, `^TNX`, `^FVX`, `^TYX`, `^IRX`) use first differences.

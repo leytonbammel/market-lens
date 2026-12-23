@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { useAssetSearch } from '../api/marketApi.ts'
+import { useAssetSearch, useUploadedSeries } from '../api/marketApi.ts'
 import { useWatchlistsStore } from '../hooks/useWatchlists.ts'
 import { useMarketStore } from '../store/useMarketStore.ts'
 import {
@@ -29,6 +29,7 @@ export interface CommandPaletteProps {
   onToggleTheme: () => void
   onCopyLink: () => void
   onOpenShortcuts: () => void
+  onImportCsv: () => void
 }
 
 export default function CommandPalette({
@@ -38,6 +39,7 @@ export default function CommandPalette({
   onToggleTheme,
   onCopyLink,
   onOpenShortcuts,
+  onImportCsv,
 }: CommandPaletteProps) {
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
   const focusPair = useMarketStore((s) => s.focusPair)
@@ -48,6 +50,8 @@ export default function CommandPalette({
   const swapFocusPair = useMarketStore((s) => s.swapFocusPair)
   const watchlists = useWatchlistsStore((s) => s.watchlists)
   const reloadWatchlists = useWatchlistsStore((s) => s.reloadFromStorage)
+
+  const { data: uploads } = useUploadedSeries()
 
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
@@ -77,8 +81,9 @@ export default function CommandPalette({
         selectedTickers,
         focusPair,
         watchlists,
+        uploads,
       }),
-    [activeView, resolvedTheme, selectedTickers, focusPair, watchlists]
+    [activeView, resolvedTheme, selectedTickers, focusPair, watchlists, uploads]
   )
 
   const allItems = useMemo(() => {
@@ -198,6 +203,12 @@ export default function CommandPalette({
       if (payload.action === 'swap-pair') {
         swapFocusPair()
         onClose()
+        return
+      }
+      if (payload.action === 'import-csv') {
+        skipFocusRestoreRef.current = true
+        onClose()
+        onImportCsv()
         return
       }
       if (payload.action === 'open-shortcuts') {

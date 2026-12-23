@@ -8,6 +8,7 @@ import CommandPalette from '../components/CommandPalette.tsx'
 import CorrelationHeatmap from '../components/CorrelationHeatmap.tsx'
 import DateRangePicker from '../components/DateRangePicker.tsx'
 import EmptyState from '../components/EmptyState.tsx'
+import ImportCsvDialog from '../components/ImportCsvDialog.tsx'
 import InsightsCard from '../components/InsightsCard.tsx'
 import LeadLagScannerCard from '../components/LeadLagScannerCard.tsx'
 import PairChart from '../components/PairChart.tsx'
@@ -51,6 +52,9 @@ export default function Dashboard() {
   const [copyFeedback, setCopyFeedback] = useState<'idle' | 'copied' | 'error'>('idle')
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const openImport = useCallback(() => setImportOpen(true), [])
+  const closeImport = useCallback(() => setImportOpen(false), [])
 
   // After a selection-triggered view switch (e.g. clicking a heatmap cell, insight tile,
   // or scanner row), the originating control unmounts and focus drops to document.body.
@@ -92,6 +96,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     const onGlobalKeyDown = (event: KeyboardEvent) => {
+      if (importOpen) return // the dialog handles its own keys
       const action = matchGlobalShortcut(event, shortcutsOpen, paletteOpen)
       if (!action) return
 
@@ -172,7 +177,7 @@ export default function Dashboard() {
 
     document.addEventListener('keydown', onGlobalKeyDown)
     return () => document.removeEventListener('keydown', onGlobalKeyDown)
-  }, [shortcutsOpen, paletteOpen, toggleTheme, swapFocusPair, setActiveView])
+  }, [shortcutsOpen, paletteOpen, importOpen, toggleTheme, swapFocusPair, setActiveView])
 
   const handleCopyLink = useCallback(async () => {
     const shareUrl = `${window.location.origin}${window.location.pathname}${queryString}`
@@ -199,7 +204,7 @@ export default function Dashboard() {
         return (
           <div className="workspace-stack">
             <PerformanceCard />
-            <EmptyState />
+            <EmptyState onImportCsv={openImport} />
           </div>
         )
       }
@@ -225,7 +230,7 @@ export default function Dashboard() {
               status="empty"
               emptyMessage={`You currently have ${selectedTickers.length} asset selected (${selectedTickers[0]}). Add at least one more asset to inspect pairwise series, rolling correlation, scatter, cross-correlation, and cointegration.`}
             />
-            <EmptyState />
+            <EmptyState onImportCsv={openImport} />
           </div>
         )
       }
@@ -328,6 +333,9 @@ export default function Dashboard() {
           <div className="header-actions">
             <PresetsMenu />
             <WatchlistsMenu />
+            <button type="button" className="btn" onClick={openImport} aria-haspopup="dialog">
+              Import CSV
+            </button>
             <button
               type="button"
               className="btn"
@@ -368,6 +376,7 @@ export default function Dashboard() {
         statuses={statuses}
         onRetryTicker={retryTicker}
         onRetryAllFailed={retryAllFailed}
+        onImportCsv={openImport}
       />
 
       {selectedTickers.length > 0 ? (
@@ -381,7 +390,7 @@ export default function Dashboard() {
 
       <main className="app-main">
         {selectedTickers.length === 0 ? (
-          <EmptyState />
+          <EmptyState onImportCsv={openImport} />
         ) : (
           <div
             ref={tabpanelRef}
@@ -411,7 +420,10 @@ export default function Dashboard() {
         onToggleTheme={toggleTheme}
         onCopyLink={() => void handleCopyLink()}
         onOpenShortcuts={() => setShortcutsOpen(true)}
+        onImportCsv={openImport}
       />
+
+      <ImportCsvDialog open={importOpen} onClose={closeImport} />
 
       <ShortcutsHelpModal
         open={shortcutsOpen}

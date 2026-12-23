@@ -4,7 +4,11 @@ import { useMarketStore } from '../store/useMarketStore.ts'
 import { THEMED_PRESETS } from '../utils/presets.ts'
 import { watchlistToPresetAssets } from '../utils/watchlists.ts'
 
-export default function EmptyState() {
+export interface EmptyStateProps {
+  onImportCsv: () => void
+}
+
+export default function EmptyState({ onImportCsv }: EmptyStateProps) {
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
   const replaceTickers = useMarketStore((s) => s.replaceTickers)
   const watchlists = useWatchlistsStore((s) => s.watchlists)
@@ -21,7 +25,11 @@ export default function EmptyState() {
             : 'Select a themed asset basket below or search for equities, ETFs, crypto, and FRED macro series to inspect rolling correlations, lead-lag cross-correlation, and cointegration.'}
         </p>
         <p className="onboarding-hint">
-          Tip: press <kbd className="mono">/</kbd> anywhere to jump straight to asset search.
+          Tip: press <kbd className="mono">/</kbd> anywhere to jump straight to asset search, or{' '}
+          <button type="button" className="link-btn" onClick={onImportCsv}>
+            import your own series from a CSV file
+          </button>
+          .
         </p>
       </div>
 

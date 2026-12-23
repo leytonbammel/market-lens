@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import type { CCFBest, CCFPoint } from '../utils/ccf.ts'
+import { parseUploadError, type UploadedSeries, type UploadProblem } from '../utils/csvImport.ts'
 import type { JobState } from '../utils/ingestion.ts'
 import type { SeriesKind } from '../utils/pairChart.ts'
 import { keepForSameBasket, keepForSamePair } from '../utils/placeholder.ts'
@@ -251,9 +252,80 @@ export function useAssetSearch(query: string) {
   return useQuery<AssetResult[]>({
     queryKey: ['assetSearch', trimmed],
     queryFn: ({ signal }) => fetchJson(`${BASE}/assets/search?q=${encodeURIComponent(trimmed)}`, { signal }),
-    enabled: trimmed.length >= 1,
+    // Names of imported series stay local: search queries are passed on to Yahoo.
+    enabled: trimmed.length >= 1 && !trimmed.toLowerCase().startsWith('csv:'),
     staleTime: 86_400_000,
     retry: 1,
+  })
+}
+
+export const UPLOADS_QUERY_KEY = ['uploadedSeries'] as const
+
+export interface UploadSummary {
+  rows: number
+  first: string
+  last: string
+  warnings: string[]
+}
+
+export interface UploadPoint {
+  date: string
+  value: number
+}
+
+export interface UploadPreview extends UploadSummary {
+  head: UploadPoint[]
+  tail: UploadPoint[]
+}
+
+export interface UploadResult extends UploadSummary {
+  ticker: string
+  replaced: boolean
+}
+
+export class UploadError extends ApiError {
+  problem: UploadProblem
+
+  constructor(status: number, problem: UploadProblem) {
+    super(status, problem.message)
+    this.name = 'UploadError'
+    this.problem = problem
+  }
+}
+
+/** The API refuses writes without this header, which other sites cannot send. */
+async function sendUpload<T>(path: string, init: RequestInit): Promise<T> {
+  const res = await fetch(`${BASE}/assets/upload${path}`, {
+    ...init,
+    headers: { 'X-Requested-With': 'marketlens' },
+  })
+  if (!res.ok) {
+    throw new UploadError(res.status, parseUploadError(res.status, await res.text().catch(() => '')))
+  }
+  return res.json() as Promise<T>
+}
+
+export function previewUpload(file: File, signal?: AbortSignal): Promise<UploadPreview> {
+  const body = new FormData()
+  body.append('file', file)
+  return sendUpload('/preview', { method: 'POST', body, signal })
+}
+
+export function uploadSeries(file: File, name: string): Promise<UploadResult> {
+  const body = new FormData()
+  body.append('name', name)
+  body.append('file', file)
+  return sendUpload('', { method: 'POST', body })
+}
+
+export function deleteUpload(name: string): Promise<{ ticker: string }> {
+  return sendUpload(`/${encodeURIComponent(name)}`, { method: 'DELETE' })
+}
+
+export function useUploadedSeries() {
+  return useQuery<UploadedSeries[]>({
+    queryKey: UPLOADS_QUERY_KEY,
+    queryFn: ({ signal }) => fetchJson(`${BASE}/assets/upload`, { signal }),
   })
 }
 

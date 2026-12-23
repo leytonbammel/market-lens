@@ -1,4 +1,5 @@
 import type { DateRange } from './dates.ts'
+import { isCsvTicker } from './presets.ts'
 
 export type JobState = 'pending' | 'running' | 'retrying' | 'ok' | 'no_data' | 'error'
 
@@ -60,8 +61,8 @@ export function findTickersNeedingLoad(
   start: string,
   end: string
 ): string[] {
-  return selectedTickers.filter((ticker) =>
-    needsLoadForRange(requestedRanges[ticker], start, end)
+  return selectedTickers.filter(
+    (ticker) => !isCsvTicker(ticker) && needsLoadForRange(requestedRanges[ticker], start, end)
   )
 }
 
@@ -85,6 +86,7 @@ export function groupLoadBatches(
 ): LoadBatch[] {
   const byKey = new Map<string, LoadBatch>()
   for (const ticker of selectedTickers) {
+    if (isCsvTicker(ticker)) continue // the API refuses the whole batch
     if (!needsLoadForRange(requestedRanges[ticker], start, end)) continue
     const merged = mergeRequestedRange(requestedRanges[ticker], start, end)
     const key = `${merged.start}|${merged.end}`

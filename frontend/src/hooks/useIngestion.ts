@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { fetchJobStatuses, postLoadAssets } from '../api/marketApi.ts'
 import { createCoalescer } from '../utils/coalesce.ts'
 import type { DateRange } from '../utils/dates.ts'
@@ -17,6 +17,7 @@ import {
   POST_TIMEOUT_MS,
   TickerIngestionStatus,
 } from '../utils/ingestion.ts'
+import { isCsvTicker } from '../utils/presets.ts'
 
 const DATA_QUERY_KEYS = [
   ['correlationMatrix'],
@@ -33,6 +34,13 @@ const DATA_QUERY_KEYS = [
   ['pairScatter'],
   ['diversification'],
 ] as const
+
+/** Refetch everything computed from stored prices. */
+export function invalidateMarketData(queryClient: QueryClient): void {
+  for (const queryKey of DATA_QUERY_KEYS) {
+    void queryClient.invalidateQueries({ queryKey: [...queryKey] })
+  }
+}
 
 export interface UseIngestionResult {
   statuses: Record<string, TickerIngestionStatus>
@@ -63,17 +71,14 @@ export function useIngestion(
   // Every invalidation recomputes all analytics, so jobs that finish close together share one.
   const invalidation = useMemo(
     () =>
-      createCoalescer(() => {
-        for (const queryKey of DATA_QUERY_KEYS) {
-          void queryClient.invalidateQueries({ queryKey: [...queryKey] })
-        }
-      }, INVALIDATE_INTERVAL_MS),
+      createCoalescer(() => invalidateMarketData(queryClient), INVALIDATE_INTERVAL_MS),
     [queryClient]
   )
   useEffect(() => () => invalidation.cancel(), [invalidation])
 
   const dispatchBatch = useCallback(
-    async (tickersToLoad: string[], start: string, end: string) => {
+    async (requested: string[], start: string, end: string) => {
+      const tickersToLoad = requested.filter((ticker) => !isCsvTicker(ticker))
       if (tickersToLoad.length === 0) return
 
       const previousRanges: Record<string, DateRange | undefined> = {}

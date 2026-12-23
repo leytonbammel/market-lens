@@ -1,7 +1,8 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { AssetResult, useAssetSearch } from '../api/marketApi.ts'
+import { AssetResult, useAssetSearch, useUploadedSeries } from '../api/marketApi.ts'
 import { useMarketStore } from '../store/useMarketStore.ts'
-import { FRED_SERIES, MAX_TICKERS } from '../utils/presets.ts'
+import { findUploads, type UploadedSeries } from '../utils/csvImport.ts'
+import { CSV_SERIES_NAME, FRED_SERIES, MAX_TICKERS } from '../utils/presets.ts'
 import { getHighlightedOptionIndex } from '../utils/search.ts'
 
 function useDebounce<T>(value: T, delay: number): T {
@@ -19,6 +20,8 @@ const FRED_RESULTS: AssetResult[] = FRED_SERIES.map((item) => ({
   type: item.type ?? 'macro',
 }))
 
+const NO_UPLOADS: UploadedSeries[] = []
+
 export interface AssetSearchProps {
   inputRef?: React.RefObject<HTMLInputElement>
 }
@@ -31,6 +34,7 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
   const trimmedQuery = query.trim()
   const debouncedQuery = useDebounce(trimmedQuery, 250)
   const { data: remoteResults = [], isFetching, isError } = useAssetSearch(debouncedQuery)
+  const { data: uploads = NO_UPLOADS } = useUploadedSeries()
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
   const addTicker = useMarketStore((s) => s.addTicker)
 
@@ -47,8 +51,13 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
     trimmedQuery.length > 0 && (debouncedQuery !== trimmedQuery || isFetching)
 
   const options = useMemo<AssetResult[]>(() => {
+    const matchingUploads = findUploads(uploads, trimmedQuery).map((item) => ({
+      ticker: item.ticker,
+      name: `${CSV_SERIES_NAME}, ${item.first} to ${item.last}`,
+      type: 'csv',
+    }))
     if (!trimmedQuery) {
-      return FRED_RESULTS
+      return [...matchingUploads, ...FRED_RESULTS]
     }
 
     const qLower = trimmedQuery.toLowerCase()
@@ -62,14 +71,14 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
     const seen = new Set<string>()
     const settledRemote = isRemoteSettled ? remoteResults : []
 
-    for (const item of [...settledRemote, ...matchingFred]) {
+    for (const item of [...matchingUploads, ...settledRemote, ...matchingFred]) {
       if (!seen.has(item.ticker)) {
         seen.add(item.ticker)
         merged.push(item)
       }
     }
     return merged
-  }, [trimmedQuery, isRemoteSettled, remoteResults])
+  }, [trimmedQuery, isRemoteSettled, remoteResults, uploads])
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -107,7 +116,7 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
   }, [highlightedIndex])
 
   const selectAsset = (asset: AssetResult) => {
-    addTicker(asset.ticker, asset.name)
+    addTicker(asset.ticker, asset.type === 'csv' ? CSV_SERIES_NAME : asset.name)
     setQuery('')
     setOpen(false)
     setActiveIndex(-1)
@@ -208,7 +217,11 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
           className="search-listbox"
         >
           <div className="search-section-label">
-            {trimmedQuery ? 'Search Results & FRED Series' : 'FRED Macro Series'}
+            {trimmedQuery
+              ? 'Search Results & FRED Series'
+              : uploads.length > 0
+                ? 'Imported & FRED Macro Series'
+                : 'FRED Macro Series'}
           </div>
 
           {isWaitingForRemote && (
