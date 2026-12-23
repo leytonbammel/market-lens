@@ -87,7 +87,7 @@ describe('buildOverviewSummary', () => {
     const tightest = sentences[0]
     expect(tightest.text).toContain('SPY × QQQ')
     expect(tightest.text).toContain('+0.92')
-    expect(tightest.text).toContain('90 common observations')
+    expect(tightest.text).toContain('over the latest 90 common observations')
     expect(tightest.segments.find((seg): seg is SummaryPairSegment => seg.type === 'pair')).toEqual({
       type: 'pair',
       a: 'SPY',
@@ -336,5 +336,40 @@ describe('buildOverviewSummary', () => {
     expect(closePeriods).toHaveLength(1)
     expect(closePeriods[0].text).toContain('Across the selected range')
     expect(closePeriods[0].text).not.toContain('Over different date spans')
+  })
+
+  it('gives the actual dates when returns cover only part of the selected range', () => {
+    const range = { start: '2020-01-01', end: '2025-12-31' }
+    const text = (rows: AssetStatRow[], r = range) =>
+      buildOverviewSummary({ stats: rows, range: r })[0].text
+    const spy = makeStat({ ticker: 'SPY', total_return: 0.2 })
+    const gld = makeStat({ ticker: 'GLD', total_return: 0.1, end: '2025-12-30' })
+
+    expect(text([spy])).toBe('From 2025-01-02 to 2025-12-31, SPY posted a total return of +20.0%.')
+    expect(text([spy, gld])).toContain('From 2025-01-02 to 2025-12-31, SPY posted the highest')
+    expect(text([spy, { ...gld, total_return: 0.2 }])).toContain('From 2025-01-02 to 2025-12-31, SPY and GLD')
+    const ended = { ...spy, start: '2020-01-02', end: '2025-06-30' }
+    expect(text([ended])).toContain('From 2020-01-02 to 2025-06-30, SPY')
+    // One of them covers the range, the other does not.
+    expect(text([spy, { ...gld, start: '2020-01-02' }])).toContain('Over different date spans')
+    // A weekend or holiday at either end is not worth reporting.
+    expect(text([spy, gld], { start: '2025-01-01', end: '2026-01-04' })).toContain(
+      'Across the selected range'
+    )
+  })
+
+  it('leaves out a largest change that is close to nothing', () => {
+    const withChange = (delta: number) =>
+      buildOverviewSummary({
+        matrix: {
+          tickers: ['SPY', 'GLD'],
+          matrix: { SPY: { SPY: 1, GLD: 0.1 }, GLD: { SPY: 0.1, GLD: 1 } },
+          changes: { SPY: { SPY: 0, GLD: delta }, GLD: { SPY: delta, GLD: 0 } },
+          observations: { SPY: { SPY: 90, GLD: 90 }, GLD: { SPY: 90, GLD: 90 } },
+        },
+      }).map((s) => s.id)
+    expect(withChange(0.049)).toEqual([])
+    expect(withChange(-0.049)).toEqual([])
+    expect(withChange(-0.05)).toEqual(['largest-change'])
   })
 })

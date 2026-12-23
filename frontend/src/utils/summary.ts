@@ -4,9 +4,11 @@ import type {
   CorrelationMatrixResponse,
   DiversificationResponse,
 } from '../api/marketApi.ts'
+import type { DateRange } from './dates.ts'
 import { computeMatrixInsights } from './insights.ts'
 
 export const MIN_SUMMARY_CORR = 0.15
+export const MIN_SUMMARY_CHANGE = 0.05
 export const MAX_PERIOD_DIFF_DAYS = 7
 
 export interface SummaryTextSegment {
@@ -57,6 +59,8 @@ export interface OverviewSummaryInput {
   > | null
   stats?: AssetStatRow[] | null
   diversification?: DiversificationResponse | null
+  /** The selected range, to tell when returns cover only part of it. */
+  range?: DateRange | null
 }
 
 function formatSignedCorr(value: number): string {
@@ -90,6 +94,20 @@ function periodsDifferMaterially(
   )
 }
 
+function startsOrEndsInside(row: Pick<AssetStatRow, 'start' | 'end'>, range: DateRange): boolean {
+  const [start, end] = [parseIsoDateDays(row.start), parseIsoDateDays(row.end)]
+  const [rangeStart, rangeEnd] = [parseIsoDateDays(range.start), parseIsoDateDays(range.end)]
+  if (start === null || end === null || rangeStart === null || rangeEnd === null) return false
+  return start - rangeStart > MAX_PERIOD_DIFF_DAYS || rangeEnd - end > MAX_PERIOD_DIFF_DAYS
+}
+
+/** How to introduce returns that cover about the same period. */
+function describePeriod(rows: AssetStatRow[], range: DateRange | null | undefined): string {
+  return range && rows.some((row) => startsOrEndsInside(row, range))
+    ? `From ${rows[0].start} to ${rows[0].end}, `
+    : 'Across the selected range, '
+}
+
 function segmentsToText(segments: SummarySegment[]): string {
   return segments
     .map((seg) => {
@@ -118,7 +136,7 @@ export function buildOverviewSummary(input: OverviewSummaryInput): SummarySenten
     const { a, b, value, observations } = insights.strongestPositive
     const obsPhrase =
       typeof observations === 'number' && Number.isFinite(observations) && observations > 0
-        ? ` over ${observations} common observations`
+        ? ` over the latest ${observations} common observations`
         : ''
     sentences.push(
       makeSentence('tightest-pair', [
@@ -144,7 +162,7 @@ export function buildOverviewSummary(input: OverviewSummaryInput): SummarySenten
   }
 
   // 3. Largest correlation change vs prior window
-  if (insights.biggestChange) {
+  if (insights.biggestChange && Math.abs(insights.biggestChange.value) >= MIN_SUMMARY_CHANGE) {
     const { a, b, value, priorCorr, currentCorr } = insights.biggestChange
     const tone: 'positive' | 'negative' = value > 0 ? 'positive' : 'negative'
     const segments: SummarySegment[] = [
@@ -178,7 +196,7 @@ export function buildOverviewSummary(input: OverviewSummaryInput): SummarySenten
         only.total_return > 0 ? 'positive' : only.total_return < 0 ? 'negative' : 'neutral'
       sentences.push(
         makeSentence('returns-range', [
-          { type: 'text', text: 'Across the selected range, ' },
+          { type: 'text', text: describePeriod([only], input.range) },
           { type: 'ticker', ticker: only.ticker },
           { type: 'text', text: ' posted a total return of ' },
           { type: 'value', text: formatSignedPct(only.total_return), tone },
@@ -214,7 +232,7 @@ export function buildOverviewSummary(input: OverviewSummaryInput): SummarySenten
         } else {
           sentences.push(
             makeSentence('returns-range', [
-              { type: 'text', text: 'Across the selected range, ' },
+              { type: 'text', text: describePeriod([best, second], input.range) },
               { type: 'ticker', ticker: best.ticker },
               { type: 'text', text: ' and ' },
               { type: 'ticker', ticker: second.ticker },
@@ -247,7 +265,7 @@ export function buildOverviewSummary(input: OverviewSummaryInput): SummarySenten
         } else {
           sentences.push(
             makeSentence('returns-range', [
-              { type: 'text', text: 'Across the selected range, ' },
+              { type: 'text', text: describePeriod([best, worst], input.range) },
               { type: 'ticker', ticker: best.ticker },
               { type: 'text', text: ' posted the highest total return (' },
               { type: 'value', text: formatSignedPct(best.total_return), tone: bestTone },

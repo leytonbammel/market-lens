@@ -35,8 +35,9 @@ export default function SummaryCard() {
         matrix: matrixQuery.data,
         stats: statsQuery.data,
         diversification: divQuery.data,
+        range: { start: dateRange.start, end: dateRange.end },
       }),
-    [matrixQuery.data, statsQuery.data, divQuery.data]
+    [matrixQuery.data, statsQuery.data, divQuery.data, dateRange.start, dateRange.end]
   )
 
   const isAnyInitialLoading =
