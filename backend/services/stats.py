@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 RATE_TICKERS = frozenset({"FRED:DGS10", "FRED:T10Y2Y", "FRED:BAMLH0A0HYM2"})
 MIN_OBSERVATIONS = 10
 MIN_COINT_OBSERVATIONS = 30
+MIN_ANNUALISE_DAYS = 30  # compounding a shorter span to a year is meaningless
 _EPS = 1e-10  # standard deviations below this are floating-point noise
 
 
@@ -44,7 +45,10 @@ def _dates(index: pd.DatetimeIndex) -> list[str]:
 
 
 def _clean(series: pd.Series) -> pd.Series:
-    """Finite values on a sorted, unique, tz-naive daily index."""
+    """Finite values on a sorted, unique, tz-naive daily index.
+
+    Assumes each timestamp's UTC date is its trading date; naive ones are taken as is.
+    """
     s = pd.to_numeric(series, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
     index = pd.DatetimeIndex(s.index)
     if index.tz is not None:
@@ -204,10 +208,14 @@ def cross_correlation(
         xs = x[max(-lag, 0) :][:overlap]
         ys = y[max(lag, 0) :][:overlap]
         ok = ~(np.isnan(xs) | np.isnan(ys))
-        lags.append({"lag": lag, "corr": _num(_corr(xs[ok], ys[ok]))})
+        corr = _corr(xs[ok], ys[ok])
+        if corr is not None:
+            # Biased estimator: shrink by overlap so noisy edge lags cannot dominate.
+            corr *= min(ok.sum() / n, 1)
+        lags.append({"lag": lag, "corr": _num(corr)})
 
-    defined = [x for x in lags if x["corr"] is not None]
-    best = max(defined, key=lambda x: (abs(x["corr"]), -abs(x["lag"])), default=None)
+    defined = [entry for entry in lags if entry["corr"] is not None]
+    best = max(defined, key=lambda entry: (abs(entry["corr"]), -abs(entry["lag"])), default=None)
     return {"lags": lags, "n": n, "bound": _num(1.96 / math.sqrt(n)), "best": best}
 
 
@@ -321,7 +329,8 @@ def cointegration(a: pd.Series, b: pd.Series, kind_a: str, kind_b: str) -> dict[
 def _asset_row(ticker: str, s: pd.Series) -> dict[str, Any]:
     kind = kind_of(ticker)
     first, last, n = s.iloc[0], s.iloc[-1], len(s)
-    years = (s.index[-1] - s.index[0]).days / 365.25
+    span_days = (s.index[-1] - s.index[0]).days
+    years = span_days / 365.25
 
     ann_vol = None
     changes = _changes(s, kind).dropna()
@@ -330,15 +339,16 @@ def _asset_row(ticker: str, s: pd.Series) -> dict[str, Any]:
 
     total_return = ann_return = sharpe = max_drawdown = None
     if kind == "price":
+        # Non-positive prices are excluded: a percentage drawdown is undefined there.
         positive = s[s > 0]
         if len(positive):
             max_drawdown = (positive / positive.cummax() - 1).min()
         if first > 0 and last > 0:
             total_return = last / first - 1
-            if years > 0:
+            if span_days >= MIN_ANNUALISE_DAYS:
                 try:
                     ann_return = math.expm1(math.log(last / first) / years)
-                except OverflowError:  # a big move over a few days
+                except OverflowError:  # an extreme move over a short span
                     pass
         if ann_return is not None and ann_vol is not None and ann_vol > _EPS:
             sharpe = ann_return / ann_vol

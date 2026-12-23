@@ -32,7 +32,7 @@ def test_ccf_lags_do_not_slip_across_a_masked_gap():
     b = a.shift(3)
     a.iloc[200] = -1
     out = stats.cross_correlation(a, b, "price", "price", 5)
-    assert out["best"] == {"lag": 3, "corr": pytest.approx(1)}
+    assert out["best"] == {"lag": 3, "corr": pytest.approx(1, abs=0.02)}
     assert out["bound"] == pytest.approx(1.96 / math.sqrt(out["n"]), abs=1e-4)
 
 
@@ -193,3 +193,31 @@ def test_asset_stats_keeps_sub_cent_prices():
     row = stats.asset_stats(pd.DataFrame({"SHIB-USD": tiny}), ["SHIB-USD"])[0]
     assert row["last"] == 1.5e-5
     assert row["change"] == pytest.approx(2.7e-6)
+
+
+def test_ccf_best_is_not_edge_lag_noise_on_short_samples():
+    days, found = DAYS[:51], []
+    for seed in range(200):
+        x = noise(seed, 51)
+        y = 0.7 * x + math.sqrt(1 - 0.7**2) * noise(seed + 1000, 51)
+        a, b = (pd.Series(np.exp(np.cumsum(v)), index=days) for v in (x, y))
+        found.append(stats.cross_correlation(a, b, "price", "price", 40)["best"]["lag"] == 0)
+    assert np.mean(found) >= 0.95
+
+
+def test_ccf_damps_each_lag_by_its_overlap():
+    a = walk(DAYS[:51], 1)
+    lags = stats.cross_correlation(a, a, "price", "price", 20)["lags"]
+    changes = np.diff(np.log(a.to_numpy()))
+    raw = np.corrcoef(changes[:-20], changes[20:])[0, 1]
+    assert lags[20]["corr"] == 1
+    assert lags[-1]["corr"] == pytest.approx(raw * 30 / 50, abs=1e-4)
+
+
+@pytest.mark.parametrize("days, annualised", [(29, False), (30, True)])
+def test_short_spans_are_not_annualised(days, annualised):
+    s = walk(pd.date_range("2022-01-01", periods=days + 1), 1)
+    row = stats.asset_stats(pd.DataFrame({"A": s}), ["A"])[0]
+    assert (row["ann_return"] is not None) is annualised
+    assert (row["sharpe"] is not None) is annualised
+    assert row["total_return"] is not None and row["ann_vol"] is not None
