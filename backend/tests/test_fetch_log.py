@@ -316,8 +316,8 @@ def test_worker_writes_fetch_log_only_after_successful_upsert(monkeypatch):
     assert out == {"status": "ok", "ticker": "SPY", "rows": 1}
     assert events == [
         ("upsert", 1),
-        ("fetch_log", "SPY", date(2024, 1, 1), date(2024, 1, 10)),
         ("bump", "SPY"),
+        ("fetch_log", "SPY", date(2024, 1, 1), date(2024, 1, 10)),
     ]
 
     # FRED success also writes fetch_log after upsert
@@ -326,13 +326,17 @@ def test_worker_writes_fetch_log_only_after_successful_upsert(monkeypatch):
     async def ok_fred(series_id, start, end):
         return sample_fred
 
+    async def no_metadata(series_id):
+        return None
+
     monkeypatch.setattr(data_fetch_mod, "fetch_fred_series", ok_fred)
+    monkeypatch.setattr(data_fetch_mod, "fetch_fred_metadata", no_metadata)
     out_fred = tasks_mod.ingest_fred.run("FRED:DGS10", "2024-01-01", "2024-01-10")
     assert out_fred == {"status": "ok", "series_id": "FRED:DGS10", "rows": 1}
     assert events == [
         ("upsert", 1),
-        ("fetch_log", "FRED:DGS10", date(2024, 1, 1), date(2024, 1, 10)),
         ("bump", "FRED:DGS10"),
+        ("fetch_log", "FRED:DGS10", date(2024, 1, 1), date(2024, 1, 10)),
     ]
 
 

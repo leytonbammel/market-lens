@@ -42,6 +42,12 @@ cp .env.example .env
 docker compose up --build
 ```
 
+To upgrade after pulling a new version, rebuild and replace the containers. `-V` renews the frontend's `node_modules`, which would otherwise keep the old packages; the database is kept:
+
+```bash
+docker compose up -d --build -V
+```
+
 This starts:
 - **TimescaleDB** on port `5432` — time-series price storage
 - **Redis** on port `6379` — response cache and Celery broker
@@ -99,6 +105,8 @@ docker compose exec backend python seed_demo.py
 | `FRED:DEXUSEU` | USD/EUR exchange rate |
 | `FRED:DCOILWTICO` | WTI Crude Oil |
 | `FRED:BAMLH0A0HYM2` | High Yield Credit Spread |
+
+These appear in search. Any other FRED series opens from the address bar, as in `http://localhost:5173/?t=SPY,FRED:UNRATE`.
 
 ---
 
@@ -172,4 +180,4 @@ npm run dev     # Start local Vite dev server
 - Matrix, lead/lag, diversification, stress and portfolio responses are cached in Redis for an hour with per-ticker version keys invalidated on ingestion; responses with missing tickers are not cached.
 - Provider fetches are tracked in `fetch_log`: reloads within 12 hours whose requested range is already covered return under `fresh` without re-querying providers (chip Retry buttons send `force: true`), and the daily refresh only refetches tickers requested in the last 30 days. After an upgrade from an earlier database, the daily refresh starts covering a ticker once it has been loaded once.
 - An imported CSV series marked as a price skips returns at values at or below zero, and portfolios exclude it if it has any. To change the type of a stored series, import its file again under the same name. The API has no user accounts, so anyone who can reach it can read, replace or delete imported series.
-- `FRED:CPIAUCSL` is an index level, not an asset: it is included in correlations but not in Sharpe ratios, performance, diversification or portfolios. Yields (`FRED:DGS10`, `^TNX`, `^FVX`, `^TYX`, `^IRX`) use first differences.
+- FRED series are classified by the units and frequency FRED reports, stored when a series is fetched. Percentages (yields, spreads, `FRED:UNRATE`) are rates and use first differences, as do `^TNX`, `^FVX`, `^TYX` and `^IRX`. Daily quotes for one unit of something (`FRED:DEXUSEU`, `FRED:DCOILWTICO`) are prices. Everything else (`FRED:CPIAUCSL`, `FRED:M2SL`, `FRED:SP500`, monthly average prices) is an index or level nobody can hold: it is included in correlations but not in Sharpe ratios, performance, diversification or portfolios. Until its metadata is stored, a series other than the six listed above counts as such a level.

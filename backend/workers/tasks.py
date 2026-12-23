@@ -50,6 +50,27 @@ def _upsert_rows(rows: list[dict]) -> None:
         conn.close()
 
 
+def _store_fred_metadata(ticker: str, units: str, frequency: str) -> None:
+    import psycopg2
+
+    conn = psycopg2.connect(DATABASE_URL_SYNC)
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO fred_series (ticker, units, frequency)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (ticker) DO UPDATE
+                      SET units = EXCLUDED.units,
+                          frequency = EXCLUDED.frequency
+                    """,
+                    (ticker, units, frequency),
+                )
+    finally:
+        conn.close()
+
+
 def _record_fetch_log(
     ticker: str,
     start: date,
@@ -154,17 +175,18 @@ def ingest_ticker(self, ticker: str, start: str, end: str):
 
     try:
         _upsert_rows(rows)
+        # Before the log: if that fails, the new prices must not stay behind cached results.
+        bump_ticker_version(ticker)
         _record_fetch_log(ticker, start_date, end_date)
     except Exception as exc:
         raise self.retry(exc=exc, countdown=30)
 
-    bump_ticker_version(ticker)
     return {"status": "ok", "ticker": ticker, "rows": len(rows)}
 
 
 @celery_app.task(name="ingest_fred", bind=True, max_retries=3)
 def ingest_fred(self, series_id: str, start: str, end: str):
-    from services.data_fetch import fetch_fred_series
+    from services.data_fetch import fetch_fred_metadata, fetch_fred_series
 
     if is_csv_ticker(series_id):
         return NOT_FETCHED
@@ -195,13 +217,18 @@ def ingest_fred(self, series_id: str, start: str, end: str):
         for _, row in df.iterrows()
     ]
 
+    metadata = asyncio.run(fetch_fred_metadata(series_id))
+
     try:
+        # Before the version changes, so nothing is cached with the old kind under the new one.
+        if metadata:
+            _store_fred_metadata(series_id, *metadata)
         _upsert_rows(rows)
+        bump_ticker_version(series_id)
         _record_fetch_log(series_id, start_date, end_date)
     except Exception as exc:
         raise self.retry(exc=exc, countdown=60)
 
-    bump_ticker_version(series_id)
     return {"status": "ok", "series_id": series_id, "rows": len(rows)}
 
 

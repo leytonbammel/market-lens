@@ -231,8 +231,9 @@ export default function AssetStatsTable() {
 
       {sortedRows.some(isIndexLevel) ? (
         <p className="table-footnote">
-          Index-level series (tagged <span className="kind-badge">index</span>) cannot be held as an
-          investment, so they have no Sharpe ratio.
+          Indexes and economic levels such as money supply (tagged{' '}
+          <span className="kind-badge">index</span>) cannot be held as an investment, so they have
+          no Sharpe ratio.
         </p>
       ) : null}
     </Card>

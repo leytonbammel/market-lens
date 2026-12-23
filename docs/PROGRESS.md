@@ -45,10 +45,11 @@ Judgment calls (cost if wrong):
 - The no-cookie cooldown wraps a private yfinance method (breaks silently on upgrade; version pinned).
 - FRED has its own `worker-fred` service (about 215 MB more memory).
 - Network errors and 502/503/504 are retried without limit (a dead backend shows loading, not an error).
+- FRED prices are daily quotes only: monthly averages (`WTISPLC`) and all indexes, `FRED:SP500` included, cannot be held (use `^GSPC` or `SPY`).
 
 ## Open items
 - Scanner returns the top 25 rows (`significant_total` counts all).
-- Only `FRED:CPIAUCSL` is non-investable; other FRED index levels count as prices.
+- FRED levels that can be negative or zero (`BOPGSTB`, `STLFSI4`) are measured by log returns, which skip those values.
 - A Yahoo error inside a successful timezone response ends as `no_data` (chip Retry covers it).
 - Aborted browser requests do not stop backend computation, but an identical request that overlaps joins it.
 - A stress benchmark outside the basket has no chip; its status shows only in the heatmap card.
@@ -60,8 +61,7 @@ Judgment calls (cost if wrong):
 - Preset messages (what the weights were fitted to) are not kept over a reload; the weights are.
 
 ## Next steps
-In flight (wave 7): final integration review; upgrade test from `main`; classify FRED series kinds from metadata
-(index/level non-investable, percent as rates); preset holdout check; benchmark on the Drawdown chart; monthly returns table.
+In flight (wave 7): final integration review; upgrade test from `main`; preset holdout check; benchmark on the Drawdown chart; monthly returns table.
 The branch is not merged or pushed.
 
 - [x] Task 13 fresh-data skip
@@ -77,5 +77,5 @@ The branch is not merged or pushed.
 
 - [x] Task 20 honest preset labels
 
-- [ ] Task 21 FRED series kinds, review minors
+- [x] Task 21 FRED series kinds, review minors
 - [ ] Task 22 preset holdout, monthly returns, benchmark drawdown

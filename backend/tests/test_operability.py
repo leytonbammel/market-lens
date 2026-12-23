@@ -59,7 +59,7 @@ def test_allowed_hosts_accept_pasted_addresses():
 
 def test_wildcards_need_a_domain_or_a_private_suffix():
     """Anyone can register a name under "*.com", which is all DNS rebinding needs."""
-    good = ["*.lens.example", "*.local", "*.lan", "*.internal", "*.home.arpa"]
+    good = ["*.lens.example", "*.local", "*.lan", "*.internal", "*.home.arpa", "*.localhost"]
     assert main_mod.parse_allowed_hosts(",".join(good))[3:] == good
 
 

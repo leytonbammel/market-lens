@@ -153,7 +153,7 @@ export default function PerformanceCard() {
   } else if (series.length === 0) {
     status = 'empty'
     if (excluded.length > 0 && missingTickers.length === 0) {
-      emptyMessage = `Only rate, spread or index-level series selected (${excluded.join(', ')}). Rebased performance and drawdown apply to investable assets.`
+      emptyMessage = `Only rates, spreads, indexes or economic levels selected (${excluded.join(', ')}). Rebased performance and drawdown apply to investable assets.`
     } else {
       emptyMessage = 'No price-asset observations available in the selected date range.'
     }
@@ -213,7 +213,7 @@ export default function PerformanceCard() {
         <div className="notice-banner" role="status">
           <span className="notice-banner-tag">Excluded</span>
           <span>
-            Rate, spread and index-level series (
+            Rates, spreads, indexes and economic levels (
             <span className="mono">{excluded.join(', ')}</span>) cannot be held, so they are
             omitted from base-100 performance and drawdown.
           </span>

@@ -28,6 +28,16 @@ class UploadedSeries(Base):
     kind = Column(String, nullable=False, server_default="price")
 
 
+class FredSeries(Base):
+    """FRED's own description of a series, from which services.stats.fred_kind derives its kind."""
+
+    __tablename__ = "fred_series"
+
+    ticker = Column(String, primary_key=True)
+    units = Column(String, nullable=False)
+    frequency = Column(String, nullable=False)
+
+
 class FetchLog(Base):
     """Coverage and recency of provider fetches; written only after successful upserts."""
 

@@ -17,13 +17,30 @@ from services.single_flight import share
 async def _load_prices(
     tickers: list[str], start: date, end: date
 ) -> tuple[pd.DataFrame, dict[str, str]]:
-    """Prices in the range, and the kind of every imported series, even one without any there."""
+    """Prices in the range, and the stored kinds, even of series without any there.
+
+    A FRED series has none until its metadata is fetched: services.stats then falls back.
+    """
     kinds: dict[str, str] = {}
     imported = [t for t in tickers if is_csv_ticker(t)]
+    fred = [t for t in tickers if t.startswith("FRED:")]
     async with AsyncSessionLocal() as session:
-        if imported:
-            # One snapshot for both queries: a replacement may change values and kind together.
+        if imported or fred:
+            # One snapshot for all queries: a replacement may change values and kind together.
             await session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        if fred:
+            stored = await session.execute(
+                text(
+                    "SELECT ticker, units, frequency FROM fred_series "
+                    "WHERE ticker = ANY(:tickers)"
+                ),
+                {"tickers": fred},
+            )
+            kinds.update(
+                (ticker, stats.fred_kind(units, frequency))
+                for ticker, units, frequency in stored.fetchall()
+            )
+        if imported:
             stored = await session.execute(
                 text(
                     "SELECT ticker, MIN(kind) FROM uploaded_series "
@@ -31,7 +48,7 @@ async def _load_prices(
                 ),
                 {"tickers": imported},
             )
-            kinds = {ticker: kind for ticker, kind in stored.fetchall()}
+            kinds.update((ticker, kind) for ticker, kind in stored.fetchall())
         result = await session.execute(
             text("""
                 SELECT ticker, ts, close

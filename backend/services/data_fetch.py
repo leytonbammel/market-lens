@@ -21,6 +21,7 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 yf.config.debug.hide_exceptions = False
 
 FRED_BASE_URL = "https://api.stlouisfed.org/fred/series/observations"
+FRED_SERIES_URL = "https://api.stlouisfed.org/fred/series"
 
 # Yahoo's explanations for a symbol or range it has no prices for. Any other reason
 # (server error, throttling, ...) is treated as transient.
@@ -237,3 +238,28 @@ async def fetch_fred_series(series_id: str, start: date, end: date) -> pd.DataFr
     df = df.dropna(subset=["close"])
 
     return df
+
+
+async def fetch_fred_metadata(series_id: str) -> tuple[str, str] | None:
+    """(units, frequency) of a FRED series, or None: prices are useful without them."""
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.get(
+                FRED_SERIES_URL,
+                params={
+                    "series_id": series_id.removeprefix("FRED:"),
+                    "api_key": os.getenv("FRED_API_KEY", "").strip(),
+                    "file_type": "json",
+                },
+            )
+        if resp.status_code != 200:
+            logger.warning("No FRED metadata for %s (HTTP %d).", series_id, resp.status_code)
+            return None
+        series = resp.json()["seriess"][0]
+        units, frequency = series["units"], series["frequency"]
+        if not (isinstance(units, str) and isinstance(frequency, str)):
+            raise TypeError("units and frequency must be text")
+        return units, frequency
+    except Exception as exc:  # its message may hold the URL, and so the API key
+        logger.warning("No FRED metadata for %s (%s).", series_id, type(exc).__name__)
+        return None

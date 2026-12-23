@@ -234,7 +234,7 @@ export function computeNormalizedShares(
 export function formatPortfolioExclusionReason(reason: PortfolioExclusionReason): string {
   switch (reason) {
     case 'not_investable':
-      return 'not investable (rate, spread, or macro index)'
+      return 'not investable (rate, spread, index, or economic level)'
     case 'no_data':
       return 'no data in selected range'
     case 'non_positive_price':
@@ -429,7 +429,7 @@ export function formatBenchmarkReason(
 ): string {
   switch (benchmark.reason) {
     case 'not_investable':
-      return `${benchmark.ticker} is a rate, spread, or macro index, so it has no return to compare with. Choose a price asset.`
+      return `${benchmark.ticker} is a rate, spread, index, or economic level, so it has no return to compare with. Choose a price asset.`
     case 'no_data':
       return isCsvTicker(benchmark.ticker)
         ? `${benchmark.ticker} has no values in this range or is not imported here.`

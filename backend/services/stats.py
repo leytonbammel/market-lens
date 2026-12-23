@@ -9,6 +9,7 @@ Conventions
 import hashlib
 import logging
 import math
+import re
 from collections.abc import Callable, Iterable, Mapping
 from datetime import date
 from functools import cache
@@ -27,9 +28,10 @@ RATE_TICKERS = frozenset(
         "^TNX", "^IRX", "^FVX", "^TYX",  # Yahoo's Treasury yield indices
     }
 )
-# Index levels nobody can hold: "price" kind for changes, but no Sharpe ratio,
-# performance or diversification.
-NON_INVESTABLE_TICKERS = frozenset({"FRED:CPIAUCSL"})
+# FRED series that are prices even while their metadata is not stored.
+FRED_PRICE_TICKERS = frozenset({"FRED:DEXUSEU", "FRED:DCOILWTICO"})
+_FRED_RATE_UNITS = re.compile(r"percent|growth rate", re.IGNORECASE)
+_FRED_PRICE_UNITS = re.compile(r".* (?:per|to one) .*|(?:U\.?S\.? )?Dollars", re.IGNORECASE)
 # Fear gauges: stress is a sharp rise, not a fall.
 STRESS_ON_RISE_TICKERS = frozenset({"FRED:BAMLH0A0HYM2", "^VIX"})
 MIN_OBSERVATIONS = 10
@@ -54,18 +56,44 @@ MIN_ANNUALISE_DAYS = 30  # compounding a shorter span to a year is meaningless
 _EPS = 1e-10  # standard deviations below this are floating-point noise
 
 
-Kinds = Mapping[str, str]  # the stored kind of each imported series
+# What the database knows of imported and FRED series: "price", "rate" or "index".
+Kinds = Mapping[str, str]
+
+
+def fred_kind(units: str, frequency: str) -> str:
+    """The kind of a FRED series, from its metadata.
+
+    Percentages are rates. A price is a daily quote for one unit of something: wages and
+    monthly average prices are not quotes anyone could trade at. The rest are indexes,
+    totals and counts.
+    """
+    if _FRED_RATE_UNITS.match(units):
+        return "rate"
+    if frequency.startswith("Daily") and _FRED_PRICE_UNITS.fullmatch(units):
+        return "price"
+    return "index"
+
+
+def _full_kind(ticker: str, kinds: Kinds | None) -> str:
+    """"price", "rate", or "index" for a level nobody can hold."""
+    if kinds and ticker in kinds:
+        return kinds[ticker]
+    if ticker in RATE_TICKERS:
+        return "rate"
+    # Most FRED series cannot be held, so an unknown one is not offered as an investment.
+    if ticker.startswith("FRED:") and ticker not in FRED_PRICE_TICKERS:
+        return "index"
+    return "price"
 
 
 def kind_of(ticker: str, kinds: Kinds | None = None) -> str:
-    """"price" or "rate". `kinds` holds what is known only from the database."""
-    if kinds and ticker in kinds:
-        return kinds[ticker]
-    return "rate" if ticker in RATE_TICKERS else "price"
+    """"price" or "rate": how changes are measured. An index level changes like a price."""
+    return "rate" if _full_kind(ticker, kinds) == "rate" else "price"
 
 
 def is_investable(ticker: str, kinds: Kinds | None = None) -> bool:
-    return kind_of(ticker, kinds) == "price" and ticker not in NON_INVESTABLE_TICKERS
+    """False for rates and index levels: no Sharpe ratio, performance, diversification."""
+    return _full_kind(ticker, kinds) == "price"
 
 
 def _num(value: Any, digits: int = 4) -> float | None:
@@ -936,11 +964,14 @@ def _min_variance(returns: np.ndarray) -> np.ndarray:
 def _data_version(
     prices: pd.DataFrame, tickers: list[str], kinds: Kinds | None = None
 ) -> str:
-    """Stable short hash of the basket's in-range (dates, values, kind), excluding any benchmark."""
+    """Stable short hash of the basket's in-range (dates, values, kind), excluding any benchmark.
+
+    Values of a series that cannot be held never reach a portfolio, so only its kind counts.
+    """
     h = hashlib.sha256()
     for t in sorted(set(tickers)):
-        h.update(f"{t}\0{kind_of(t, kinds)}\0".encode())
-        if t in prices.columns:
+        h.update(f"{t}\0{_full_kind(t, kinds)}\0".encode())
+        if t in prices.columns and is_investable(t, kinds):
             s = prices[t].dropna()
             if not s.empty:
                 if not s.index.is_monotonic_increasing:

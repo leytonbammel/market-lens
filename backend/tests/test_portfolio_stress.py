@@ -90,7 +90,7 @@ def test_portfolio_uses_common_dates_across_weekends():
 
 def test_portfolio_aligns_monthly_with_daily_series():
     months = pd.date_range("2020-01-01", periods=15, freq="MS")
-    out = portfolio({"A": walk(DAYS, 1), "FRED:M": walk(months, 2)}, [1, 1])
+    out = portfolio({"A": walk(DAYS, 1), "CSV:M": walk(months, 2)}, [1, 1])
     assert len(out["dates"]) == 15
 
 
@@ -105,7 +105,7 @@ def test_portfolio_names_the_asset_that_limits_its_history():
     assert portfolio({"OLD": old, "LATE": walk(DAYS[8:], 2)}, [1, 1])["limited_by"] == "LATE"
     # A month's label is its first day, before the daily series' first date.
     months = walk(pd.date_range("2020-01-01", periods=15, freq="MS"), 2)
-    assert portfolio({"OLD": old.iloc[3:], "FRED:M": months}, [1, 1])["limited_by"] is None
+    assert portfolio({"OLD": old.iloc[3:], "CSV:M": months}, [1, 1])["limited_by"] is None
 
 
 def test_portfolio_reports_the_frequency_it_was_reduced_to():
@@ -252,9 +252,9 @@ def test_stress_pair_with_little_overlap_is_null_alone():
 
 def test_stress_excludes_a_series_with_two_monthly_values():
     months = pd.date_range("2020-01-01", periods=2, freq="MS")
-    columns = {"SPY": walk(DAYS, 1), "A": walk(DAYS, 2), "FRED:M": walk(months, 3)}
-    assert stress(columns, ["A", "FRED:M"])["excluded"] == [
-        {"ticker": "FRED:M", "reason": "low_frequency"}
+    columns = {"SPY": walk(DAYS, 1), "A": walk(DAYS, 2), "CSV:M": walk(months, 3)}
+    assert stress(columns, ["A", "CSV:M"])["excluded"] == [
+        {"ticker": "CSV:M", "reason": "low_frequency"}
     ]
 
 

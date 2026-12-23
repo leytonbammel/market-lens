@@ -179,10 +179,14 @@ def test_ingest_fred_retries_on_5xx_and_bumps_version_on_ok(monkeypatch):
     async def ok_fetch(series_id, start, end):
         return sample
 
+    async def no_metadata(series_id):
+        return None
+
     upserted = []
     logged = []
     bumped = []
     monkeypatch.setattr(data_fetch_mod, "fetch_fred_series", ok_fetch)
+    monkeypatch.setattr(data_fetch_mod, "fetch_fred_metadata", no_metadata)
     monkeypatch.setattr(tasks_mod, "_upsert_rows", lambda rows: upserted.extend(rows))
     monkeypatch.setattr(tasks_mod, "_record_fetch_log", lambda *a: logged.append(a))
     monkeypatch.setattr(tasks_mod, "bump_ticker_version", lambda t: bumped.append(t))
@@ -242,7 +246,7 @@ def test_ingest_ticker_bumps_version_after_upsert(monkeypatch):
 
     out = tasks_mod.ingest_ticker.run("SPY", "2024-01-01", "2024-01-10")
     assert out == {"status": "ok", "ticker": "SPY", "rows": 1}
-    assert events == [("upsert", 1), ("log", "SPY"), ("bump", "SPY")]
+    assert events == [("upsert", 1), ("bump", "SPY"), ("log", "SPY")]
 
 
 # --- Cache correctness (versions + Yahoo search failure) ---

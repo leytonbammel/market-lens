@@ -45,7 +45,7 @@ async def get_correlation_matrix(
 ):
     ticker_list = parse_tickers(tickers)
     # Bump the version when the shape or the statistics (e.g. a ticker's kind) change.
-    cache_key = f"corr:v4:{version_key(ticker_list)}:{start}:{end}:{window}"
+    cache_key = f"corr:v5:{version_key(ticker_list)}:{start}:{end}:{window}"
 
     async def compute():
         result = await correlation.rolling_correlation_matrix(ticker_list, start, end, window)
@@ -62,7 +62,7 @@ async def get_lead_lag(
     max_lag: int = Query(10, ge=1, le=60),
 ):
     ticker_list = parse_tickers(tickers)
-    cache_key = f"leadlag:v3:{version_key(ticker_list)}:{start}:{end}:{max_lag}"
+    cache_key = f"leadlag:v4:{version_key(ticker_list)}:{start}:{end}:{max_lag}"
     return await cached(cache_key, lambda: correlation.lead_lag(ticker_list, start, end, max_lag))
 
 
@@ -74,7 +74,7 @@ async def get_diversification(
     window: int = Query(90, ge=10, le=365),
 ):
     ticker_list = parse_tickers(tickers)
-    cache_key = f"div:v2:{version_key(ticker_list)}:{start}:{end}:{window}"
+    cache_key = f"div:v3:{version_key(ticker_list)}:{start}:{end}:{window}"
     return await cached(
         cache_key, lambda: correlation.diversification(ticker_list, start, end, window)
     )
@@ -89,7 +89,7 @@ async def get_stress_correlations(
 ):
     ticker_list = parse_tickers(tickers)
     versions = version_key([*ticker_list, benchmark])
-    cache_key = f"stress:v4:{versions}:{start}:{end}"  # the last ticker is the benchmark
+    cache_key = f"stress:v5:{versions}:{start}:{end}"  # the last ticker is the benchmark
     return await cached(
         cache_key, lambda: correlation.stress_correlations(ticker_list, start, end, benchmark)
     )

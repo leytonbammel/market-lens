@@ -299,7 +299,7 @@ describe('weight presets', () => {
   it('says what the weights were fitted to, or why there are none', () => {
     expect(formatPresetBasis(preset)).toBe(
       'Minimum variance, fitted to 23 monthly returns, Jan 2024 to Dec 2025 (start limited by TLT). ' +
-        'Set to 0: FRED:DGS10 (not investable (rate, spread, or macro index)).'
+        'Set to 0: FRED:DGS10 (not investable (rate, spread, index, or economic level)).'
     )
     expect(formatPresetReason({ ...preset, reason: 'too_few_observations' })).toMatch(
       /Only 23 common monthly returns/

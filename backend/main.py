@@ -16,7 +16,7 @@ LOCAL_HOSTS = ("localhost", "127.0.0.1", "backend")
 # A name or IPv4 address, or "*." and a name for its subdomains.
 HOST_RE = re.compile(r"(?:\*\.)?[a-z0-9_-]+(?:\.[a-z0-9_-]+)*")
 # Nobody can register a name under these, so "*." may stand directly before them.
-PRIVATE_SUFFIXES = {"local", "lan", "internal", "home.arpa"}
+PRIVATE_SUFFIXES = {"local", "localhost", "lan", "internal", "home.arpa"}
 
 
 def _split(name: str, raw: str | None) -> list[str]:
