@@ -1,8 +1,8 @@
 # Progress
 
 ## Status
-Branch `improvements` (local, never pushed, not merged). Tasks 1-16 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23: 355 backend tests, 178 frontend tests, 6 Playwright E2E tests, build.
+Branch `improvements` (local, never pushed, not merged). Tasks 1-17 of `docs/ROADMAP.md` are done.
+Verified 2026-12-23: 356 backend tests, 182 frontend tests, 9 Playwright E2E tests, build.
 
 - [x] Task 1 statistics
 - [x] Task 2 ingestion/backend
@@ -44,15 +44,11 @@ Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 - A stress benchmark outside the basket has no chip; its status shows only in the heatmap card.
 - With monthly data, the portfolio's start notice can name the monthly series for a gap of about a month.
 - `ALLOWED_HOSTS` cannot hold IPv6 addresses (Starlette splits the Host header at the first colon).
-- Watchlists store tickers and names, not portfolio weights; loading one resets to equal weight.
-- After an outage of more than about 4 seconds nothing retries by itself (except on the browser's `online` event); "Retry all" recovers the chips and every card.
-- Zero-weight portfolio: the footer still says "Renormalised to 100%", and the all-zero weights are not kept in the link.
 - `/correlations/leadlag` is the slowest endpoint (about 1.1 s for 25 assets over 5Y when not cached), mostly in the per-lag correlations.
 - Ingestion takes about 1 s per ticker (2 worker processes), so 25 new assets need about 25 s.
-- At 768px the header wraps to four rows.
 
 ## Next steps
-1. Tasks 17-19 of the roadmap.
+1. Tasks 18-19 of the roadmap.
 
 - [x] Task 13 fresh-data skip
 - [x] Task 14 rate-kind CSV imports
@@ -61,6 +57,6 @@ Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 - [x] Exploratory QA: faster all-pairs statistics, search, outages, false "no data" messages while loading
 
 - [x] Task 16 review fixes
-- [ ] Task 17 small UX items
+- [x] Task 17 small UX items
 - [ ] Task 18 first-load speed
 - [ ] Task 19 portfolio benchmark and presets
