@@ -59,3 +59,8 @@ Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 
 - [x] Task 15 brief, header, smoke tests
 - [x] Exploratory QA: faster all-pairs statistics, search, outages, false "no data" messages while loading
+
+- [ ] Task 16 review fixes
+- [ ] Task 17 small UX items
+- [ ] Task 18 first-load speed
+- [ ] Task 19 portfolio benchmark and presets

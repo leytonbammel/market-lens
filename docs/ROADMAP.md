@@ -103,3 +103,22 @@ Upload form gets "Series type: Price / Rate or spread" (default price, pre-selec
 1. Header stays one row at 1440px (move secondary actions Watchlists/Import CSV/Copy link/?/theme into a compact group or "More" menu; keyboard accessible).
 2. "Summary" card at the top of Overview: 3-5 plain-English sentences built by a pure function from data already fetched (matrix, changes, stats, diversification): tightest pair, most negative pair, largest correlation change, best and worst total return in the range, effective bets. Descriptive past tense only, no advice; omit sentences whose data is missing; each asset pair is clickable. Vitest for the builder.
 3. Browser smoke test `frontend/e2e/smoke.spec.ts` (@playwright/test) that runs against `vite preview` with all `/api` calls mocked: empty state, apply a preset, each of the five views renders without console errors at 1440 and 390px. `npm run test:e2e`; add a CI job that installs chromium and runs it.
+
+## Wave 6
+
+### Task 16: Review fixes
+1. main.py ALLOWED_HOSTS: `*.` entries need >= 2 labels after it (except private suffixes local, lan, internal, home.arpa); document the public-suffix limit.
+2. stats.py `_low_frequency`: a 2-point series is low-frequency when the gap > 25 days (return None only for < 2). Test monthly-alone and monthly+daily over ~2 months; rerun align/stress tests.
+3. summary.ts: pass the selected date range; if a row starts/ends materially inside it, print actual dates. "latest N common observations"; omit the biggest-change sentence below |delta| 0.05.
+4. Portfolio: flag a daily series stale within the final low-frequency period; label period dates as periods when frequency != daily.
+5. AssetSearch queued Enter: auto-add only if not error and (exact ticker match or a non-FRED remote result).
+6. Stop load retry once the controller owns none of its tickers; canonicalTicker over portfolioWeights/tickerNames/focusPair/stressBenchmark in store merge; useMissingNames forgets failed lookups.
+
+### Task 17: Small UX items
+Watchlists save portfolio weights; all-zero weights footer and share link say so correctly; header must not wrap past two rows at 768px; after a backend outage keep retrying with capped backoff instead of requiring "Retry all"; yfinance tz cache: set a per-process writable location so the "Failed to create TzCache" message stops.
+
+### Task 18: First-load speed
+25 new assets take ~28s. Measure first (enqueue stagger, worker concurrency, provider latency), then fix. Do not remove Yahoo throttling without evidence about 429s; FRED must not wait on a Yahoo-only limit.
+
+### Task 19: Portfolio benchmark and weight presets
+Benchmark comparison (growth overlay, beta, tracking difference) and presets inverse-volatility and long-only minimum-variance beside "Equal weight", labelled as in-sample historical, not advice.
