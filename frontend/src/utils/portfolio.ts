@@ -572,10 +572,13 @@ export interface CalendarReturnRow {
   label: string
   portfolio: number | null
   benchmark: number | null
+  /** Over the benchmark's dates, so not always the gap between the two returns. */
   difference: number | null
   partial: boolean
   /** The dates between which the portfolio's return is measured. */
   span: string
+  /** The same for the benchmark's return and the difference. */
+  benchmarkSpan: string | null
 }
 
 /** Newest first; a period the benchmark does not cover has no benchmark value. */
@@ -584,19 +587,22 @@ export function buildCalendarReturnRows(
   period: CalendarPeriod
 ): CalendarReturnRow[] {
   const theirs = new Map(
-    (data.benchmark?.calendar_returns[period] ?? []).map((row) => [row.period, row.return])
+    (data.benchmark?.calendar_returns[period] ?? []).map((row) => [row.period, row])
   )
   return data.calendar_returns[period]
     .map((row) => {
-      const benchmark = theirs.get(row.period) ?? null
+      const other = theirs.get(row.period)
+      const benchmark = other?.return ?? null
+      const own = other?.portfolio_return ?? null
       return {
         period: row.period,
         label: period === 'monthly' ? formatPortfolioDate(row.period, 'monthly') : row.period,
         portfolio: row.return,
         benchmark,
-        difference: row.return === null || benchmark === null ? null : row.return - benchmark,
+        difference: own === null || benchmark === null ? null : own - benchmark,
         partial: row.partial,
         span: `${row.start} to ${row.end}`,
+        benchmarkSpan: other ? `${other.start} to ${other.end}` : null,
       }
     })
     .reverse()
@@ -622,7 +628,7 @@ export function formatHoldoutBasis(holdout: PresetHoldout): string {
     `${formatPortfolioDate(part.start, frequency)} to ${formatPortfolioDate(part.end, frequency)}`
   const left = excluded.map((item) => item.ticker).join(', ')
   return (
-    `Refitted to the first ${fit.observations} returns (${span(fit)}), then held for the next ${test.observations} (${span(test)}).` +
+    `Refitted to the first ${fit.observations} returns (${span(fit)}), then tested on the next ${test.observations} (${span(test)}), rebalanced to the same weights every period.` +
     (left ? ` Left out of both mixes, no price change before the split: ${left}.` : '')
   )
 }

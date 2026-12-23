@@ -44,7 +44,7 @@ async def get_portfolio(
     ticker_list, shares = _parse_weights(weights, tickers)
     share_key = ",".join(f"{w:.10g}" for w in shares)
     versions = version_key([*ticker_list, benchmark])  # the last ticker is the benchmark
-    cache_key = f"portfolio:v12:{versions}:{share_key}:{start}:{end}"
+    cache_key = f"portfolio:v13:{versions}:{share_key}:{start}:{end}"
     return await cached(
         cache_key, lambda: correlation.portfolio(ticker_list, shares, start, end, benchmark)
     )

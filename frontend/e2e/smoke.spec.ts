@@ -260,7 +260,7 @@ test.describe('MarketLens smoke suite', () => {
       '+1.0%',
       '+1.4',
     ])
-    await expect(card.getByText('A dash means SPY does not cover the same dates.')).toBeVisible()
+    await expect(card.getByText('A dash means SPY has no return for about the same dates.')).toBeVisible()
     await page.setViewportSize({ width: 390, height: 844 })
     const hidden = () =>
       card.locator('.table-scroll').evaluate((el) => el.scrollWidth - el.clientWidth)
@@ -269,6 +269,8 @@ test.describe('MarketLens smoke suite', () => {
     await expect(card.locator('tbody tr')).toHaveCount(1)
     await expect(card.locator('tbody tr td').first()).toHaveText('2025 partial')
     await expect(card.getByText('Portfolio and SPY, 1 year, newest first')).toBeVisible()
+    // SPY ends a month before the portfolio here.
+    await expect(card.getByText(/Diff compares both between SPY's dates/)).toBeVisible()
 
     await page.getByRole('button', { name: 'Drawdown', exact: true }).click()
     await expect(page.locator('.ml-plot-wrap--portfolio .legendtext')).toHaveText([

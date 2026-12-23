@@ -19,6 +19,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from pandas.tseries.holiday import AbstractHolidayCalendar, GoodFriday, USMemorialDay
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,8 @@ _FRED_PRICE_UNITS = re.compile(
 STRESS_ON_RISE_TICKERS = frozenset({"FRED:BAMLH0A0HYM2", "^VIX"})
 MIN_OBSERVATIONS = 10
 FREQUENCIES = {"W": "weekly", "M": "monthly", "Q": "quarterly", "Y": "yearly"}
+# The only US exchange holidays that can be the last weekday of a month.
+_MONTH_END_HOLIDAYS = [GoodFriday, USMemorialDay]
 LIMITED_BY_MIN_DAYS = 7  # smaller gaps are weekends and holidays, not a shorter history
 MIN_COINT_OBSERVATIONS = 30
 MAX_LEAD_LAG_ROWS = 25
@@ -933,11 +936,15 @@ def _calendar_returns(
     # Assets that trade at weekends have a value for the last day of every month.
     all_week = frequency is None and bool((levels.index.dayofweek >= 5).any())
 
-    def missing_days(last: pd.Timestamp, period_end: pd.Timestamp) -> int:
-        if all_week:
-            return max((period_end - last).days, 0)
+    def ends_early(last: pd.Timestamp, period_end: pd.Timestamp) -> bool:
+        if all_week or last >= period_end:
+            return last < period_end
+        # A holiday is no gap, but a range that ends before the period does is not complete.
+        # The calendar caches its dates without a lock, so each call has its own.
+        calendar = AbstractHolidayCalendar(rules=_MONTH_END_HOLIDAYS)
+        closed = calendar.holidays(last, period_end) if until >= period_end else []
         after = [(d + pd.Timedelta(days=1)).date() for d in (last, period_end)]
-        return max(int(np.busday_count(*after)), 0)
+        return np.busday_count(*after, holidays=[d.date() for d in closed]) > 0
 
     result: dict[str, list[dict[str, Any]]] = {"monthly": [], "yearly": []}
     for name, freq, label in (("monthly", "M", "%Y-%m"), ("yearly", "Y", "%Y")):
@@ -959,8 +966,7 @@ def _calendar_returns(
                 continue
             covered = min(_covered(last, frequency), max(until, last))
             if i == len(lasts) - 1:
-                # One missing trading day can be a holiday, but not when the range ends first.
-                early_end = missing_days(covered, last_day) > (1 if until >= last_day else 0)
+                early_end = bool(ends_early(covered, last_day))
             else:
                 early_end = (last_day - covered).days > LIMITED_BY_MIN_DAYS
             result[name].append(
@@ -1008,8 +1014,9 @@ def _compare_with_benchmark(
     the portfolio's line, and "index" starts at that line's value on the first of them.
     Tracking difference is the gap between the annualised returns, and tracking error the
     annualised volatility of the return gap per period. "drawdown" counts from the first common
-    date. "calendar_returns" keeps only the periods that cover the same days as the portfolio's
-    own (`calendar`). With no result, "reason" says why.
+    date. "calendar_returns" keeps the periods whose dates are within a week of the portfolio's
+    own (`calendar`); "portfolio_return" is the portfolio's return between the dates of the
+    benchmark's row, so the two can be compared. With no result, "reason" says why.
     """
     s, reason = _usable(prices, ticker, kinds)
     result: dict[str, Any] = {
@@ -1059,11 +1066,22 @@ def _compare_with_benchmark(
     if None not in (mine, theirs):
         result["tracking_difference"] = _num(mine - theirs, 6)
     drawdown = levels["benchmark"] / levels["benchmark"].cummax() - 1
-    theirs_by_period = _calendar_returns(
-        pd.Series(levels["benchmark"].to_numpy(), pd.DatetimeIndex(common["measured"])),
-        both[1] if both else None,
-        end,
+    # Both on the common dates, so their rows match one to one.
+    mine_by_period, theirs_by_period = (
+        _calendar_returns(
+            pd.Series(levels[c].to_numpy(), pd.DatetimeIndex(common["measured"])),
+            both[1] if both else None,
+            end,
+        )
+        for c in levels
     )
+    compared = {
+        name: [
+            {**row, "portfolio_return": own_row["return"]}
+            for row, own_row in zip(rows, mine_by_period[name], strict=True)
+        ]
+        for name, rows in theirs_by_period.items()
+    }
     joined = levels["benchmark"] / levels["benchmark"].iloc[0] * levels["portfolio"].iloc[0]
     return {
         **result,
@@ -1071,7 +1089,7 @@ def _compare_with_benchmark(
         "index": [_num(v * 100) for v in joined],
         "drawdown": [_num(v) for v in drawdown],
         "calendar_returns": {
-            name: _same_spans(rows, calendar[name]) for name, rows in theirs_by_period.items()
+            name: _same_spans(rows, calendar[name]) for name, rows in compared.items()
         },
         "ann_return": _num(theirs, 6),
         "portfolio_ann_return": _num(mine, 6),

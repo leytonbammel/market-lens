@@ -193,6 +193,11 @@ export interface CalendarReturn {
   partial: boolean
 }
 
+export interface BenchmarkCalendarReturn extends CalendarReturn {
+  /** The portfolio's return between the dates of this row. */
+  portfolio_return: number | null
+}
+
 export interface CalendarReturns {
   /** Empty for data slower than monthly. */
   monthly: CalendarReturn[]
@@ -208,8 +213,8 @@ export interface PortfolioBenchmark {
   index: (number | null)[]
   /** Counted from the first common date. */
   drawdown: (number | null)[]
-  /** Only periods that cover the same days as the portfolio's. */
-  calendar_returns: CalendarReturns
+  /** Only periods whose dates are within a week of the portfolio's. */
+  calendar_returns: { monthly: BenchmarkCalendarReturn[]; yearly: BenchmarkCalendarReturn[] }
   beta: number | null
   ann_return: number | null
   portfolio_ann_return: number | null

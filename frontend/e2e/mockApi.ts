@@ -43,6 +43,15 @@ export function sampleCalendarReturns(returns: number[]) {
   }
 }
 
+type SampleReturns = ReturnType<typeof sampleCalendarReturns>
+
+/** Benchmark rows with the portfolio's return between the same dates. */
+function withPortfolioReturns(theirs: SampleReturns, own: SampleReturns) {
+  const join = (key: keyof SampleReturns) =>
+    theirs[key].map((row, i) => ({ ...row, portfolio_return: own[key][i].return }))
+  return { monthly: join('monthly'), yearly: join('yearly') }
+}
+
 function isRateTicker(ticker: string): boolean {
   return ticker === 'FRED:DGS10' || ticker === 'FRED:T10Y2Y' || ticker === 'FRED:BAMLH0A0HYM2'
 }
@@ -374,7 +383,10 @@ export async function mockAllApiRoutes(page: Page) {
           dates: SAMPLE_DATES,
           index: [100, 101, 103, 102, 105, 108],
           drawdown: [0, 0, 0, -0.0097, 0, 0],
-          calendar_returns: sampleCalendarReturns([0.01, 0.0198, -0.0097, 0.0294]),
+          calendar_returns: withPortfolioReturns(
+            sampleCalendarReturns([0.01, 0.0198, -0.0097, 0.0294]),
+            sampleCalendarReturns([0.024, 0.0166, -0.0058, 0.0357])
+          ),
           beta: 0.62,
           ann_return: 0.121,
           portfolio_ann_return: 0.142,

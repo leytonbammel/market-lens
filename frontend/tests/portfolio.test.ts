@@ -397,7 +397,11 @@ describe('calendar returns', () => {
 
   it('joins the benchmark by period, newest first', () => {
     const benchmark = {
-      calendar_returns: { monthly: [row('2025-02', 0.01)], yearly: [] },
+      calendar_returns: {
+        // Ends earlier, where the portfolio had gained 2.5% and not yet 3%.
+        monthly: [{ ...row('2025-02', 0.01), end: '2025-02-21', portfolio_return: 0.025 }],
+        yearly: [],
+      },
     } as unknown as PortfolioBenchmark
     const data = {
       calendar_returns: {
@@ -408,11 +412,14 @@ describe('calendar returns', () => {
     }
     const [feb, jan] = buildCalendarReturnRows(data, 'monthly')
     expect(feb).toMatchObject({ label: 'Feb 2025', portfolio: 0.03, benchmark: 0.01 })
-    expect(feb.difference).toBeCloseTo(0.02)
+    expect(feb.difference).toBeCloseTo(0.015)
+    expect(feb.span).toBe('2025-02-01 to 2025-02-28')
+    expect(feb.benchmarkSpan).toBe('2025-02-01 to 2025-02-21')
     expect(jan).toMatchObject({
       label: 'Jan 2025',
       benchmark: null,
       difference: null,
+      benchmarkSpan: null,
       partial: true,
       span: '2025-01-01 to 2025-01-28',
     })
@@ -441,7 +448,7 @@ describe('holdout check', () => {
 
   it('names both spans and the assets left out', () => {
     expect(formatHoldoutBasis(holdout)).toBe(
-      'Refitted to the first 42 returns (Jan 2020 to Jul 2023), then held for the next 18 (Aug 2023 to Jan 2025).' +
+      'Refitted to the first 42 returns (Jan 2020 to Jul 2023), then tested on the next 18 (Aug 2023 to Jan 2025), rebalanced to the same weights every period.' +
         ' Left out of both mixes, no price change before the split: NEW.'
     )
   })

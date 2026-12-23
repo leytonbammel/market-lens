@@ -190,14 +190,24 @@ def test_only_incomplete_periods_are_marked_partial():
         ("2021-05-28", date(2021, 5, 28), True),  # the range ends before the month does
         ("2021-05-26", date(2021, 6, 30), True),
         ("2021-04-30", date(2021, 4, 30), False),
+        ("2021-05-28", date(2021, 5, 31), False),
+        ("2024-03-28", date(2024, 3, 31), False),  # Good Friday
+        ("2021-06-29", date(2021, 6, 30), True),  # the 30th was a trading day
+        ("2021-06-29", date(2021, 7, 2), True),
     ],
 )
 def test_a_holiday_at_the_month_end_does_not_make_it_partial(last, end, partial):
-    days = pd.bdate_range("2021-01-29", last)
+    days = pd.bdate_range(pd.bdate_range(end=f"{last[:4]}-01-31", periods=1)[0], last)
     rows = run({"A": walk(days, 1)}, {"A": 1}, end=end)["calendar_returns"]["monthly"]
     assert rows[-1]["period"] == last[:7] and rows[-1]["partial"] is partial
     # January holds only the base value, so it has no return and February is complete.
-    assert rows[0]["period"] == "2021-02" and not rows[0]["partial"]
+    assert rows[0]["period"] == f"{last[:4]}-02" and not rows[0]["partial"]
+
+
+def test_an_asset_that_trades_every_day_gets_no_holiday():
+    days = pd.date_range("2021-01-31", "2021-05-30")
+    rows = run({"BTC-USD": walk(days, 1)}, {"BTC-USD": 1}, end=date(2021, 6, 30))
+    assert rows["calendar_returns"]["monthly"][-1]["partial"] is True
 
 
 def test_a_missing_month_is_not_hidden_in_the_next_one():
@@ -260,6 +270,38 @@ def test_crypto_months_are_compared_with_the_benchmarks_last_trading_day():
     assert theirs["2020-05"]["return"] == pytest.approx(
         spy["2020-05-29"] / spy["2020-04-30"] - 1, abs=1e-6
     )
+
+
+    btc = walk(every_day, 1)
+    assert theirs["2020-05"]["portfolio_return"] == pytest.approx(
+        btc["2020-05-29"] / btc["2020-04-30"] - 1, abs=1e-6
+    )
+
+
+@pytest.mark.parametrize("last", ["2020-07-31", "2020-05-29"])
+def test_a_benchmark_without_the_last_sessions_is_compared_over_its_own_dates(last):
+    a = walk(pd.bdate_range("2020-01-31", last), 1)
+    a["2020-05-26":] *= 1.13  # a jump the benchmark has no values for
+    spy = a.drop(a["2020-05-25":"2020-05-29"].index)
+    out = run({"A": a, "SPY": spy}, {"A": 1}, end=date.fromisoformat(last))
+    theirs = by_period(out["benchmark"]["calendar_returns"]["monthly"])
+    assert theirs["2020-05"]["end"] == "2020-05-22"
+    assert by_period(out["calendar_returns"]["monthly"])["2020-05"]["end"] == "2020-05-29"
+    rows = [r for name in ("monthly", "yearly") for r in out["benchmark"]["calendar_returns"][name]]
+    assert rows
+    for row in rows:
+        assert row["portfolio_return"] == pytest.approx(row["return"], abs=2e-6)
+        want = a[row["end"]] / a[row["start"]] - 1
+        assert row["portfolio_return"] == pytest.approx(want, abs=2e-6)
+
+
+def test_a_weekly_benchmark_is_compared_with_the_sampled_portfolio():
+    a = walk(pd.bdate_range("2020-01-03", "2020-12-31"), 1)
+    out = run({"A": a, "SPY": a.resample("W-FRI").last().iloc[:-1]}, {"A": 1})
+    rows = out["benchmark"]["calendar_returns"]["monthly"]
+    assert len(rows) > 5
+    for row in rows:
+        assert row["portfolio_return"] == pytest.approx(row["return"], abs=2e-6)
 
 
 def test_no_result_has_no_calendar_returns():

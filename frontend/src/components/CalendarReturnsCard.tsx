@@ -28,6 +28,7 @@ export default function CalendarReturnsCard({
   const noun = shown === 'monthly' ? 'month' : 'year'
   const count = rows.length > 0 ? `, ${rows.length} ${noun}${rows.length === 1 ? '' : 's'}` : ''
   const hasGap = benchmark !== null && rows.some((row) => row.benchmark === null)
+  const hasOtherDates = rows.some((row) => row.benchmarkSpan && row.benchmarkSpan !== row.span)
 
   return (
     <Card
@@ -74,7 +75,7 @@ export default function CalendarReturnsCard({
                   <th scope="col" className="is-num">
                     {benchmark}
                   </th>
-                  <th scope="col" className="is-num" title="Portfolio minus benchmark, in percentage points">
+                  <th scope="col" className="is-num" title="Portfolio minus benchmark between the benchmark's dates, in percentage points">
                     Diff (pp)
                   </th>
                 </>
@@ -91,10 +92,10 @@ export default function CalendarReturnsCard({
                 <td className={numberClass(row.portfolio)}>{formatSignedPercent(row.portfolio)}</td>
                 {benchmark && (
                   <>
-                    <td className={numberClass(row.benchmark)}>
+                    <td className={numberClass(row.benchmark)} title={row.benchmarkSpan ?? undefined}>
                       {formatSignedPercent(row.benchmark)}
                     </td>
-                    <td className={numberClass(row.difference)}>
+                    <td className={numberClass(row.difference)} title={row.benchmarkSpan ?? undefined}>
                       {row.difference === null ? '—' : formatSigned(row.difference * 100, 1)}
                     </td>
                   </>
@@ -107,7 +108,10 @@ export default function CalendarReturnsCard({
       <p className="table-footnote">
         Each return runs from the last value of the previous {noun} to the last value of this one. Partial: the data covers only part of it.
         {data?.frequency === 'weekly' ? ' With weekly data, a period ends with its last week.' : ''}
-        {hasGap ? ` A dash means ${benchmark} does not cover the same dates.` : ''}
+        {hasGap ? ` A dash means ${benchmark} has no return for about the same dates.` : ''}
+        {hasOtherDates
+          ? ` In some rows ${benchmark} starts or ends on other dates than the portfolio. Diff compares both between ${benchmark}'s dates, so it can differ from the gap between the columns.`
+          : ''}
       </p>
     </Card>
   )
