@@ -85,3 +85,14 @@ Portfolio view (weight inputs, equal-weight button, value/drawdown chart, risk-c
 
 ### Task 12: Import your own series (CSV)
 `POST /assets/upload` (multipart, <=1 MB, <=10000 rows, columns date,value; name `^[A-Za-z0-9_\-]{1,16}$`), stored as ticker `CSV:<name>`, never fetched from providers and skipped by the daily refresh; strict parsing with row-level error messages; `DELETE /assets/upload/{name}` removes only CSV: rows. UI: upload dialog with preview. Untrusted input: validate everything server-side.
+
+## Wave 4
+
+### Task 13: Fresh-data skip and lean refresh
+- New table `fetch_log(ticker PK, start date, end date, fetched_at timestamptz, last_requested_at timestamptz)`, written by the worker after a successful upsert (status ok only; never for errors or no_data). Never infer coverage from stored rows.
+- `POST /assets/load` accepts `force: bool=false`. A ticker is skipped when fetched_at is < 12h old AND the logged range covers the requested [start, end] (end >= today counts as covered if fetched today). Response: skipped tickers go in `{"jobs": [...], "fresh": [ticker]}`; UI marks them ok immediately. Retry buttons send force=true. When stale, refetch the full requested range (union with logged range).
+- `last_requested_at` is updated on every load request; the daily refresh only refetches tickers requested in the last 30 days (range = logged range extended to today).
+- CSV: tickers unaffected. Tests with the DB mocked like the existing ingestion tests; verify live: reload page => no provider fetches in worker logs.
+
+### Task 14: Rate-kind CSV imports
+Upload form gets "Series type: Price / Rate or spread" (default price, pre-select rate if any value <= 0). Stored with the series (column `kind` on the upload table, added idempotently for existing databases); every consumer of kind must honour it (first differences, no base-100, excluded from portfolio/performance like other rates). Bump cache versions on upload as now.

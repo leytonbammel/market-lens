@@ -48,3 +48,6 @@ Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 ## Next steps
 1. Skip re-ingestion when a ticker was fetched recently for the range (store fetch time + requested range; Retry bypasses; full refetch when stale). Limit daily refresh to recently used tickers.
 2. Let CSV imports be marked price or rate.
+
+- [ ] Task 13 fresh-data skip
+- [ ] Task 14 rate-kind CSV imports
