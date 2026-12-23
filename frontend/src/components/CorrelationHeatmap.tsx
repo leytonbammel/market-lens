@@ -26,6 +26,11 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
   const windowDays = useMarketStore((s) => s.window)
   const focusPair = useMarketStore((s) => s.focusPair)
   const setFocusPair = useMarketStore((s) => s.setFocusPair)
+  const selectPair = useMarketStore((s) => s.selectPair)
+  const clustered = useMarketStore((s) => s.heatmapClustered)
+  const setClustered = useMarketStore((s) => s.setHeatmapClustered)
+  const viewMode = useMarketStore((s) => s.heatmapViewMode)
+  const setViewMode = useMarketStore((s) => s.setHeatmapViewMode)
   const dateRange = useResolvedDateRange()
   const tokens = useChartTokens()
 
@@ -36,8 +41,6 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
     windowDays
   )
 
-  const [clustered, setClustered] = useState(true)
-  const [viewMode, setViewMode] = useState<HeatmapViewMode>('corr')
   const [isExportingPng, setIsExportingPng] = useState(false)
   const [pngError, setPngError] = useState<string | null>(null)
   const [cursor, setCursor] = useState<HeatmapCellCoord | null>(null)
@@ -317,7 +320,7 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
       const a = orderedTickers[cursor.row]
       const b = orderedTickers[cursor.col]
       if (a && b && a !== b) {
-        setFocusPair({ a, b })
+        selectPair({ a, b })
       }
     }
   }
@@ -503,7 +506,7 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
               typeof pt.y === 'string' &&
               pt.x !== pt.y
             ) {
-              setFocusPair({ a: pt.y, b: pt.x })
+              selectPair({ a: pt.y, b: pt.x })
             }
           }}
         />
@@ -516,53 +519,66 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
       <div className="heatmap-footer">
         <span>Click any cell or focus matrix and use arrow keys + Enter.</span>
         <div className="pair-picker">
-          <label htmlFor={selectAId} className="control-label">
-            Pair A
-          </label>
-          <select
-            id={selectAId}
-            className="select-input"
-            value={focusPair?.a ?? ''}
-            onChange={(e) => {
-              const nextA = e.target.value
-              const fallbackB =
-                focusPair?.b && focusPair.b !== nextA
-                  ? focusPair.b
-                  : orderedTickers.find((t) => t !== nextA) ?? ''
-              handleSelectPairDropdown(nextA, fallbackB)
-            }}
-          >
-            <option value="">Select…</option>
-            {orderedTickers.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
+          <span className="pair-field">
+            <label htmlFor={selectAId} className="control-label">
+              Pair A
+            </label>
+            <select
+              id={selectAId}
+              className="select-input"
+              value={focusPair?.a ?? ''}
+              onChange={(e) => {
+                const nextA = e.target.value
+                const fallbackB =
+                  focusPair?.b && focusPair.b !== nextA
+                    ? focusPair.b
+                    : orderedTickers.find((t) => t !== nextA) ?? ''
+                handleSelectPairDropdown(nextA, fallbackB)
+              }}
+            >
+              <option value="">Select…</option>
+              {orderedTickers.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </span>
 
-          <label htmlFor={selectBId} className="control-label">
-            Pair B
-          </label>
-          <select
-            id={selectBId}
-            className="select-input"
-            value={focusPair?.b ?? ''}
-            onChange={(e) => {
-              const nextB = e.target.value
-              const fallbackA =
-                focusPair?.a && focusPair.a !== nextB
-                  ? focusPair.a
-                  : orderedTickers.find((t) => t !== nextB) ?? ''
-              handleSelectPairDropdown(fallbackA, nextB)
-            }}
+          <span className="pair-field">
+            <label htmlFor={selectBId} className="control-label">
+              Pair B
+            </label>
+            <select
+              id={selectBId}
+              className="select-input"
+              value={focusPair?.b ?? ''}
+              onChange={(e) => {
+                const nextB = e.target.value
+                const fallbackA =
+                  focusPair?.a && focusPair.a !== nextB
+                    ? focusPair.a
+                    : orderedTickers.find((t) => t !== nextB) ?? ''
+                handleSelectPairDropdown(fallbackA, nextB)
+              }}
+            >
+              <option value="">Select…</option>
+              {orderedTickers.map((t) => (
+                <option key={t} value={t} disabled={t === focusPair?.a}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </span>
+
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!focusPair}
+            onClick={() => focusPair && selectPair(focusPair)}
           >
-            <option value="">Select…</option>
-            {orderedTickers.map((t) => (
-              <option key={t} value={t} disabled={t === focusPair?.a}>
-                {t}
-              </option>
-            ))}
-          </select>
+            Open pair
+          </button>
         </div>
       </div>
     </Card>

@@ -28,7 +28,7 @@ export default function InsightsCard() {
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
   const windowDays = useMarketStore((s) => s.window)
   const focusPair = useMarketStore((s) => s.focusPair)
-  const setFocusPair = useMarketStore((s) => s.setFocusPair)
+  const selectPair = useMarketStore((s) => s.selectPair)
   const dateRange = useResolvedDateRange()
 
   const { data, isLoading, isPlaceholderData, isError, error, refetch } = useCorrelationMatrix(
@@ -63,7 +63,7 @@ export default function InsightsCard() {
 
   const selectInsight = (insight: PairInsight | null) => {
     if (!insight) return
-    setFocusPair({ a: insight.a, b: insight.b })
+    selectPair({ a: insight.a, b: insight.b })
   }
 
   const cards: Array<{

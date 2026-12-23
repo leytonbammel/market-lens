@@ -812,6 +812,7 @@ button {
 
 .view-tabpanel {
   outline-offset: 4px;
+  scroll-margin-top: calc(var(--header-height, 49px) + 52px);
 }
 
 /* ── Main Responsive Grid ────────────────────────────────────────────── */
@@ -2130,6 +2131,10 @@ dialog.command-palette {
 
   .view-tabs-bar {
     top: 0;
+  }
+
+  .view-tabpanel {
+    scroll-margin-top: 48px;
   }
 
   .view-tabs-inner {

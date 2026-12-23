@@ -45,9 +45,25 @@ export default function Dashboard() {
   const appShellRef = useRef<HTMLDivElement>(null)
   const headerRef = useRef<HTMLElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
+  const tabpanelRef = useRef<HTMLDivElement>(null)
+  const prevViewRef = useRef(activeView)
   const [copyFeedback, setCopyFeedback] = useState<'idle' | 'copied' | 'error'>('idle')
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+
+  // After a selection-triggered view switch (e.g. clicking a heatmap cell, insight tile,
+  // or scanner row), the originating control unmounts and focus drops to document.body.
+  // Move focus cleanly onto the active tabpanel so keyboard users stay oriented.
+  useEffect(() => {
+    const prevView = prevViewRef.current
+    prevViewRef.current = activeView
+    if (prevView === activeView) return
+    const activeEl = document.activeElement
+    if (!activeEl || activeEl === document.body || !activeEl.isConnected) {
+      window.scrollTo({ top: 0 })
+      tabpanelRef.current?.focus({ preventScroll: true })
+    }
+  }, [activeView])
 
   // Keep sticky tab bar docked cleanly below the sticky header regardless of header wrap height.
   useEffect(() => {
@@ -353,6 +369,7 @@ export default function Dashboard() {
           <EmptyState />
         ) : (
           <div
+            ref={tabpanelRef}
             id={`view-panel-${activeView}`}
             role="tabpanel"
             aria-labelledby={`view-tab-${activeView}`}

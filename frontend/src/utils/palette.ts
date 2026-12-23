@@ -386,19 +386,28 @@ export function filterPaletteItems(
   return scored.map((entry) => entry.item)
 }
 
-export function groupPaletteItems(items: readonly PaletteItem[]): PaletteSection[] {
+export function groupPaletteItems(
+  items: readonly PaletteItem[],
+  query = ''
+): PaletteSection[] {
   const byGroup = new Map<PaletteGroup, PaletteItem[]>()
+  const seenOrder: PaletteGroup[] = []
+
   for (const item of items) {
     const list = byGroup.get(item.group)
     if (list) {
       list.push(item)
     } else {
       byGroup.set(item.group, [item])
+      seenOrder.push(item.group)
     }
   }
 
+  // With a query, items are already score-sorted, so first appearance reflects the best item score.
+  const groupOrder = query.trim() ? seenOrder : PALETTE_GROUP_ORDER
+
   const sections: PaletteSection[] = []
-  for (const group of PALETTE_GROUP_ORDER) {
+  for (const group of groupOrder) {
     const groupItems = byGroup.get(group)
     if (groupItems && groupItems.length > 0) {
       sections.push({

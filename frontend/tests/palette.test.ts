@@ -134,8 +134,8 @@ describe('command palette utilities', () => {
     expect(googleHits.some((i) => i.id === 'asset:GOOGL')).toBe(true)
   })
 
-  it('groups filtered items in canonical section order', () => {
-    const sections = groupPaletteItems(filterPaletteItems(baseItems, ''))
+  it('groups filtered items in canonical section order when query is empty', () => {
+    const sections = groupPaletteItems(filterPaletteItems(baseItems, ''), '')
     expect(sections.map((s) => s.group)).toEqual([
       'view',
       'action',
@@ -143,5 +143,29 @@ describe('command palette utilities', () => {
       'watchlist',
       'asset',
     ])
+  })
+
+  it('orders sections by best item score when a query is present so exact ticker Add beats presets/watchlists', () => {
+    const spyFiltered = filterPaletteItems(baseItems, 'SPY')
+    const spySections = groupPaletteItems(spyFiltered, 'SPY')
+    expect(spySections[0]?.group).toBe('asset')
+    expect(spySections[0]?.items[0]?.id).toBe('asset:SPY')
+    expect(spySections.some((s) => s.group === 'preset')).toBe(true)
+    expect(spySections.some((s) => s.group === 'watchlist')).toBe(true)
+
+    const mergedWithAapl = mergeRemoteAssetItems(
+      baseItems,
+      [{ ticker: 'AAPL', name: 'Apple Inc.', type: 'stock' }],
+      ['SPY', 'GLD'],
+      false,
+      'AAPL'
+    )
+    const aaplSections = groupPaletteItems(filterPaletteItems(mergedWithAapl, 'AAPL'), 'AAPL')
+    expect(aaplSections[0]?.group).toBe('asset')
+    expect(aaplSections[0]?.items[0]?.id).toBe('asset:AAPL')
+
+    const presetSections = groupPaletteItems(filterPaletteItems(baseItems, 'crypto'), 'crypto')
+    expect(presetSections[0]?.group).toBe('preset')
+    expect(presetSections[0]?.items[0]?.id).toBe('preset:crypto')
   })
 })

@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react'
-import { useCorrelationMatrix, usePairChart } from '../api/marketApi.ts'
+import { usePairChart } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import { isSingleAxisPair, shouldHideWeekends } from '../utils/pairChart.ts'
@@ -8,9 +8,6 @@ import Plot from './Plot.tsx'
 
 export default function PairChart() {
   const focusPair = useMarketStore((s) => s.focusPair)
-  const swapFocusPair = useMarketStore((s) => s.swapFocusPair)
-  const selectedTickers = useMarketStore((s) => s.selectedTickers)
-  const windowDays = useMarketStore((s) => s.window)
   const dateRange = useResolvedDateRange()
   const tokens = useChartTokens()
 
@@ -19,16 +16,6 @@ export default function PairChart() {
     focusPair?.b ?? null,
     dateRange.start,
     dateRange.end
-  )
-
-  // Subscribe to cached matrix correlation when already fetched, without triggering
-  // a network request when the Overview view is inactive.
-  const { data: matrixData } = useCorrelationMatrix(
-    selectedTickers,
-    dateRange.start,
-    dateRange.end,
-    windowDays,
-    false
   )
 
   const singleAxis = data ? isSingleAxisPair(data.a_kind, data.b_kind) : true
@@ -158,8 +145,7 @@ export default function PairChart() {
     }
   }, [focusPair, data, singleAxis, tokens])
 
-  const corr = focusPair ? matrixData?.matrix?.[focusPair.a]?.[focusPair.b] : null
-  const obs = focusPair ? matrixData?.observations?.[focusPair.a]?.[focusPair.b] : null
+  const obs = data?.dates.length ?? 0
 
   let status: 'ready' | 'loading' | 'empty' | 'error' = 'ready'
   let emptyMessage = 'Choose Asset A and Asset B above, or select a pair from the Correlation Matrix or Scanner.'
@@ -185,23 +171,8 @@ export default function PairChart() {
       title={focusPair ? `Pair Series: ${focusPair.a} vs ${focusPair.b}` : 'Pair Series'}
       subtitle={subtitle}
       actions={
-        focusPair ? (
-          <>
-            {corr !== null && corr !== undefined ? (
-              <span className="pair-badge">
-                ρ = {corr.toFixed(3)}
-                {obs ? ` · n=${obs}` : ''}
-              </span>
-            ) : null}
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={swapFocusPair}
-              aria-label={`Swap ${focusPair.a} and ${focusPair.b}`}
-            >
-              Swap A/B
-            </button>
-          </>
+        status === 'ready' && obs > 0 ? (
+          <span className="pair-badge">n = {obs}</span>
         ) : null
       }
       status={status}

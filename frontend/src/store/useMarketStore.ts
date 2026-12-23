@@ -8,6 +8,7 @@ import {
   resolvePresetRange,
   todayIso,
 } from '../utils/dates.ts'
+import type { HeatmapViewMode } from '../utils/heatmap.ts'
 import { getKnownTickerName, MAX_TICKERS, PresetAsset, sanitizeTickers, TICKER_RE } from '../utils/presets.ts'
 import { FocusPair, parseUrlState } from '../utils/urlState.ts'
 import { DashboardView, DEFAULT_VIEW, isDashboardView } from '../utils/views.ts'
@@ -28,6 +29,11 @@ interface PersistedSlice {
 }
 
 export interface MarketStore extends PersistedSlice {
+  heatmapClustered: boolean
+  heatmapViewMode: HeatmapViewMode
+  scannerMaxLag: number
+  scannerShowNonSignificant: boolean
+
   addTicker: (ticker: string, name?: string) => void
   removeTicker: (ticker: string) => void
   replaceTickers: (assets: PresetAsset[]) => void
@@ -39,10 +45,16 @@ export interface MarketStore extends PersistedSlice {
   setWindow: (window: number) => void
 
   setFocusPair: (pair: FocusPair | null) => void
+  selectPair: (pair: FocusPair) => void
   swapFocusPair: () => void
 
   setActiveView: (view: DashboardView) => void
   setThemeMode: (mode: ThemeMode) => void
+
+  setHeatmapClustered: (clustered: boolean) => void
+  setHeatmapViewMode: (mode: HeatmapViewMode) => void
+  setScannerMaxLag: (maxLag: number) => void
+  setScannerShowNonSignificant: (show: boolean) => void
 }
 
 const STORAGE_KEY = 'marketlens-state-v1'
@@ -105,6 +117,10 @@ export const useMarketStore = create<MarketStore>()(
   persist(
     (set) => ({
       ...initialPersisted,
+      heatmapClustered: true,
+      heatmapViewMode: 'corr',
+      scannerMaxLag: 10,
+      scannerShowNonSignificant: false,
 
       addTicker: (ticker, name) =>
         set((state) => {
@@ -173,11 +189,19 @@ export const useMarketStore = create<MarketStore>()(
 
       setWindow: (window) => set({ window }),
 
-      // A card may still show the previous basket while the new one loads.
-      // Selecting a valid pair anywhere switches focus to the Pair view.
+      // Sets the active pair without changing the current view.
       setFocusPair: (focusPair) =>
         set((state) => {
           if (focusPair === null) return { focusPair: null }
+          if (focusPair.a === focusPair.b || !isPairSelected(focusPair, state.selectedTickers)) {
+            return state
+          }
+          return { focusPair }
+        }),
+
+      // Selects a pair and switches focus to the Pair view.
+      selectPair: (focusPair) =>
+        set((state) => {
           if (focusPair.a === focusPair.b || !isPairSelected(focusPair, state.selectedTickers)) {
             return state
           }
@@ -194,6 +218,12 @@ export const useMarketStore = create<MarketStore>()(
       setActiveView: (activeView) => set({ activeView }),
 
       setThemeMode: (themeMode) => set({ themeMode }),
+
+      setHeatmapClustered: (heatmapClustered) => set({ heatmapClustered }),
+      setHeatmapViewMode: (heatmapViewMode) => set({ heatmapViewMode }),
+      setScannerMaxLag: (scannerMaxLag) => set({ scannerMaxLag }),
+      setScannerShowNonSignificant: (scannerShowNonSignificant) =>
+        set({ scannerShowNonSignificant }),
     }),
     {
       name: STORAGE_KEY,

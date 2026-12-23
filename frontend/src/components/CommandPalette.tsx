@@ -99,13 +99,17 @@ export default function CommandPalette({
     [allItems, query]
   )
 
-  const sections = useMemo(() => groupPaletteItems(filteredItems), [filteredItems])
+  const sections = useMemo(
+    () => groupPaletteItems(filteredItems, query),
+    [filteredItems, query]
+  )
 
   // Flatten items in rendered section order so arrow keys match visual order
   const orderedItems = useMemo(
     () => sections.flatMap((section) => section.items),
     [sections]
   )
+  const topItemId = orderedItems[0]?.id ?? null
 
   // Open / close native dialog and manage focus
   useEffect(() => {
@@ -133,14 +137,10 @@ export default function CommandPalette({
     }
   }, [open, reloadWatchlists])
 
-  // Reset or clamp activeIndex when visible items change
+  // Default-select the top-scored item when query or top match changes (e.g. remote search settles)
   useEffect(() => {
-    setActiveIndex((prev) => {
-      if (orderedItems.length === 0) return -1
-      if (prev < 0 || prev >= orderedItems.length) return 0
-      return prev
-    })
-  }, [orderedItems.length, query])
+    setActiveIndex(orderedItems.length > 0 ? 0 : -1)
+  }, [query, topItemId, orderedItems.length])
 
   // Keep active option visible in the scroll area
   useEffect(() => {

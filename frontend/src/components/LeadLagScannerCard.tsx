@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useMemo } from 'react'
 import { useLeadLag } from '../api/marketApi.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import {
@@ -18,11 +18,12 @@ function formatSignedCorr(value: number): string {
 export default function LeadLagScannerCard() {
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
   const focusPair = useMarketStore((s) => s.focusPair)
-  const setFocusPair = useMarketStore((s) => s.setFocusPair)
+  const selectPair = useMarketStore((s) => s.selectPair)
+  const maxLag = useMarketStore((s) => s.scannerMaxLag)
+  const setMaxLag = useMarketStore((s) => s.setScannerMaxLag)
+  const showNonSignificant = useMarketStore((s) => s.scannerShowNonSignificant)
+  const setShowNonSignificant = useMarketStore((s) => s.setScannerShowNonSignificant)
   const dateRange = useResolvedDateRange()
-
-  const [maxLag, setMaxLag] = useState<number>(10)
-  const [showNonSignificant, setShowNonSignificant] = useState(false)
 
   const { data, isLoading, isPlaceholderData, isError, error, refetch } = useLeadLag(
     selectedTickers,
@@ -161,7 +162,7 @@ export default function LeadLagScannerCard() {
                   <tr
                     key={`${row.leader}-${row.follower}-${row.lag}`}
                     className={selected ? 'scanner-row is-selected' : 'scanner-row'}
-                    onClick={() => setFocusPair({ a: row.leader, b: row.follower })}
+                    onClick={() => selectPair({ a: row.leader, b: row.follower })}
                   >
                     <td>
                       <button
@@ -171,7 +172,7 @@ export default function LeadLagScannerCard() {
                         aria-label={`Select pair ${row.leader} leading ${row.follower} at lag ${formatLagObs(row.lag)}, correlation ${formatSignedCorr(row.corr)}`}
                         onClick={(e) => {
                           e.stopPropagation()
-                          setFocusPair({ a: row.leader, b: row.follower })
+                          selectPair({ a: row.leader, b: row.follower })
                         }}
                       >
                         <span>{row.leader}</span>
