@@ -35,6 +35,17 @@ def test_parses_sorts_and_summarises():
     assert parse_csv(b'"date","value"\n"2024-01-02","1"\n2024-01-03,.5').rows[1][1] == 0.5
 
 
+def test_warns_about_extreme_steps():
+    def warnings(*values):
+        rows = "".join(f"2024-01-{i + 1:02},{v}\n" for i, v in enumerate(values))
+        return " ".join(parse_csv(f"date,value\n{rows}".encode()).warnings)
+
+    assert "10 times" not in warnings(1, 10, 1, -500, 3)
+    text = warnings(100, 101, 10150, 102)
+    assert "2 steps" in text and "2024-01-02" in text and "2024-01-03" in text
+    assert "1 step " in warnings(100, 2)
+
+
 @pytest.mark.parametrize(
     "data, text",
     [

@@ -1,6 +1,9 @@
-import os
 import json
+import logging
+import os
 import redis as redis_lib
+
+logger = logging.getLogger(__name__)
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 _client: redis_lib.Redis | None = None
@@ -41,7 +44,12 @@ def bump_ticker_version(ticker: str) -> int | None:
     try:
         r = get_redis()
         return int(r.incr(f"ver:{ticker}"))
-    except Exception:
+    except Exception as exc:  # its message may hold the Redis URL and password
+        logger.warning(
+            "Cache version of %s not bumped (%s): cached results may be stale for an hour.",
+            ticker,
+            type(exc).__name__,
+        )
         return None
 
 

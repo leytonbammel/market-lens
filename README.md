@@ -56,9 +56,22 @@ To run the production stack (static Vite build served by nginx with `/api` proxy
 docker compose -f docker-compose.prod.yml up -d --build
 ```
 
-By default nginx listens on port `80` (override with `FRONTEND_PORT=8080`). Set `CORS_ORIGINS` in `.env` to your public origin if calling the API directly from another origin.
+By default nginx listens on port `80` (override with `FRONTEND_PORT=8080`). Set `CORS_ORIGINS` in `.env` to your public origin if calling the API directly from another origin (`*` is ignored). Like the development stack, it is reachable from this computer only until you follow the next section.
 
 > **Note**: `docker-compose.prod.yml` uses its own Compose project name (`market-lens-prod`) and isolated `pgdata` volume, so it starts with an empty database. Load assets from the UI or seed synthetic demo data with `docker compose -f docker-compose.prod.yml exec backend python seed_demo.py`.
+
+### Access from other computers
+
+Both stacks publish their ports on `127.0.0.1`, and the API refuses requests whose `Host` header it does not know, which blocks DNS rebinding attacks from websites. **There is no login**, so anyone who can open the app can also load data and change imported series. To allow a network you trust, set these in `.env` and run `up -d` again:
+
+```bash
+BIND_ADDRESS=0.0.0.0                     # publish the web app on every interface
+ALLOWED_HOSTS=192.168.1.20,lens.example  # names or addresses typed in the browser, without ports
+```
+
+- The production nginx passes the browser's host on to the API, so `ALLOWED_HOSTS` must contain it. Otherwise the page loads but every request fails with `400 Invalid host header`.
+- The development server checks hosts itself: IP addresses work with `BIND_ADDRESS` alone, other names also need Vite's `server.allowedHosts`.
+- The database, Redis and the development API port stay on `127.0.0.1`. Behind a reverse proxy on the same computer, leave `BIND_ADDRESS` alone and set only `ALLOWED_HOSTS`.
 
 ### 3. Load data (live or synthetic demo)
 

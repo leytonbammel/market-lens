@@ -15,6 +15,7 @@ EARLIEST = date(1900, 1, 1)
 MAX_MAGNITUDE = 1e15
 MIN_MAGNITUDE = 1e-12
 FEW_ROWS = 30
+EXTREME_STEP = 10  # more than this many times up or down is usually a typo or a new unit
 
 _NAME_RE = re.compile(NAME_PATTERN)
 # [0-9], not \d, which also matches other scripts' digits. float() and fromisoformat()
@@ -83,6 +84,15 @@ def _check_header(cells: list[str]) -> None:
     raise CsvImportError("The first line must be the header date,value, with no other columns.")
 
 
+def _extreme_steps(rows: list[tuple[date, float]]) -> list[tuple[float, date, date]]:
+    """(ratio, date before, date after) of suspicious jumps between positive values."""
+    steps = []
+    for (before, a), (after, b) in zip(rows, rows[1:]):
+        if a > 0 and b > 0 and (ratio := max(a / b, b / a)) > EXTREME_STEP:
+            steps.append((ratio, before, after))
+    return steps
+
+
 def parse_csv(data: bytes) -> ParsedSeries:
     """Rows sorted by date, or CsvImportError. A file is accepted whole or not at all."""
     try:
@@ -143,6 +153,13 @@ def parse_csv(data: bytes) -> ParsedSeries:
         warnings.append(
             f"{low:,} {'value is' if low == 1 else 'values are'} zero or below. The series is "
             "treated as a price, so returns skip those dates and Portfolio excludes it."
+        )
+    if steps := _extreme_steps(rows):
+        _, before, after = max(steps)
+        noun = "1 step changes" if len(steps) == 1 else f"{len(steps):,} steps change"
+        warnings.append(
+            f"{noun} the value more than {EXTREME_STEP} times, the largest from {before} to "
+            f"{after}. Check for a misplaced decimal point or a change of unit."
         )
     if len(rows) < FEW_ROWS:
         warnings.append("Fewer than 30 rows is too short for most statistics.")

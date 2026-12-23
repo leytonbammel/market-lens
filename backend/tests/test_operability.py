@@ -1,6 +1,8 @@
 import logging
+import re
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
@@ -31,6 +33,52 @@ def test_parse_cors_origins_defaults_and_splits():
     assert main_mod.parse_cors_origins(
         "https://app.example.com, http://localhost:5173 "
     ) == ["https://app.example.com", "http://localhost:5173"]
+
+
+def test_parse_cors_origins_drops_the_wildcard(caplog):
+    """Any website could then read the API and pass the upload header check."""
+    assert main_mod.parse_cors_origins("*") == ["http://localhost:5173"]
+    assert main_mod.parse_cors_origins("*, https://a.example") == ["https://a.example"]
+    assert caplog.text.count("CORS_ORIGINS") == 2
+
+
+def test_allowed_hosts_extend_the_local_ones(caplog):
+    local = ["localhost", "127.0.0.1", "backend"]
+    assert main_mod.parse_allowed_hosts(None) == local
+    assert main_mod.parse_allowed_hosts(" Lens.Example , localhost,,*.lan") == [
+        *local, "lens.example", "*.lan"]
+    assert main_mod.parse_allowed_hosts("*") == local
+    assert "ALLOWED_HOSTS" in caplog.text
+
+
+def test_foreign_hosts_are_refused():
+    """DNS rebinding makes another site same-origin, but its name stays in the Host header."""
+    client = TestClient(main_mod.app)
+    headers = {"X-Requested-With": "x"}
+    for host in ("evil.test", "evil.test:8000", "localhost.evil.test"):
+        for method, path in (("GET", "/health"), ("DELETE", "/assets/upload/a"), ("POST", "/assets/upload")):
+            response = client.request(method, path, headers={**headers, "Host": host})
+            assert response.status_code == 400, (host, path)
+    for host in ("localhost:8000", "127.0.0.1", "backend:8000"):
+        assert client.get("/health", headers={"Host": host}).status_code == 200
+
+
+@pytest.mark.parametrize("name", ["docker-compose.yml", "docker-compose.prod.yml"])
+def test_published_ports_are_local_by_default(name):
+    text = (Path(__file__).resolve().parents[2] / name).read_text()
+    ports = re.findall(r'^\s+- "(.*:\d+)"$', text, re.MULTILINE)
+    assert ports and all(p.startswith(("127.0.0.1:", "${BIND_ADDRESS:-127.0.0.1}:")) for p in ports)
+
+
+def test_failed_version_bump_is_logged(monkeypatch, caplog):
+    import services.cache as cache_mod
+
+    def down():
+        raise ConnectionError("redis://:secret@redis refused")
+
+    monkeypatch.setattr(cache_mod, "get_redis", down)
+    assert cache_mod.bump_ticker_version("SPY") is None
+    assert "SPY" in caplog.text and "secret" not in caplog.text
 
 
 def test_cors_middleware_allows_default_origin_and_blocks_unknown():
