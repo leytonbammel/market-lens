@@ -3,6 +3,7 @@ from datetime import date
 from fastapi import APIRouter, Query
 
 from routers.params import parse_tickers
+from services import correlation
 from services.cache import cache_get, cache_set, get_ticker_versions
 from services.correlation import rolling_correlation_matrix
 
@@ -29,3 +30,23 @@ async def get_correlation_matrix(
     if not result["missing"]:  # a missing ticker may still be loading
         cache_set(cache_key, result, ttl=3600)
     return result
+
+
+@router.get("/leadlag")
+async def get_lead_lag(
+    tickers: str = Query(..., description="Comma-separated list of tickers"),
+    start: date = Query(...),
+    end: date = Query(...),
+    max_lag: int = Query(10, ge=1, le=60),
+):
+    return await correlation.lead_lag(parse_tickers(tickers), start, end, max_lag)
+
+
+@router.get("/diversification")
+async def get_diversification(
+    tickers: str = Query(..., description="Comma-separated list of tickers"),
+    start: date = Query(...),
+    end: date = Query(...),
+    window: int = Query(90, ge=10, le=365),
+):
+    return await correlation.diversification(parse_tickers(tickers), start, end, window)

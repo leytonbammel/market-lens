@@ -8,6 +8,9 @@ Conventions
 """
 import logging
 import math
+from collections.abc import Iterable
+from itertools import combinations
+from statistics import NormalDist
 from typing import Any
 
 import numpy as np
@@ -18,6 +21,7 @@ logger = logging.getLogger(__name__)
 RATE_TICKERS = frozenset({"FRED:DGS10", "FRED:T10Y2Y", "FRED:BAMLH0A0HYM2"})
 MIN_OBSERVATIONS = 10
 MIN_COINT_OBSERVATIONS = 30
+MAX_LEAD_LAG_ROWS = 25
 MIN_ANNUALISE_DAYS = 30  # compounding a shorter span to a year is meaningless
 _EPS = 1e-10  # standard deviations below this are floating-point noise
 
@@ -190,20 +194,21 @@ def pair_chart(a: pd.Series, b: pd.Series, kind_a: str, kind_b: str) -> dict[str
     }
 
 
-def cross_correlation(
-    a: pd.Series, b: pd.Series, kind_a: str, kind_b: str, max_lag: int
-) -> dict[str, Any]:
-    """corr(a[t], b[t+lag]) per lag, so a positive lag means A leads B."""
-    joint = pair_changes(a, b, kind_a, kind_b)
-    n = len(joint.dropna())
-    if n < MIN_OBSERVATIONS:
-        return {"lags": [], "n": n, "bound": None, "best": None}
+def _lagged_correlations(
+    joint: pd.DataFrame, lags: Iterable[int]
+) -> tuple[int, dict[int, float | None]]:
+    """(n, {lag: corr(a[t], b[t+lag])}), each shrunk by its overlap.
 
-    # Masked rows are kept so that every shift is a true number of periods.
+    Takes pair_changes output with masked rows kept, so that every shift is a
+    true number of periods. Empty if there are too few observations.
+    """
     x, y = joint["a"].to_numpy(), joint["b"].to_numpy()
     size = len(x)
-    lags = []
-    for lag in range(-max_lag, max_lag + 1):
+    n = int((~(np.isnan(x) | np.isnan(y))).sum())
+    if n < MIN_OBSERVATIONS:
+        return n, {}
+    out: dict[int, float | None] = {}
+    for lag in lags:
         overlap = max(size - abs(lag), 0)
         xs = x[max(-lag, 0) :][:overlap]
         ys = y[max(lag, 0) :][:overlap]
@@ -211,12 +216,93 @@ def cross_correlation(
         corr = _corr(xs[ok], ys[ok])
         if corr is not None:
             # Biased estimator: shrink by overlap so noisy edge lags cannot dominate.
-            corr *= min(ok.sum() / n, 1)
-        lags.append({"lag": lag, "corr": _num(corr)})
+            corr *= min(int(ok.sum()) / n, 1)
+        out[lag] = corr
+    return n, out
 
+
+def cross_correlation(
+    a: pd.Series, b: pd.Series, kind_a: str, kind_b: str, max_lag: int
+) -> dict[str, Any]:
+    """corr(a[t], b[t+lag]) per lag, so a positive lag means A leads B."""
+    joint = pair_changes(a, b, kind_a, kind_b)
+    n, corrs = _lagged_correlations(joint, range(-max_lag, max_lag + 1))
+    if not corrs:
+        return {"lags": [], "n": n, "bound": None, "best": None}
+    lags = [{"lag": lag, "corr": _num(corr)} for lag, corr in corrs.items()]
     defined = [entry for entry in lags if entry["corr"] is not None]
     best = max(defined, key=lambda entry: (abs(entry["corr"]), -abs(entry["lag"])), default=None)
     return {"lags": lags, "n": n, "bound": _num(1.96 / math.sqrt(n)), "best": best}
+
+
+def lead_lag(prices: pd.DataFrame, tickers: list[str], max_lag: int) -> dict[str, Any]:
+    """Strongest lagged correlation of every unordered pair, both directions.
+
+    Lags count common observations (months if either series is monthly). "tested"
+    is the number of pairs with enough data, before truncation to the top rows.
+    """
+    present = [t for t in dict.fromkeys(tickers) if t in prices.columns]
+    lags = [lag for size in range(1, max_lag + 1) for lag in (size, -size)]
+    found = []
+    for x, y in combinations(present, 2):
+        n, corrs = _lagged_correlations(
+            pair_changes(prices[x], prices[y], kind_of(x), kind_of(y)), lags
+        )
+        defined = {lag: corr for lag, corr in corrs.items() if corr is not None}
+        if defined:
+            lag = max(defined, key=lambda k: abs(defined[k]))  # ties go to the shorter lag
+            leader, follower = (x, y) if lag > 0 else (y, x)
+            found.append((abs(defined[lag]) * math.sqrt(n), leader, follower, lag, defined[lag], n))
+    if not found:
+        return {"pairs": [], "tested": 0}
+
+    # Two-sided 5%, Bonferroni-corrected for every pair, direction and lag tried.
+    tests = len(found) * 2 * max_lag
+    z = NormalDist().inv_cdf(1 - 0.05 / (2 * tests))
+    found.sort(key=lambda row: -row[0])
+    return {
+        "pairs": [
+            {
+                "leader": leader,
+                "follower": follower,
+                "lag": abs(lag),
+                "corr": _num(corr),
+                "n": n,
+                "significant": strength > z,
+            }
+            for strength, leader, follower, lag, corr, n in found[:MAX_LEAD_LAG_ROWS]
+        ],
+        "tested": len(found),
+    }
+
+
+def pair_scatter(
+    a: pd.Series, b: pd.Series, kind_a: str, kind_b: str, name_a: str, name_b: str
+) -> dict[str, Any]:
+    """Changes of A (y) against changes of B (x) with a least-squares line."""
+    joint = pair_changes(a, b, kind_a, kind_b).dropna()
+    x, y = joint["b"].to_numpy(), joint["a"].to_numpy()
+    beta = alpha = r2 = None
+    rho = _corr(x, y)
+    if rho is not None:
+        slope = rho * y.std() / x.std()
+        beta, alpha, r2 = _level(slope), _level(y.mean() - slope * x.mean()), _num(rho**2)
+
+    def label(name: str, kind: str) -> str:
+        return f"{name} {'change' if kind == 'rate' else 'log return'}"
+
+    return {
+        "points": [
+            {"date": day, "x": _num(p, 8), "y": _num(q, 8)}
+            for day, p, q in zip(_dates(joint.index), x, y)
+        ],
+        "beta": beta,
+        "alpha": alpha,
+        "r2": r2,
+        "n": len(joint),
+        "x_label": label(name_b, kind_b),
+        "y_label": label(name_a, kind_a),
+    }
 
 
 def rolling_pair(
@@ -378,3 +464,59 @@ def asset_stats(prices: pd.DataFrame, tickers: list[str]) -> list[dict[str, Any]
             if len(s):
                 rows.append(_asset_row(ticker, s))
     return rows
+
+
+def asset_series(prices: pd.DataFrame, tickers: list[str]) -> dict[str, dict[str, Any]]:
+    """Per ticker on its own calendar: prices rebased to 100 with drawdown, rates raw.
+
+    Non-positive prices are null: neither a rebased value nor a drawdown is meaningful.
+    """
+    out: dict[str, dict[str, Any]] = {}
+    for ticker in dict.fromkeys(tickers):
+        s = _clean(prices[ticker]) if ticker in prices.columns else pd.Series(dtype=float)
+        if s.empty:
+            continue
+        kind = kind_of(ticker)
+        drawdown = None
+        if kind == "rate":
+            index = [_level(v) for v in s]
+        else:
+            s = s.where(s > 0)
+            first = s.first_valid_index()
+            base = np.nan if first is None else s[first]
+            index = [_num(v) for v in s / base * 100]
+            drawdown = [_num(v) for v in s / s.cummax() - 1]
+        out[ticker] = {
+            "kind": kind,
+            "dates": _dates(s.index),
+            "index": index,
+            "drawdown": drawdown,
+        }
+    return out
+
+
+# --- portfolio -------------------------------------------------------------
+
+
+def diversification(prices: pd.DataFrame, tickers: list[str], window: int) -> dict[str, Any]:
+    """Average correlation and effective number of independent bets.
+
+    Covers price-kind assets with a measurable correlation, over the same window
+    as the matrix. Effective bets = exp(entropy of the eigenvalue shares).
+    """
+    priced = [t for t in tickers if kind_of(t) == "price"]
+    matrix = correlation_matrix(prices, priced, window)["matrix"]
+    names = [t for t in matrix if matrix[t][t] is not None]
+    result: dict[str, Any] = {"avg_corr": None, "effective_bets": None, "n_assets": len(names)}
+    pairs = [matrix[x][y] for x, y in combinations(names, 2)]
+    known = [rho for rho in pairs if rho is not None]
+    if known:
+        result["avg_corr"] = _num(float(np.mean(known)))
+    # An unknown pair cannot be assumed uncorrelated: that would overstate the count.
+    if pairs and len(known) == len(pairs):
+        values = np.linalg.eigvalsh([[matrix[x][y] for y in names] for x in names])
+        # Pairwise samples can leave slightly negative eigenvalues.
+        shares = values[values > _EPS]
+        shares = shares / shares.sum()
+        result["effective_bets"] = _num(math.exp(-(shares * np.log(shares)).sum()), 2)
+    return result

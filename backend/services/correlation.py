@@ -46,6 +46,23 @@ async def asset_stats(tickers: list[str], start: date, end: date) -> list[dict[s
     return await asyncio.to_thread(stats.asset_stats, prices, tickers)
 
 
+async def asset_series(tickers: list[str], start: date, end: date) -> dict[str, Any]:
+    prices = await _load_prices(tickers, start, end)
+    return await asyncio.to_thread(stats.asset_series, prices, tickers)
+
+
+async def lead_lag(tickers: list[str], start: date, end: date, max_lag: int) -> dict[str, Any]:
+    prices = await _load_prices(tickers, start, end)
+    return await asyncio.to_thread(stats.lead_lag, prices, tickers, max_lag)
+
+
+async def diversification(
+    tickers: list[str], start: date, end: date, window: int
+) -> dict[str, Any]:
+    prices = await _load_prices(tickers, start, end)
+    return await asyncio.to_thread(stats.diversification, prices, tickers, window)
+
+
 async def _run_pair(func, a: str, b: str, start: date, end: date, *args) -> dict[str, Any]:
     prices = await _load_prices([a, b], start, end)
     series = [
@@ -67,6 +84,10 @@ async def cross_correlation_function(
 
 async def rolling_pair(a: str, b: str, start: date, end: date, window: int) -> dict[str, Any]:
     return await _run_pair(stats.rolling_pair, a, b, start, end, window)
+
+
+async def pair_scatter(a: str, b: str, start: date, end: date) -> dict[str, Any]:
+    return await _run_pair(stats.pair_scatter, a, b, start, end, a, b)
 
 
 async def cointegration_test(a: str, b: str, start: date, end: date) -> dict[str, Any]:

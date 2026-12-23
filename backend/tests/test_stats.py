@@ -181,6 +181,10 @@ def test_every_output_is_json_safe(name, kinds):
         stats.cross_correlation(a, b, *kinds, 5),
         stats.rolling_pair(a, b, *kinds, 30),
         stats.cointegration(a, b, *kinds),
+        stats.pair_scatter(a, b, *kinds, "A", "B"),
+        stats.lead_lag(frame, list(frame), 5),
+        stats.asset_series(frame, list(frame)),
+        stats.diversification(frame, list(frame), 30),
     ]
     json.dumps(results, allow_nan=False)
     if name == "constant":
@@ -221,3 +225,118 @@ def test_short_spans_are_not_annualised(days, annualised):
     assert (row["ann_return"] is not None) is annualised
     assert (row["sharpe"] is not None) is annualised
     assert row["total_return"] is not None and row["ann_vol"] is not None
+
+
+def levels(changes, index=DAYS):
+    return pd.Series(100 * np.exp(np.cumsum(changes)), index=index)
+
+
+@pytest.mark.parametrize("order", [["L", "F"], ["F", "L"]])
+def test_lead_lag_names_the_leader_in_either_order(order):
+    lead = walk(DAYS, 1)
+    out = stats.lead_lag(pd.DataFrame({"L": lead, "F": lead.shift(3)}), order, 10)
+    assert out["tested"] == 1
+    row = out["pairs"][0]
+    assert (row["leader"], row["follower"], row["lag"]) == ("L", "F", 3)
+    assert row["corr"] > 0.95 and row["n"] == 396 and row["significant"] is True
+
+
+def test_lead_lag_ignores_same_day_correlation():
+    a = walk(DAYS, 1)
+    frame = pd.DataFrame({"A": a, "B": a * np.exp(noise(2, scale=0.001))})
+    row = stats.lead_lag(frame, ["A", "B"], 5)["pairs"][0]
+    assert row["lag"] >= 1 and abs(row["corr"]) < 0.3
+
+
+def test_lead_lag_matches_ccf_at_the_signed_lag():
+    a, b = walk(DAYS, 1), walk(DAYS, 2)
+    row = stats.lead_lag(pd.DataFrame({"A": a, "B": b}), ["A", "B"], 8)["pairs"][0]
+    signed = row["lag"] if row["leader"] == "A" else -row["lag"]
+    lags = stats.cross_correlation(a, b, "price", "price", 8)["lags"]
+    assert {x["lag"]: x["corr"] for x in lags}[signed] == row["corr"]
+
+
+def test_lead_lag_bonferroni_controls_false_positives():
+    names = list("ABCDE")
+    hits = 0
+    for seed in range(40):
+        frame = pd.DataFrame({t: walk(DAYS, 1000 + seed * 5 + i) for i, t in enumerate(names)})
+        hits += any(r["significant"] for r in stats.lead_lag(frame, names, 10)["pairs"])
+    assert hits <= 6  # family-wise 5% of 40 runs is 2
+
+
+def test_lead_lag_is_sorted_and_capped_but_counts_every_pair():
+    names = [f"T{i}" for i in range(8)]
+    frame = pd.DataFrame({t: walk(DAYS, i) for i, t in enumerate(names)})
+    out = stats.lead_lag(frame, [*names, "NOPE", "T0"], 3)
+    assert out["tested"] == 28 and len(out["pairs"]) == 25
+    strength = [abs(r["corr"]) * math.sqrt(r["n"]) for r in out["pairs"]]
+    assert strength == pytest.approx(sorted(strength, reverse=True), abs=0.01)
+
+
+def test_scatter_regresses_a_on_b():
+    x = noise(1)
+    a, b = levels(0.0004 + 2 * x), levels(x)
+    out = stats.pair_scatter(a, b, "price", "price", "A", "B")
+    assert out["beta"] == pytest.approx(2) and out["alpha"] == pytest.approx(0.0004)
+    assert out["r2"] == 1 and out["n"] == len(out["points"]) == 399
+    first = out["points"][0]
+    assert first["date"] == str(DAYS[1].date())
+    assert first["x"] == pytest.approx(x[1]) and first["y"] == pytest.approx(0.0004 + 2 * x[1])
+    assert (out["x_label"], out["y_label"]) == ("B log return", "A log return")
+
+
+def test_scatter_labels_rates_and_needs_ten_points():
+    out = stats.pair_scatter(walk(DAYS[:6], 1), walk(DAYS[:6], 2), "price", "rate", "A", RATE)
+    assert out["x_label"] == f"{RATE} change" and len(out["points"]) == 5
+    assert out["beta"] is out["alpha"] is out["r2"] is None
+
+
+def test_scatter_with_a_constant_series_has_no_fit():
+    out = stats.pair_scatter(walk(DAYS, 1), pd.Series(5.0, index=DAYS), "price", "price", "A", "B")
+    assert out["beta"] is None and out["r2"] is None and out["n"] == 399
+
+
+def test_asset_series_price_rate_and_masked_points():
+    frame = pd.DataFrame(
+        {
+            "P": pd.Series([50, 100, -5, 75.0], index=DAYS[:4]),
+            RATE: pd.Series([0.2, np.nan, -0.1], index=DAYS[:3]),
+        }
+    )
+    out = stats.asset_series(frame, [RATE, "P", "NOPE"])
+    assert list(out) == [RATE, "P"]
+    assert out["P"]["index"] == [100, 200, None, 150]
+    assert out["P"]["drawdown"] == [0, 0, None, -0.25]
+    assert out[RATE] == {
+        "kind": "rate",
+        "dates": [str(DAYS[0].date()), str(DAYS[2].date())],
+        "index": [0.2, -0.1],
+        "drawdown": None,
+    }
+
+
+def test_diversification_ranges_from_one_bet_to_n():
+    a = walk(DAYS, 1)
+    same = stats.diversification(pd.DataFrame({"A": a, "B": a * 2, "C": a * 3}), list("ABC"), 300)
+    assert same == {"avg_corr": 1, "effective_bets": 1, "n_assets": 3}
+    frame = pd.DataFrame({t: walk(DAYS, i) for i, t in enumerate("ABCD")})
+    spread = stats.diversification(frame, list("ABCD"), 300)
+    assert 3.8 < spread["effective_bets"] <= 4 and abs(spread["avg_corr"]) < 0.1
+
+
+def test_diversification_uses_only_measurable_price_assets():
+    frame = pd.DataFrame(
+        {"A": walk(DAYS, 1), "B": walk(DAYS, 2), RATE: walk(DAYS, 3), "K": pd.Series(5.0, index=DAYS)}
+    )
+    out = stats.diversification(frame, list(frame), 90)
+    assert out == stats.diversification(frame, ["A", "B"], 90) and out["n_assets"] == 2
+    assert stats.diversification(frame, ["A", RATE], 90) == {
+        "avg_corr": None, "effective_bets": None, "n_assets": 1,
+    }
+
+
+def test_diversification_does_not_assume_unknown_pairs_are_uncorrelated():
+    frame = pd.DataFrame({"A": walk(DAYS[:150], 1), "B": walk(DAYS[200:], 2), "C": walk(DAYS, 3)})
+    out = stats.diversification(frame, list("ABC"), 90)
+    assert out["effective_bets"] is None and out["avg_corr"] is not None and out["n_assets"] == 3

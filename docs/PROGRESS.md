@@ -10,6 +10,8 @@ Note (Task 2): `GET /assets/jobs?ids=...` maps Celery states to `pending|running
 Note (Task 3): Frontend tokens live in `frontend/src/styles.css` (`:root[data-theme=dark|light]`) with shared `Card`/`Plot` wrappers, `useMarketStore` (`marketlens-state-v1` + URL `?t=&range=|start=&end=&w=&pair=`), centralized `useIngestion` polling, and pure helpers in `frontend/src/utils/` tested via `node --test --experimental-strip-types frontend/tests/*.test.ts`.
 Note (Task 4): Analytics components (`RollingPairCard`, `CointegrationCard` spread z-score, `InsightsCard`, `AssetStatsTable`, `WatchlistsMenu`, and heatmap cluster/Δ-prior/CSV/PNG controls) consume `['rollingPair']` and `['assetStats']` query keys invalidated by `useIngestion`, persist saved watchlists under `marketlens-watchlists-v1`, and keep CSV/insight/stats/watchlist logic in `frontend/src/utils/`.
 Note (Task 5): Frontend unit tests now run via Vitest (`cd frontend && npm test`, configured in `frontend/vitest.config.ts`), `Plot.tsx` lazy-loads `PlotlyChart.tsx` / `plotly.js-dist-min` to keep the initial JS bundle small, and `.github/workflows/ci.yml` runs backend pytest and frontend test/build on push and PR.
-- [ ] Task 6 lead-lag/scatter/diversification backend
+- [x] Task 6 lead-lag/scatter/diversification backend
 - [ ] Task 7 scanner/performance/scatter UI
 - [ ] Task 8 operability
+
+Note (Task 6): `/correlations/leadlag`, `/correlations/diversification`, `/pairs/scatter` and `/assets/series` are pure functions in `services/stats.py`. Lead/lag `tested` counts pairs with enough data (significance is corrected for pairs * 2 * max_lag tests), and `lag` counts common observations, which are months when either series is monthly, so do not label it "days". `effective_bets` is null when any price pair lacks a correlation. `index`/`drawdown` contain nulls at non-positive prices.

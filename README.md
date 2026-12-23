@@ -75,10 +75,14 @@ FastAPI serves interactive OpenAPI docs at [localhost:8000/docs](http://localhos
 | `POST /assets/load` | Enqueue background ingestion jobs for 1–25 tickers |
 | `GET /assets/jobs?ids=a,b` | Poll Celery ingestion job states (`pending`, `running`, `ok`, `no_data`, `error`) |
 | `GET /assets/stats?tickers=...&start=...&end=...` | Per-asset return, volatility, Sharpe ratio, and max drawdown stats |
+| `GET /assets/series?tickers=...&start=...&end=...` | Per-asset series rebased to 100 with drawdown (raw level for rates) |
+| `GET /correlations/leadlag?tickers=...&start=...&end=...&max_lag=10` | Strongest lagged correlation per pair, with a Bonferroni-corrected significance flag |
+| `GET /correlations/diversification?tickers=...&start=...&end=...&window=90` | Average correlation and effective number of independent bets across price assets |
 | `GET /correlations/matrix?tickers=...&start=...&end=...&window=90` | Rolling correlation matrix, prior-window changes, observation counts, and clustered order |
 | `GET /pairs/chart?a=...&b=...&start=...&end=...` | Aligned pair series (base-100 for prices, raw level for rates) |
 | `GET /pairs/ccf?a=...&b=...&start=...&end=...&max_lag=30` | Cross-correlation function with significance bound and peak lag |
 | `GET /pairs/rolling?a=...&b=...&start=...&end=...&window=90` | Rolling Pearson correlation and beta time series |
+| `GET /pairs/scatter?a=...&b=...&start=...&end=...` | Changes of A against changes of B with regression beta, alpha, and R² |
 | `GET /pairs/cointegration?a=...&b=...&start=...&end=...` | Engle-Granger test, hedge ratio, half-life, and spread z-score |
 | `GET /macro/series?series_id=...&start=...&end=...` | Fetch a FRED macro series directly |
 

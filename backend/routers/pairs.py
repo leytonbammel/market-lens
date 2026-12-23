@@ -47,3 +47,13 @@ async def get_cointegration(
     end: date = Query(...),
 ):
     return await correlation.cointegration_test(a, b, start, end)
+
+
+@router.get("/scatter")
+async def get_scatter(
+    a: str = Query(...),
+    b: str = Query(...),
+    start: date = Query(...),
+    end: date = Query(...),
+):
+    return await correlation.pair_scatter(a, b, start, end)
