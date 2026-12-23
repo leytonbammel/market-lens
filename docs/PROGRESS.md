@@ -1,8 +1,8 @@
 # Progress
 
 ## Status
-Branch `improvements` (local, never pushed, not merged). Tasks 1-12 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23: 311 backend tests, 147 frontend tests, build; dev stack with live Yahoo/FRED data; upgrade from a `main` install with `up --build`; production stack smoke test.
+Branch `improvements` (local, never pushed, not merged). Tasks 1-13 of `docs/ROADMAP.md` are done.
+Verified 2026-12-23: 320 backend tests, 149 frontend tests, build; live `mlverify` stack fresh-skip/force-retry/30-day refresh checks.
 
 - [x] Task 1 statistics
 - [x] Task 2 ingestion/backend
@@ -46,8 +46,7 @@ Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 - `ALLOWED_HOSTS` cannot hold IPv6 addresses (Starlette splits the Host header at the first colon).
 
 ## Next steps
-1. Skip re-ingestion when a ticker was fetched recently for the range (store fetch time + requested range; Retry bypasses; full refetch when stale). Limit daily refresh to recently used tickers.
-2. Let CSV imports be marked price or rate.
+1. Let CSV imports be marked price or rate.
 
-- [ ] Task 13 fresh-data skip
+- [x] Task 13 fresh-data skip
 - [ ] Task 14 rate-kind CSV imports

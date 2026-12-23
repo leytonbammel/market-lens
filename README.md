@@ -45,7 +45,7 @@ This starts:
 - **Redis** on port `6379` — response cache and Celery broker
 - **Backend** on [localhost:8000](http://localhost:8000) — FastAPI service
 - **Worker** — Celery worker for async data ingestion
-- **Beat** — Celery Beat scheduler for daily full-range refresh of stored tickers (staggered per ticker)
+- **Beat** — Celery Beat scheduler for daily full-range refresh of tickers requested in the last 30 days (staggered per ticker)
 - **Frontend** on [localhost:5173](http://localhost:5173) — React + Vite app
 
 ### Production deployment
@@ -107,7 +107,7 @@ FastAPI serves interactive OpenAPI docs at [localhost:8000/docs](http://localhos
 |---|---|
 | `GET /health` | Health check |
 | `GET /assets/search?q=spy` | Search Yahoo Finance tickers and FRED series |
-| `POST /assets/load` | Enqueue background ingestion jobs for 1–25 tickers |
+| `POST /assets/load` | Enqueue background ingestion jobs for 1–25 tickers (`force=true` bypasses the 12-hour fresh-data skip; fresh tickers are returned under `fresh`) |
 | `GET /assets/jobs?ids=a,b` | Poll Celery ingestion job states (`pending`, `running`, `retrying`, `ok`, `no_data`, `error`) |
 | `GET /assets/stats?tickers=...&start=...&end=...` | Per-asset return, volatility, Sharpe ratio, and max drawdown stats |
 | `GET /assets/series?tickers=...&start=...&end=...` | Per-asset series rebased to 100 with drawdown (raw level for rates) |
@@ -165,5 +165,6 @@ npm run dev     # Start local Vite dev server
 - This is an analysis tool only. Nothing in this application constitutes investment advice or a recommendation regarding any asset.
 - Live market data is sourced from Yahoo Finance (`yfinance`) and the FRED API.
 - Matrix, lead/lag, diversification, stress and portfolio responses are cached in Redis for an hour with per-ticker version keys invalidated on ingestion; responses with missing tickers are not cached.
+- Provider fetches are tracked in `fetch_log`: reloads within 12 hours whose requested range is already covered return under `fresh` without re-querying providers (chip Retry buttons send `force: true`), and the daily refresh only refetches tickers requested in the last 30 days.
 - Imported CSV series are treated as prices: returns skip values at or below zero, and portfolios exclude a series that has any. The API has no user accounts, so anyone who can reach it can read, replace or delete imported series.
 - `FRED:CPIAUCSL` is an index level, not an asset: it is included in correlations but not in Sharpe ratios, performance, diversification or portfolios. Yields (`FRED:DGS10`, `^TNX`, `^FVX`, `^TYX`, `^IRX`) use first differences.
