@@ -654,11 +654,11 @@ def _asset_row(ticker: str, s: pd.Series, kinds: Kinds | None) -> dict[str, Any]
         "start": s.index[0].strftime("%Y-%m-%d"),
         "end": s.index[-1].strftime("%Y-%m-%d"),
         "last": _level(last),
-        "total_return": _num(total_return),
-        "ann_return": _num(ann_return),
-        "ann_vol": _level(ann_vol) if kind == "rate" and ann_vol is not None else _num(ann_vol),
+        "total_return": _num(total_return, 6),
+        "ann_return": _num(ann_return, 6),
+        "ann_vol": _level(ann_vol) if kind == "rate" and ann_vol is not None else _num(ann_vol, 6),
         "sharpe": _num(sharpe),
-        "max_drawdown": _num(max_drawdown),
+        "max_drawdown": _num(max_drawdown, 6),
         "change": _level(last - first),
     }
 
@@ -862,8 +862,8 @@ def portfolio(
         "dates": _dates(levels.index),
         "index": [_num(v * 100) for v in growth],
         "drawdown": [_num(v) for v in drawdown],
-        "ann_return": _num(ann_return),
-        "ann_vol": _num(ann_vol),
+        "ann_return": _num(ann_return, 6),
+        "ann_vol": _num(ann_vol, 6),
         "sharpe": _num(sharpe),
-        "max_drawdown": _num(drawdown.min()),
+        "max_drawdown": _num(drawdown.min(), 6),
     }

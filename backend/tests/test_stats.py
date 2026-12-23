@@ -422,3 +422,10 @@ def test_all_pair_changes_match_each_pair_computed_alone():
                 frame[x], frame[y], stats.kind_of(x, kinds), stats.kind_of(y, kinds)
             )
             np.testing.assert_array_equal(pair(x, y), alone.to_numpy(), err_msg=f"{x} {y}")
+
+
+def test_returns_keep_enough_digits_to_round_to_one_decimal_percent():
+    # 12.2468% must not first become 12.25% and then be displayed as 12.3%.
+    days = pd.DatetimeIndex(["2024-01-01", "2024-06-01"])
+    prices = pd.DataFrame({"A": [100.0, 112.2468]}, index=days)
+    assert stats.asset_stats(prices, ["A"])[0]["total_return"] == pytest.approx(0.122468, abs=1e-9)

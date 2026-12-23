@@ -170,3 +170,41 @@ def test_retry_is_reported_as_retrying_without_the_api_key(client, monkeypatch):
     )
     (job,) = client.get("/assets/jobs", params={"ids": "x"}).json()
     assert job["state"] == "retrying" and "503" in job["detail"] and "abc123" not in job["detail"]
+
+
+def test_search_drops_option_contracts_labels_types_and_finds_share_classes(
+    client, cache, monkeypatch
+):
+    asked = []
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "quotes": [
+                    {"symbol": "BRKB270115P00530000", "quoteType": "OPTION"},
+                    {"symbol": "BRK-B", "quoteType": "EQUITY"},
+                    {"symbol": "^GSPC", "quoteType": "INDEX"},
+                    {"symbol": "GC=F", "quoteType": "FUTURE"},
+                    {"symbol": "EURUSD=X", "quoteType": "CURRENCY"},
+                    {"symbol": "VFIAX", "quoteType": "MUTUALFUND"},
+                ]
+            }
+
+    async def fake_get(self, url, params=None, **kwargs):
+        asked.append(params["q"])
+        return Response()
+
+    monkeypatch.setattr("httpx.AsyncClient.get", fake_get)
+    out = client.get("/assets/search", params={"q": "brk.b"}).json()
+    assert [(r["ticker"], r["type"]) for r in out] == [
+        ("BRK-B", "stock"),
+        ("^GSPC", "index"),
+        ("GC=F", "future"),
+        ("EURUSD=X", "fx"),
+        ("VFIAX", "fund"),
+    ]
+    client.get("/assets/search", params={"q": "VOD.L"})
+    assert asked == ["brk-b", "VOD.L"]

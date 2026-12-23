@@ -1,6 +1,7 @@
 import asyncio
 from datetime import date, timedelta
 import logging
+import re
 
 from celery.result import AsyncResult
 from fastapi import APIRouter, HTTPException, Query
@@ -31,10 +32,21 @@ FRED_TICKERS = [
     {"ticker": "FRED:BAMLH0A0HYM2", "name": "High Yield Credit Spread", "type": "macro"},
 ]
 
+# Yahoo's quoteType for everything that is not a plain stock.
+YAHOO_TYPES = {
+    "CRYPTOCURRENCY": "crypto",
+    "ETF": "etf",
+    "INDEX": "index",
+    "FUTURE": "future",
+    "CURRENCY": "fx",
+    "MUTUALFUND": "fund",
+}
+SHARE_CLASS_RE = re.compile(r"([A-Za-z]{1,5})\.([ABab])")  # BRK.B, which Yahoo writes as BRK-B
+
 
 @router.get("/search")
 async def search_assets(q: str = Query(..., min_length=1)):
-    cache_key = f"search:v2:{q.lower().strip()}"
+    cache_key = f"search:v3:{q.lower().strip()}"
     cached = cache_get(cache_key)
     if cached is not None:
         return cached
@@ -46,12 +58,14 @@ async def search_assets(q: str = Query(..., min_length=1)):
         if q_lower in ft["ticker"].lower() or q_lower in ft["name"].lower():
             results.append(ft)
 
+    share_class = SHARE_CLASS_RE.fullmatch(q.strip())
+    yahoo_query = "-".join(share_class.groups()) if share_class else q
     yahoo_ok = False
     try:
         async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "Mozilla/5.0"}) as client:
             resp = await client.get(
                 "https://query1.finance.yahoo.com/v1/finance/search",
-                params={"q": q, "newsCount": 0, "quotesCount": 10, "enableFuzzyQuery": "true"},
+                params={"q": yahoo_query, "newsCount": 0, "quotesCount": 10, "enableFuzzyQuery": "true"},
             )
             resp.raise_for_status()
             quotes = resp.json().get("quotes", [])
@@ -59,14 +73,11 @@ async def search_assets(q: str = Query(..., min_length=1)):
             symbol = quote.get("symbol", "")
             if not is_valid_ticker(symbol) or is_csv_ticker(symbol):  # it could not be loaded
                 continue
+            quote_type = str(quote.get("quoteType") or "").upper()
+            if quote_type == "OPTION":  # contracts crowd out the share itself
+                continue
             name = quote.get("longname") or quote.get("shortname") or symbol
-            raw_type = (quote.get("quoteType") or "stock").lower()
-            if raw_type == "cryptocurrency":
-                type_str = "crypto"
-            elif raw_type == "etf":
-                type_str = "etf"
-            else:
-                type_str = "stock"
+            type_str = YAHOO_TYPES.get(quote_type, "stock")
             results.append({"ticker": symbol, "name": name, "type": type_str})
         yahoo_ok = True
     except Exception:
