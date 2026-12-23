@@ -1,17 +1,15 @@
-import React, { useEffect, useMemo, useRef } from 'react'
-// @ts-ignore react-plotly.js factory has no bundled TS declarations
-import createPlotlyComponent from 'react-plotly.js/factory'
-// @ts-ignore plotly.js-dist-min has no bundled TS declarations
-import Plotly from 'plotly.js-dist-min'
+import React, { Suspense, lazy, useEffect, useMemo, useRef } from 'react'
 import { ChartTokens, useChartTokens } from '../hooks/useTheme.ts'
 
-const PlotlyPlot = createPlotlyComponent(Plotly)
+const LazyPlotlyChart = lazy(() => import('./PlotlyChart.tsx'))
 
 export async function downloadPlotPng(
   graphDiv: HTMLElement,
   filename: string,
   dimensions?: { width?: number; height?: number }
 ): Promise<void> {
+  // @ts-ignore plotly.js-dist-min has no bundled TS declarations
+  const { default: Plotly } = await import('plotly.js-dist-min')
   const rect = graphDiv.getBoundingClientRect()
   const width = Math.max(640, Math.round(dimensions?.width ?? rect.width))
   const height = Math.max(480, Math.round(dimensions?.height ?? rect.height))
@@ -140,20 +138,28 @@ export default function Plot({
 
   return (
     <div className={className ? `ml-plot-wrap ${className}` : 'ml-plot-wrap'}>
-      <PlotlyPlot
-        data={data}
-        layout={mergedLayout}
-        config={mergedConfig}
-        useResizeHandler={true}
-        className="ml-plot"
-        onClick={onClick}
-        onInitialized={(_figure: unknown, graphDiv: HTMLElement) => {
-          onGraphDiv?.(graphDiv)
-        }}
-        onUpdate={(_figure: unknown, graphDiv: HTMLElement) => {
-          onGraphDiv?.(graphDiv)
-        }}
-      />
+      <Suspense
+        fallback={
+          <div className="ml-plot-loading" role="status" aria-live="polite">
+            Loading chart…
+          </div>
+        }
+      >
+        <LazyPlotlyChart
+          data={data}
+          layout={mergedLayout}
+          config={mergedConfig}
+          useResizeHandler={true}
+          className="ml-plot"
+          onClick={onClick}
+          onInitialized={(_figure: unknown, graphDiv: HTMLElement) => {
+            onGraphDiv?.(graphDiv)
+          }}
+          onUpdate={(_figure: unknown, graphDiv: HTMLElement) => {
+            onGraphDiv?.(graphDiv)
+          }}
+        />
+      </Suspense>
     </div>
   )
 }

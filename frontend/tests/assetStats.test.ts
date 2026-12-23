@@ -1,5 +1,4 @@
-import { describe, it } from 'node:test'
-import assert from 'node:assert/strict'
+import { describe, expect, it } from 'vitest'
 import {
   formatAnnVol,
   formatLevel,
@@ -73,82 +72,61 @@ const SAMPLE_ROWS: AssetStatRow[] = [
 describe('assetStats utilities', () => {
   it('sorts numerically and always pushes null metrics to the bottom', () => {
     const desc = sortAssetStats(SAMPLE_ROWS, 'total_return', 'desc')
-    assert.deepEqual(
-      desc.map((r) => r.ticker),
-      ['SPY', 'TLT', 'FRED:DGS10', 'FRED:T10Y2Y']
-    )
+    expect(desc.map((r) => r.ticker)).toEqual(['SPY', 'TLT', 'FRED:DGS10', 'FRED:T10Y2Y'])
 
     const asc = sortAssetStats(SAMPLE_ROWS, 'total_return', 'asc')
-    assert.deepEqual(
-      asc.map((r) => r.ticker),
-      ['TLT', 'SPY', 'FRED:DGS10', 'FRED:T10Y2Y']
-    )
+    expect(asc.map((r) => r.ticker)).toEqual(['TLT', 'SPY', 'FRED:DGS10', 'FRED:T10Y2Y'])
 
     const byTicker = sortAssetStats(SAMPLE_ROWS, 'ticker', 'asc')
-    assert.deepEqual(
-      byTicker.map((r) => r.ticker),
-      ['FRED:DGS10', 'FRED:T10Y2Y', 'SPY', 'TLT']
-    )
+    expect(byTicker.map((r) => r.ticker)).toEqual(['FRED:DGS10', 'FRED:T10Y2Y', 'SPY', 'TLT'])
   })
 
   it('groups price and rate series separately when sorting unit-dependent columns (last, change, ann_vol)', () => {
     // Ann. Vol: rate 0.85 lvl must NOT sort ahead of price 15.0%
     const byVolDesc = sortAssetStats(SAMPLE_ROWS, 'ann_vol', 'desc')
-    assert.deepEqual(
-      byVolDesc.map((r) => r.ticker),
-      ['SPY', 'TLT', 'FRED:DGS10', 'FRED:T10Y2Y']
-    )
+    expect(byVolDesc.map((r) => r.ticker)).toEqual(['SPY', 'TLT', 'FRED:DGS10', 'FRED:T10Y2Y'])
 
     const byVolAsc = sortAssetStats(SAMPLE_ROWS, 'ann_vol', 'asc')
-    assert.deepEqual(
-      byVolAsc.map((r) => r.ticker),
-      ['TLT', 'SPY', 'FRED:T10Y2Y', 'FRED:DGS10']
-    )
+    expect(byVolAsc.map((r) => r.ticker)).toEqual(['TLT', 'SPY', 'FRED:T10Y2Y', 'FRED:DGS10'])
 
     // Last: ascending still keeps price rows grouped ahead of rate rows
     const byLastAsc = sortAssetStats(SAMPLE_ROWS, 'last', 'asc')
-    assert.deepEqual(
-      byLastAsc.map((r) => r.ticker),
-      ['TLT', 'SPY', 'FRED:T10Y2Y', 'FRED:DGS10']
-    )
+    expect(byLastAsc.map((r) => r.ticker)).toEqual(['TLT', 'SPY', 'FRED:T10Y2Y', 'FRED:DGS10'])
 
     // Change: descending sorts prices by price change, then rates by rate change
     const byChangeDesc = sortAssetStats(SAMPLE_ROWS, 'change', 'desc')
-    assert.deepEqual(
-      byChangeDesc.map((r) => r.ticker),
-      ['SPY', 'TLT', 'FRED:T10Y2Y', 'FRED:DGS10']
-    )
+    expect(byChangeDesc.map((r) => r.ticker)).toEqual(['SPY', 'TLT', 'FRED:T10Y2Y', 'FRED:DGS10'])
   })
 
   it('uses significant digits for tiny prices and changes instead of 0.0000', () => {
-    assert.equal(formatLevel(0.00001234), '0.00001234')
-    assert.equal(formatLevel(0.000000456), '4.560e-7')
-    assert.notEqual(formatLevel(0.00001234), '0.0000')
-    assert.equal(formatSignedChange(0.00001234, 'price'), '+0.00001234')
-    assert.equal(formatSignedChange(-0.00001234, 'price'), '-0.00001234')
-    assert.equal(formatSignedChange(0.0025, 'rate'), '+0.00250')
-    assert.equal(formatAnnVol(0.0045, 'rate'), '0.00450 lvl')
+    expect(formatLevel(0.00001234)).toBe('0.00001234')
+    expect(formatLevel(0.000000456)).toBe('4.560e-7')
+    expect(formatLevel(0.00001234)).not.toBe('0.0000')
+    expect(formatSignedChange(0.00001234, 'price')).toBe('+0.00001234')
+    expect(formatSignedChange(-0.00001234, 'price')).toBe('-0.00001234')
+    expect(formatSignedChange(0.0025, 'rate')).toBe('+0.00250')
+    expect(formatAnnVol(0.0045, 'rate')).toBe('0.00450 lvl')
   })
 
   it('formats signed percentages, levels, rate volatility, tones, and missing tickers', () => {
-    assert.equal(formatSignedPercent(0.145), '+14.5%')
-    assert.equal(formatSignedPercent(-0.052), '-5.2%')
-    assert.equal(formatSignedPercent(null), '—')
-    assert.equal(formatAnnVol(0.15, 'price'), '15.0%')
-    assert.equal(formatAnnVol(0.85, 'rate'), '0.85 lvl')
-    assert.equal(formatSignedChange(0.35, 'rate'), '+0.35')
-    assert.equal(formatSignedChange(-5.0, 'price'), '-5.00')
-    assert.equal(formatSignedChange(-47787.14, 'price'), '-47,787.14')
-    assert.equal(formatLevel(4.25), '4.250')
-    assert.equal(formatLevel(1250.5), '1,250.50')
-    assert.equal(getSignedTone(0.01), 'positive')
-    assert.equal(getSignedTone(-0.01), 'negative')
-    assert.equal(getSignedTone(0), 'neutral')
-    assert.equal(getSignedTone(null), 'neutral')
+    expect(formatSignedPercent(0.145)).toBe('+14.5%')
+    expect(formatSignedPercent(-0.052)).toBe('-5.2%')
+    expect(formatSignedPercent(null)).toBe('—')
+    expect(formatAnnVol(0.15, 'price')).toBe('15.0%')
+    expect(formatAnnVol(0.85, 'rate')).toBe('0.85 lvl')
+    expect(formatSignedChange(0.35, 'rate')).toBe('+0.35')
+    expect(formatSignedChange(-5.0, 'price')).toBe('-5.00')
+    expect(formatSignedChange(-47787.14, 'price')).toBe('-47,787.14')
+    expect(formatLevel(4.25)).toBe('4.250')
+    expect(formatLevel(1250.5)).toBe('1,250.50')
+    expect(getSignedTone(0.01)).toBe('positive')
+    expect(getSignedTone(-0.01)).toBe('negative')
+    expect(getSignedTone(0)).toBe('neutral')
+    expect(getSignedTone(null)).toBe('neutral')
 
-    assert.deepEqual(
-      getMissingStatTickers(['SPY', 'NODATA', 'TLT', 'BAD'], SAMPLE_ROWS),
-      ['NODATA', 'BAD']
-    )
+    expect(getMissingStatTickers(['SPY', 'NODATA', 'TLT', 'BAD'], SAMPLE_ROWS)).toEqual([
+      'NODATA',
+      'BAD',
+    ])
   })
 })

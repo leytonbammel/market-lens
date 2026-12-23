@@ -1,5 +1,4 @@
-import { describe, it } from 'node:test'
-import assert from 'node:assert/strict'
+import { describe, expect, it } from 'vitest'
 import {
   deleteWatchlist,
   normalizeWatchlistName,
@@ -36,10 +35,10 @@ describe('watchlists utilities', () => {
       { SPY: 'S&P 500 ETF' },
       '2026-01-01T00:00:00.000Z'
     )
-    assert.equal(initial.length, 1)
-    assert.equal(initial[0].name, 'Macro Core')
-    assert.deepEqual(initial[0].tickers, ['SPY', 'TLT'])
-    assert.equal(initial[0].tickerNames.TLT, 'iShares 20+ Year Treasury Bond ETF')
+    expect(initial).toHaveLength(1)
+    expect(initial[0].name).toBe('Macro Core')
+    expect(initial[0].tickers).toEqual(['SPY', 'TLT'])
+    expect(initial[0].tickerNames.TLT).toBe('iShares 20+ Year Treasury Bond ETF')
 
     const updated = upsertWatchlist(
       initial,
@@ -48,12 +47,12 @@ describe('watchlists utilities', () => {
       {},
       '2026-01-02T00:00:00.000Z'
     )
-    assert.equal(updated.length, 1)
-    assert.equal(updated[0].id, initial[0].id)
-    assert.deepEqual(updated[0].tickers, ['GLD', 'FRED:DGS10'])
+    expect(updated).toHaveLength(1)
+    expect(updated[0].id).toBe(initial[0].id)
+    expect(updated[0].tickers).toEqual(['GLD', 'FRED:DGS10'])
 
     const afterDelete = deleteWatchlist(updated, updated[0].id)
-    assert.deepEqual(afterDelete, [])
+    expect(afterDelete).toEqual([])
   })
 
   it('re-reads storage before each mutation and reports failed storage writes', () => {
@@ -73,37 +72,31 @@ describe('watchlists utilities', () => {
     )
 
     const saved = persistUpsertWatchlist('Local', ['SPY', 'GLD'], {}, storage)
-    assert.equal(saved.ok, true)
-    assert.equal(saved.error, null)
-    assert.deepEqual(
-      saved.watchlists.map((w) => w.name),
-      ['Local', 'Other Tab']
-    )
+    expect(saved.ok).toBe(true)
+    expect(saved.error).toBeNull()
+    expect(saved.watchlists.map((w) => w.name)).toEqual(['Local', 'Other Tab'])
 
     const removed = persistDeleteWatchlist('tab-b', storage)
-    assert.equal(removed.ok, true)
-    assert.deepEqual(
-      removed.watchlists.map((w) => w.name),
-      ['Local']
-    )
+    expect(removed.ok).toBe(true)
+    expect(removed.watchlists.map((w) => w.name)).toEqual(['Local'])
 
     // Failing storage write must report ok: false with an error message
     const failing = createMemoryStorage(true)
     const failedSave = persistUpsertWatchlist('Blocked', ['SPY'], {}, failing)
-    assert.equal(failedSave.ok, false)
-    assert.ok(failedSave.error && failedSave.error.includes('Failed to save'))
-    assert.deepEqual(failedSave.watchlists, [])
+    expect(failedSave.ok).toBe(false)
+    expect(failedSave.error).toContain('Failed to save')
+    expect(failedSave.watchlists).toEqual([])
 
     const failedDelete = persistDeleteWatchlist('missing', failing)
-    assert.equal(failedDelete.ok, false)
-    assert.ok(failedDelete.error && failedDelete.error.includes('Failed to update'))
+    expect(failedDelete.ok).toBe(false)
+    expect(failedDelete.error).toContain('Failed to update')
   })
 
   it('ignores blank names or empty ticker lists and safely parses malformed JSON', () => {
-    assert.deepEqual(upsertWatchlist([], '   ', ['SPY'], {}), [])
-    assert.deepEqual(upsertWatchlist([], 'Empty', [], {}), [])
-    assert.deepEqual(parseWatchlists('{invalid'), [])
-    assert.deepEqual(parseWatchlists(JSON.stringify([{ id: '1', name: '', tickers: ['SPY'] }])), [])
+    expect(upsertWatchlist([], '   ', ['SPY'], {})).toEqual([])
+    expect(upsertWatchlist([], 'Empty', [], {})).toEqual([])
+    expect(parseWatchlists('{invalid')).toEqual([])
+    expect(parseWatchlists(JSON.stringify([{ id: '1', name: '', tickers: ['SPY'] }]))).toEqual([])
 
     const validJson = JSON.stringify([
       {
@@ -115,11 +108,11 @@ describe('watchlists utilities', () => {
       },
     ])
     const parsed = parseWatchlists(validJson)
-    assert.equal(parsed.length, 1)
-    assert.deepEqual(watchlistToPresetAssets(parsed[0]), [
+    expect(parsed).toHaveLength(1)
+    expect(watchlistToPresetAssets(parsed[0])).toEqual([
       { ticker: 'TLT', name: 'iShares 20+ Year Treasury Bond ETF' },
       { ticker: 'FRED:DGS10', name: '10-Year Treasury Yield' },
     ])
-    assert.equal(normalizeWatchlistName('a'.repeat(80)).length, 48)
+    expect(normalizeWatchlistName('a'.repeat(80))).toHaveLength(48)
   })
 })

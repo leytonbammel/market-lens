@@ -1,52 +1,53 @@
 # MarketLens
 
-Cross-market trend and correlation analysis for stocks, ETFs, crypto, commodities, forex, and macro indicators. Explore rolling correlations, lead-lag relationships, and cointegration across assets : without paying for Bloomberg.
+Cross-market trend and correlation analysis for stocks, ETFs, crypto, commodities, forex, and macro indicators. Explore rolling correlations, lead-lag relationships, cointegration, and asset statistics across markets.
+
+---
+
+## Features
+
+- **Correlation Heatmap**: Rolling Pearson correlation matrix across up to 25 assets with hierarchical clustering toggle, correlation vs. Δ-prior-window view, keyboard navigation, CSV export, and PNG export.
+- **Pair Analytics**: Click any matrix cell to inspect:
+  - **Normalized Price / Rate Overlay** (rebased to 100 for price series; raw levels for yield/spread rate series).
+  - **Cross-Correlation Function (CCF)** with 95% significance bounds and plain-English lead/lag summary (positive lag = asset A leads asset B).
+  - **Rolling Correlation & Beta** over the active rolling window.
+  - **Engle-Granger Cointegration** with p-value, hedge ratio, mean-reversion half-life, and standardized spread z-score chart.
+- **Asset Statistics & Automated Insights**: Sortable per-asset summary table (return, annualized volatility, Sharpe ratio, max drawdown, CSV export) and matrix highlights (strongest positive, most negative, and largest regime-shift pairs).
+- **Workflow & UX**: Themed presets (Cross-Asset, US Sectors, Crypto, Macro, Global Equities), saved watchlists (`localStorage`), URL-shareable state, background Celery ingestion with per-ticker job status, responsive layout, light/dark theme, and lazy-loaded Plotly charts.
 
 ---
 
 ## Setup
 
-### 1. Get a FRED API key
-
-Register for free at [fred.stlouisfed.org](https://fred.stlouisfed.org/docs/api/api_key.html). You'll get a key instantly.
-
-### 2. Configure environment
+### 1. Configure environment
 
 ```bash
 cp .env.example .env
-# Edit .env and set FRED_API_KEY=your_key_here
 ```
 
-### 3. Start everything
+`.env.example` provides the default Docker Compose `DATABASE_URL` and `REDIS_URL`. To ingest `FRED:*` macro series, register for a free API key at [fred.stlouisfed.org](https://fred.stlouisfed.org/docs/api/api_key.html) and set `FRED_API_KEY` in `.env`. (Yahoo Finance tickers work without a FRED key.)
+
+### 2. Start the stack
 
 ```bash
 docker compose up --build
 ```
 
 This starts:
-- **TimescaleDB** on port 5432 : time-series price storage
-- **Redis** on port 6379 : cache and Celery broker
-- **Backend** on [localhost:8000](http://localhost:8000)
-- **Worker** : Celery worker for async data ingestion
-- **Frontend** on [localhost:5173](http://localhost:5173)
+- **TimescaleDB** on port `5432` — time-series price storage
+- **Redis** on port `6379` — response cache and Celery broker
+- **Backend** on [localhost:8000](http://localhost:8000) — FastAPI service
+- **Worker** — Celery worker for async data ingestion
+- **Frontend** on [localhost:5173](http://localhost:5173) — React + Vite app
 
-First boot takes ~2 minutes while images download and Python packages install.
+### 3. Load data (live or synthetic demo)
 
-### 4. Load data
+- **Live data**: Open [localhost:5173](http://localhost:5173) and choose a preset (or search for tickers / `FRED:` series). Ingestion runs asynchronously via Celery and updates the UI as jobs complete.
+- **Offline / deterministic synthetic demo data**: Seed 3 years of deterministic synthetic series (`SPY`, `GLD`, `TLT`, `BTC-USD`, `DX-Y.NYB`, `CL=F`, `FRED:DGS10`) without external API calls:
 
-Click **Load Preset** in the top bar to ingest the default watchlist (SPY, GLD, TLT, BTC-USD, DXY, crude oil). Ingestion runs in the background via Celery. The heatmap populates as data arrives.
-
----
-
-## Usage
-
-1. **Search** for any ticker or FRED macro series (prefix `FRED:`) in the search box.
-2. Select a **date range** and **rolling window** (30/90/180/365 days).
-3. The **correlation heatmap** shows the most recent rolling Pearson correlation across all selected assets. Red = negative, white = zero, blue = positive.
-4. **Click any cell** to open the pair detail panel:
-   - Normalized price overlay (base 100)
-   - Cross-correlation function (CCF) : shows lead/lag structure
-   - Cointegration test result with plain-English interpretation
+```bash
+docker compose exec backend python seed_demo.py
+```
 
 ---
 
@@ -65,20 +66,50 @@ Click **Load Preset** in the top bar to ingest the default watchlist (SPY, GLD, 
 
 ## API
 
-FastAPI auto-generates interactive docs at [localhost:8000/docs](http://localhost:8000/docs).
+FastAPI serves interactive OpenAPI docs at [localhost:8000/docs](http://localhost:8000/docs).
 
-Key endpoints:
-- `GET /assets/search?q=spy` : search tickers
-- `POST /assets/load` : enqueue ingestion jobs
-- `GET /correlations/matrix?tickers=SPY,GLD&start=2022-01-01&end=2024-12-31&window=90`
-- `GET /pairs/chart?a=SPY&b=GLD&start=...&end=...`
-- `GET /pairs/ccf?a=SPY&b=GLD&start=...&end=...`
-- `GET /pairs/cointegration?a=SPY&b=GLD&start=...&end=...`
+| Method & Path | Description |
+|---|---|
+| `GET /health` | Health check |
+| `GET /assets/search?q=spy` | Search Yahoo Finance tickers and FRED series |
+| `POST /assets/load` | Enqueue background ingestion jobs for 1–25 tickers |
+| `GET /assets/jobs?ids=a,b` | Poll Celery ingestion job states (`pending`, `running`, `ok`, `no_data`, `error`) |
+| `GET /assets/stats?tickers=...&start=...&end=...` | Per-asset return, volatility, Sharpe ratio, and max drawdown stats |
+| `GET /correlations/matrix?tickers=...&start=...&end=...&window=90` | Rolling correlation matrix, prior-window changes, observation counts, and clustered order |
+| `GET /pairs/chart?a=...&b=...&start=...&end=...` | Aligned pair series (base-100 for prices, raw level for rates) |
+| `GET /pairs/ccf?a=...&b=...&start=...&end=...&max_lag=30` | Cross-correlation function with significance bound and peak lag |
+| `GET /pairs/rolling?a=...&b=...&start=...&end=...&window=90` | Rolling Pearson correlation and beta time series |
+| `GET /pairs/cointegration?a=...&b=...&start=...&end=...` | Engle-Granger test, hedge ratio, half-life, and spread z-score |
+| `GET /macro/series?series_id=...&start=...&end=...` | Fetch a FRED macro series directly |
+
+---
+
+## Development & Testing
+
+### Backend (Python 3.12)
+
+Backend tests require no database, Redis, or network access:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+.venv/bin/python -m pytest backend/tests -q
+```
+
+### Frontend (React 18 + TypeScript + Vite 5 + Vitest)
+
+```bash
+cd frontend
+npm ci
+npm test        # Run Vitest unit tests once
+npm run build   # Type-check and build production bundle
+npm run dev     # Start local Vite dev server
+```
 
 ---
 
 ## Notes
 
-- This is an analysis tool only. No content in this app constitutes investment advice or a recommendation to buy or sell any asset.
-- Data is sourced from Yahoo Finance (`yfinance`) and the FRED API
-- Correlation matrix results are cached in Redis for 1 hour. Asset search results are cached for 24 hours.
+- This is an analysis tool only. Nothing in this application constitutes investment advice or a recommendation regarding any asset.
+- Live market data is sourced from Yahoo Finance (`yfinance`) and the FRED API.
+- Matrix responses are cached in Redis with per-ticker version keys invalidated on ingestion; responses with missing tickers are not cached.

@@ -1,5 +1,4 @@
-import { describe, it } from 'node:test'
-import assert from 'node:assert/strict'
+import { describe, expect, it } from 'vitest'
 import {
   buildAssetStatsCsv,
   buildMatrixCsv,
@@ -9,34 +8,34 @@ import {
 
 describe('CSV export utilities', () => {
   it('escapes commas, quotes, and newlines per RFC 4180', () => {
-    assert.equal(escapeCsvCell('SPY'), 'SPY')
-    assert.equal(escapeCsvCell('CL=F'), 'CL=F')
-    assert.equal(escapeCsvCell('^GSPC'), '^GSPC')
-    assert.equal(escapeCsvCell(null), '')
-    assert.equal(escapeCsvCell('A,B'), '"A,B"')
-    assert.equal(escapeCsvCell('Say "hi"'), '"Say ""hi"""')
-    assert.equal(escapeCsvCell('line1\nline2'), '"line1\nline2"')
+    expect(escapeCsvCell('SPY')).toBe('SPY')
+    expect(escapeCsvCell('CL=F')).toBe('CL=F')
+    expect(escapeCsvCell('^GSPC')).toBe('^GSPC')
+    expect(escapeCsvCell(null)).toBe('')
+    expect(escapeCsvCell('A,B')).toBe('"A,B"')
+    expect(escapeCsvCell('Say "hi"')).toBe('"Say ""hi"""')
+    expect(escapeCsvCell('line1\nline2')).toBe('"line1\nline2"')
   })
 
   it('guards formula-injection payloads in text/ticker cells without altering numbers or numeric strings', () => {
-    assert.equal(isNumericString('-0.2500'), true)
-    assert.equal(isNumericString('+0.1800'), true)
-    assert.equal(isNumericString('-1.2e-5'), true)
-    assert.equal(isNumericString('=1+1'), false)
-    assert.equal(isNumericString('-A1'), false)
+    expect(isNumericString('-0.2500')).toBe(true)
+    expect(isNumericString('+0.1800')).toBe(true)
+    expect(isNumericString('-1.2e-5')).toBe(true)
+    expect(isNumericString('=1+1')).toBe(false)
+    expect(isNumericString('-A1')).toBe(false)
 
     // Numbers and numeric strings are never prefixed
-    assert.equal(escapeCsvCell(-0.25), '-0.25')
-    assert.equal(escapeCsvCell('-0.2500'), '-0.2500')
-    assert.equal(escapeCsvCell('+0.1800'), '+0.1800')
+    expect(escapeCsvCell(-0.25)).toBe('-0.25')
+    expect(escapeCsvCell('-0.2500')).toBe('-0.2500')
+    expect(escapeCsvCell('+0.1800')).toBe('+0.1800')
 
     // Formula payloads in text/ticker cells are neutralized with a leading apostrophe
-    assert.equal(escapeCsvCell('=CMD|calc'), "'=CMD|calc")
-    assert.equal(escapeCsvCell('+HYPERLINK("http://x")'), "\"'+HYPERLINK(\"\"http://x\"\")\"")
-    assert.equal(escapeCsvCell('-2+3+cmd'), "'-2+3+cmd")
-    assert.equal(escapeCsvCell('@SUM(1,2)'), "\"'@SUM(1,2)\"")
-    assert.equal(escapeCsvCell('\t=1+1'), "'\t=1+1")
-    assert.equal(escapeCsvCell(' =1+1'), "' =1+1")
+    expect(escapeCsvCell('=CMD|calc')).toBe("'=CMD|calc")
+    expect(escapeCsvCell('+HYPERLINK("http://x")')).toBe("\"\'+HYPERLINK(\"\"http://x\"\")\"")
+    expect(escapeCsvCell('-2+3+cmd')).toBe("'-2+3+cmd")
+    expect(escapeCsvCell('@SUM(1,2)')).toBe("\"'@SUM(1,2)\"")
+    expect(escapeCsvCell('\t=1+1')).toBe("'\t=1+1")
+    expect(escapeCsvCell(' =1+1')).toBe("' =1+1")
   })
 
   it('serializes correlation and change matrices in exact ticker order', () => {
@@ -49,7 +48,7 @@ describe('CSV export utilities', () => {
       'corr'
     )
     const lines = csv.trim().split('\r\n')
-    assert.deepEqual(lines, [
+    expect(lines).toEqual([
       'Ticker (Correlation),TLT,SPY',
       'TLT,1.0000,-0.2500',
       'SPY,-0.2500,1.0000',
@@ -64,7 +63,7 @@ describe('CSV export utilities', () => {
       'change'
     )
     const changeLines = changeCsv.trim().split('\r\n')
-    assert.deepEqual(changeLines, [
+    expect(changeLines).toEqual([
       'Ticker (Delta vs Prior),TLT,SPY',
       'TLT,0.0000,',
       'SPY,,0.0000',
@@ -103,11 +102,12 @@ describe('CSV export utilities', () => {
       },
     ])
     const lines = csv.trim().split('\r\n')
-    assert.equal(
-      lines[0],
+    expect(lines[0]).toBe(
       'Ticker,Kind,Start,End,Observations,Last,Change,Total Return,Annualized Return,Annualized Volatility,Sharpe Ratio,Max Drawdown'
     )
-    assert.equal(lines[1], 'SPY,price,2025-01-02,2025-12-31,252,580.12,73.4,0.145,0.146,0.152,0.96,-0.084')
-    assert.equal(lines[2], 'FRED:DGS10,rate,2025-01-02,2025-12-31,250,4.25,0.35,,,0.88,,')
+    expect(lines[1]).toBe(
+      'SPY,price,2025-01-02,2025-12-31,252,580.12,73.4,0.145,0.146,0.152,0.96,-0.084'
+    )
+    expect(lines[2]).toBe('FRED:DGS10,rate,2025-01-02,2025-12-31,250,4.25,0.35,,,0.88,,')
   })
 })

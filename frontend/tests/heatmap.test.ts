@@ -1,5 +1,4 @@
-import { describe, it } from 'node:test'
-import assert from 'node:assert/strict'
+import { describe, expect, it } from 'vitest'
 import {
   contrastRatio,
   formatHeatmapCellText,
@@ -24,7 +23,7 @@ describe('heatmap utilities', () => {
       order: ['TLT', 'SPY', 'GLD'],
       matrix: { SPY: {}, GLD: {}, TLT: {} },
     })
-    assert.deepEqual(ordered, ['TLT', 'SPY', 'GLD'])
+    expect(ordered).toEqual(['TLT', 'SPY', 'GLD'])
   })
 
   it('falls back to tickers when order is empty or clustering is disabled', () => {
@@ -33,7 +32,7 @@ describe('heatmap utilities', () => {
       order: [],
       matrix: { SPY: {}, GLD: {} },
     })
-    assert.deepEqual(ordered, ['SPY', 'GLD'])
+    expect(ordered).toEqual(['SPY', 'GLD'])
 
     const unclustered = getOrderedTickers(
       {
@@ -43,7 +42,7 @@ describe('heatmap utilities', () => {
       },
       false
     )
-    assert.deepEqual(unclustered, ['SPY', 'GLD', 'TLT'])
+    expect(unclustered).toEqual(['SPY', 'GLD', 'TLT'])
   })
 
   it('selects correlation vs change matrix values and formats cells cleanly', () => {
@@ -52,29 +51,28 @@ describe('heatmap utilities', () => {
       matrix: { SPY: { SPY: 1, GLD: 0.42 }, GLD: { SPY: 0.42, GLD: 1 } },
       changes: { SPY: { SPY: 0, GLD: -0.18 }, GLD: { SPY: -0.18, GLD: 0 } },
     }
-    assert.equal(getHeatmapMatrixValues(sample, 'corr').SPY.GLD, 0.42)
-    assert.equal(getHeatmapMatrixValues(sample, 'change').SPY.GLD, -0.18)
-    assert.equal(hasAnyOffDiagonalValue(['SPY', 'GLD'], sample.changes), true)
-    assert.equal(
+    expect(getHeatmapMatrixValues(sample, 'corr').SPY.GLD).toBe(0.42)
+    expect(getHeatmapMatrixValues(sample, 'change').SPY.GLD).toBe(-0.18)
+    expect(hasAnyOffDiagonalValue(['SPY', 'GLD'], sample.changes)).toBe(true)
+    expect(
       hasAnyOffDiagonalValue(['SPY', 'GLD'], {
         SPY: { SPY: 0, GLD: null },
         GLD: { SPY: null, GLD: 0 },
-      }),
-      false
-    )
-    assert.equal(formatHeatmapCellText(0.42, 'corr'), '0.42')
-    assert.equal(formatHeatmapCellText(0.18, 'change'), '+0.18')
-    assert.equal(formatHeatmapCellText(-0.18, 'change'), '-0.18')
-    assert.equal(formatHeatmapCellText(null, 'change'), '—')
+      })
+    ).toBe(false)
+    expect(formatHeatmapCellText(0.42, 'corr')).toBe('0.42')
+    expect(formatHeatmapCellText(0.18, 'change')).toBe('+0.18')
+    expect(formatHeatmapCellText(-0.18, 'change')).toBe('-0.18')
+    expect(formatHeatmapCellText(null, 'change')).toBe('—')
   })
 
   it('picks readable cell text from interpolated luminance across dark and light scales', () => {
     // Light theme mid-blue (+0.5) must use dark text, never unreadable white.
-    assert.equal(getHeatmapCellTextColor(0.5, LIGHT_SCALE, '#191919'), '#0b0b0b')
+    expect(getHeatmapCellTextColor(0.5, LIGHT_SCALE, '#191919')).toBe('#0b0b0b')
     // Dark theme neutral (0) must use light text.
-    assert.equal(getHeatmapCellTextColor(0, DARK_SCALE, '#efefef'), '#ffffff')
+    expect(getHeatmapCellTextColor(0, DARK_SCALE, '#efefef')).toBe('#ffffff')
     // Null falls back to neutral text color.
-    assert.equal(getHeatmapCellTextColor(null, LIGHT_SCALE, '#191919'), '#191919')
+    expect(getHeatmapCellTextColor(null, LIGHT_SCALE, '#191919')).toBe('#191919')
 
     // Every sample point in both themes must pick the higher-contrast ink (>= 4.4:1 optimum).
     for (const scale of [DARK_SCALE, LIGHT_SCALE]) {
@@ -85,34 +83,31 @@ describe('heatmap utilities', () => {
         const otherHex = textHex === '#ffffff' ? '#0b0b0b' : '#ffffff'
         const chosenRatio = contrastRatio(bgLum, relativeLuminance(parseHexColor(textHex)!))
         const otherRatio = contrastRatio(bgLum, relativeLuminance(parseHexColor(otherHex)!))
-        assert.ok(chosenRatio >= otherRatio)
-        assert.ok(
-          chosenRatio >= 4.4,
-          `Expected >=4.4 contrast for ${value}, got ${chosenRatio.toFixed(2)}`
-        )
+        expect(chosenRatio).toBeGreaterThanOrEqual(otherRatio)
+        expect(chosenRatio).toBeGreaterThanOrEqual(4.4)
       }
     }
   })
 
   it('hides or shrinks cell labels when container is narrow (390px) and shows them on desktop', () => {
     const mobile8 = getHeatmapLabelSpec(340, 360, 8)
-    assert.equal(mobile8.showLabels, false)
+    expect(mobile8.showLabels).toBe(false)
 
     const mobile6 = getHeatmapLabelSpec(340, 360, 6)
-    assert.equal(mobile6.showLabels, true)
-    assert.equal(mobile6.fontSize, 9)
+    expect(mobile6.showLabels).toBe(true)
+    expect(mobile6.fontSize).toBe(9)
 
     const desktop6 = getHeatmapLabelSpec(680, 520, 6)
-    assert.equal(desktop6.showLabels, true)
-    assert.equal(desktop6.fontSize, 11)
+    expect(desktop6.showLabels).toBe(true)
+    expect(desktop6.fontSize).toBe(11)
   })
 
   it('moves keyboard cursor within grid boundaries', () => {
-    assert.deepEqual(moveHeatmapCursor({ row: 0, col: 0 }, 'ArrowUp', 4), { row: 0, col: 0 })
-    assert.deepEqual(moveHeatmapCursor({ row: 0, col: 0 }, 'ArrowDown', 4), { row: 1, col: 0 })
-    assert.deepEqual(moveHeatmapCursor({ row: 1, col: 2 }, 'ArrowRight', 4), { row: 1, col: 3 })
-    assert.deepEqual(moveHeatmapCursor({ row: 1, col: 3 }, 'ArrowRight', 4), { row: 1, col: 3 })
-    assert.deepEqual(moveHeatmapCursor({ row: 2, col: 2 }, 'Home', 4), { row: 2, col: 0 })
-    assert.deepEqual(moveHeatmapCursor({ row: 2, col: 0 }, 'End', 4), { row: 2, col: 3 })
+    expect(moveHeatmapCursor({ row: 0, col: 0 }, 'ArrowUp', 4)).toEqual({ row: 0, col: 0 })
+    expect(moveHeatmapCursor({ row: 0, col: 0 }, 'ArrowDown', 4)).toEqual({ row: 1, col: 0 })
+    expect(moveHeatmapCursor({ row: 1, col: 2 }, 'ArrowRight', 4)).toEqual({ row: 1, col: 3 })
+    expect(moveHeatmapCursor({ row: 1, col: 3 }, 'ArrowRight', 4)).toEqual({ row: 1, col: 3 })
+    expect(moveHeatmapCursor({ row: 2, col: 2 }, 'Home', 4)).toEqual({ row: 2, col: 0 })
+    expect(moveHeatmapCursor({ row: 2, col: 0 }, 'End', 4)).toEqual({ row: 2, col: 3 })
   })
 })

@@ -1,5 +1,4 @@
-import { describe, it } from 'node:test'
-import assert from 'node:assert/strict'
+import { describe, expect, it } from 'vitest'
 import { computeMatrixInsights } from '../src/utils/insights.ts'
 
 describe('computeMatrixInsights', () => {
@@ -26,19 +25,19 @@ describe('computeMatrixInsights', () => {
       },
     })
 
-    assert.equal(insights.strongestPositive?.a, 'SPY')
-    assert.equal(insights.strongestPositive?.b, 'QQQ')
-    assert.equal(insights.strongestPositive?.value, 0.91)
+    expect(insights.strongestPositive?.a).toBe('SPY')
+    expect(insights.strongestPositive?.b).toBe('QQQ')
+    expect(insights.strongestPositive?.value).toBe(0.91)
 
-    assert.equal(insights.mostNegative?.a, 'SPY')
-    assert.equal(insights.mostNegative?.b, 'DX-Y.NYB')
-    assert.equal(insights.mostNegative?.value, -0.48)
+    expect(insights.mostNegative?.a).toBe('SPY')
+    expect(insights.mostNegative?.b).toBe('DX-Y.NYB')
+    expect(insights.mostNegative?.value).toBe(-0.48)
 
-    assert.equal(insights.biggestChange?.a, 'SPY')
-    assert.equal(insights.biggestChange?.b, 'TLT')
-    assert.equal(insights.biggestChange?.value, -0.45)
-    assert.equal(insights.biggestChange?.currentCorr, -0.22)
-    assert.ok(Math.abs((insights.biggestChange?.priorCorr ?? 0) - 0.23) < 1e-9)
+    expect(insights.biggestChange?.a).toBe('SPY')
+    expect(insights.biggestChange?.b).toBe('TLT')
+    expect(insights.biggestChange?.value).toBe(-0.45)
+    expect(insights.biggestChange?.currentCorr).toBe(-0.22)
+    expect(insights.biggestChange?.priorCorr).toBeCloseTo(0.23, 9)
   })
 
   it('returns null slots when no positive, negative, or change data exists', () => {
@@ -58,8 +57,8 @@ describe('computeMatrixInsights', () => {
       },
     })
 
-    assert.equal(insights.strongestPositive?.value, 0.85)
-    assert.equal(insights.mostNegative, null)
-    assert.equal(insights.biggestChange, null)
+    expect(insights.strongestPositive?.value).toBe(0.85)
+    expect(insights.mostNegative).toBeNull()
+    expect(insights.biggestChange).toBeNull()
   })
 })
