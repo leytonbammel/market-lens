@@ -27,6 +27,8 @@ RATE_TICKERS = frozenset(
 # Index levels nobody can hold: "price" kind for changes, but no Sharpe ratio,
 # performance or diversification.
 NON_INVESTABLE_TICKERS = frozenset({"FRED:CPIAUCSL"})
+# Fear gauges: stress is a sharp rise, not a fall.
+STRESS_ON_RISE_TICKERS = frozenset({"FRED:BAMLH0A0HYM2", "^VIX"})
 MIN_OBSERVATIONS = 10
 MIN_COINT_OBSERVATIONS = 30
 MAX_LEAD_LAG_ROWS = 25
@@ -199,8 +201,11 @@ def stress_correlations(
 ) -> dict[str, Any]:
     """Correlations on the benchmark's worst decile of days against all other days.
 
+    Worst means the largest falls, or the largest rises for STRESS_ON_RISE_TICKERS
+    ("stress_direction"); a day without an adverse move is never a stress day.
     Every change covers exactly one benchmark period, so all series are measured over
-    the same span. "threshold" is a log return (price benchmark) or a level change
+    the same span. A 7-day benchmark (crypto) therefore drops the Mondays of 5-day
+    assets, whose change spans the weekend. "threshold" is a log return (price benchmark) or a level change
     (rate). A pair with too few days of its own is null; both matrices are None when
     the benchmark cannot be split, and "reason" says why.
     """
@@ -212,9 +217,11 @@ def stress_correlations(
             excluded.append({"ticker": t, "reason": "no_data" if s.empty else "low_frequency"})
         else:
             series[t] = s
+    rise = benchmark in STRESS_ON_RISE_TICKERS
     result: dict[str, Any] = {
         "benchmark": benchmark,
         "benchmark_kind": kind_of(benchmark),
+        "stress_direction": "rise" if rise else "fall",
         "threshold": None,
         "n_stress": 0,
         "n_calm": 0,
@@ -235,8 +242,14 @@ def stress_correlations(
     if len(moves) and moves.std(ddof=0) < _EPS:
         result["reason"] = "benchmark_constant"
         return result
-    threshold = moves.quantile(STRESS_QUANTILE) if len(moves) else math.nan
-    days = {"stress": moves.index[moves <= threshold], "calm": moves.index[moves > threshold]}
+    threshold = moves.quantile(1 - STRESS_QUANTILE if rise else STRESS_QUANTILE)
+    # Strictly adverse: with many unchanged days the threshold itself can be zero.
+    # Yields are quoted to 0.01, so differences below _EPS are floating-point noise.
+    if rise:
+        worst = (moves >= threshold) & (moves > _EPS)
+    else:
+        worst = (moves <= threshold) & (moves < -_EPS)
+    days = {"stress": moves.index[worst], "calm": moves.index[~worst]}
     if len(moves):
         result["threshold"] = _level(threshold)
     result["n_stress"], result["n_calm"] = len(days["stress"]), len(days["calm"])
@@ -680,7 +693,8 @@ def portfolio(prices: pd.DataFrame, tickers: list[str], weights: list[float]) ->
 
     Weights are renormalised over the usable assets. Risk contribution is each
     asset's share of portfolio variance; it is negative for an asset that offsets
-    the others. With no result, "reason" is no_assets or no_common_dates.
+    the others. "limited_by" is the asset whose later start cuts the common history.
+    With no result, "reason" is no_assets or no_common_dates.
     """
     series, raw, excluded = {}, {}, []
     for t, weight in zip(tickers, weights, strict=True):
@@ -710,6 +724,7 @@ def portfolio(prices: pd.DataFrame, tickers: list[str], weights: list[float]) ->
         "excluded": excluded,
         "weights": {t: _num(w / total, 6) if total > 0 else 0.0 for t, w in raw.items()},
         "reason": None,
+        "limited_by": None,
     }
     if total <= 0:
         result["reason"] = "no_assets"
@@ -721,6 +736,10 @@ def portfolio(prices: pd.DataFrame, tickers: list[str], weights: list[float]) ->
     if len(levels) < 2:
         result["reason"] = "no_common_dates"
         return result
+
+    starts = {t: series[t].index[0] for t in held}
+    if levels.index[0] > min(starts.values()):
+        result["limited_by"] = max(starts, key=starts.get)
 
     returns = (levels / levels.shift() - 1).iloc[1:]
     mix = returns.mul(pd.Series(held)).sum(axis=1)

@@ -42,7 +42,7 @@ async def get_portfolio(
 ):
     ticker_list, shares = _parse_weights(weights, tickers)
     share_key = ",".join(f"{w:.10g}" for w in shares)
-    cache_key = f"portfolio:v1:{version_key(ticker_list)}:{share_key}:{start}:{end}"
+    cache_key = f"portfolio:v2:{version_key(ticker_list)}:{share_key}:{start}:{end}"
     cached = cache_get(cache_key)
     if cached is not None:
         return cached

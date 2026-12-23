@@ -94,6 +94,16 @@ def test_portfolio_aligns_monthly_with_daily_series():
     assert len(out["dates"]) == 15
 
 
+def test_portfolio_names_the_asset_that_limits_its_history():
+    old, new = walk(DAYS, 1), walk(DAYS[100:], 2)
+    assert portfolio({"OLD": old, "NEW": new}, [1, 1])["limited_by"] == "NEW"
+    assert portfolio({"OLD": old, "NEW": new}, [1, 0])["limited_by"] is None
+    assert portfolio({"OLD": old, "ALSO": walk(DAYS, 3)}, [1, 1])["limited_by"] is None
+    # A month's label is its first day, before the daily series' first date.
+    months = walk(pd.date_range("2020-01-01", periods=15, freq="MS"), 2)
+    assert portfolio({"OLD": old.iloc[3:], "FRED:M": months}, [1, 1])["limited_by"] is None
+
+
 def test_portfolio_without_usable_data():
     empty = portfolio({"FRED:DGS10": walk(DAYS, 1)}, [1])
     assert empty["reason"] == "no_assets" and empty["dates"] == [] and empty["sharpe"] is None
@@ -193,6 +203,28 @@ def test_rate_benchmark_uses_differences():
     assert out["threshold"] == pytest.approx(rate.diff().quantile(0.1), rel=1e-4)
 
 
+@pytest.mark.parametrize("ticker", ["FRED:BAMLH0A0HYM2", "^VIX"])
+def test_stress_is_a_rise_for_spreads_and_volatility(ticker):
+    steps = np.random.default_rng(9).normal(0, 0.05, len(DAYS))
+    rate = stats.kind_of(ticker) == "rate"
+    level = pd.Series(5 + np.cumsum(steps), DAYS) if rate else prices_from(steps, DAYS)
+    out = stress({ticker: level, "A": walk(DAYS, 2)}, ["A"], ticker)
+    assert out["stress_direction"] == "rise" and out["n_stress"] == 40
+    assert out["threshold"] == pytest.approx(np.quantile(steps[1:], 0.9), rel=1e-4)
+    assert stress({"SPY": walk(DAYS, 1)}, ["SPY"])["stress_direction"] == "fall"
+
+
+@pytest.mark.parametrize("ticker, sign", [("FRED:DGS10", -1), ("FRED:BAMLH0A0HYM2", 1)])
+def test_unchanged_days_are_never_stress(ticker, sign):
+    """Fewer than a tenth of the days are adverse, so the decile lands on the zeros."""
+    steps = np.zeros(len(DAYS))
+    steps[5:380:15] = 0.1 * sign  # 25 adverse days
+    steps[6:380:15] = -0.1 * sign
+    out = stress({ticker: pd.Series(5 + np.cumsum(steps), DAYS), "A": walk(DAYS, 2)}, ["A"], ticker)
+    assert out["threshold"] == pytest.approx(0, abs=1e-9)
+    assert (out["n_stress"], out["n_calm"]) == (25, 374)
+
+
 # --- endpoints -------------------------------------------------------------
 
 
@@ -229,7 +261,7 @@ def test_portfolio_endpoint(client, cache):
     out = get(client, "/portfolio", tickers="SPY,GLD", weights="60,40", **RANGE)
     assert set(out) == {
         "dates", "index", "drawdown", "ann_return", "ann_vol", "sharpe", "max_drawdown",
-        "risk_contribution", "excluded", "weights", "reason",
+        "risk_contribution", "excluded", "weights", "reason", "limited_by",
     }
     assert out["weights"] == {"SPY": 0.6, "GLD": 0.4}
     assert list(cache.values()) == [out]
@@ -256,7 +288,7 @@ def test_bad_weights_are_422(client, tickers, weights):
 def test_stress_endpoint(client, cache, versions):
     out = get(client, "/correlations/stress", tickers="GLD,FRED:DGS10", **RANGE)
     assert set(out) == {
-        "benchmark", "benchmark_kind", "threshold", "n_stress", "n_calm", "tickers", "excluded",
+        "benchmark", "benchmark_kind", "stress_direction", "threshold", "n_stress", "n_calm", "tickers", "excluded",
         "stress", "calm", "observations", "reason", "note",
     }
     assert out["benchmark"] == "SPY" and out["n_stress"] == 40

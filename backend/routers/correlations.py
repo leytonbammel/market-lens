@@ -83,7 +83,7 @@ async def get_stress_correlations(
 ):
     ticker_list = parse_tickers(tickers)
     versions = version_key([*ticker_list, benchmark])
-    cache_key = f"stress:v1:{versions}:{start}:{end}"  # the last ticker is the benchmark
+    cache_key = f"stress:v2:{versions}:{start}:{end}"  # the last ticker is the benchmark
     cached = cache_get(cache_key)
     if cached is not None:
         return cached
