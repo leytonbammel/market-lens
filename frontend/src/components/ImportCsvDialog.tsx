@@ -175,7 +175,7 @@ export default function ImportCsvDialog({ open, onClose }: ImportCsvDialogProps)
   const kind = resolveSeriesKind(chosenKind, preview?.suggested_kind ?? 'price', existing?.kind)
   const kindNote = KIND_OPTIONS.find((option) => option.value === kind)?.note
   const warnings = preview
-    ? [...(kind === 'price' ? preview.price_warnings : []), ...preview.warnings]
+    ? [...(kind === 'price' ? preview.price_warnings : preview.rate_warnings), ...preview.warnings]
     : []
   const canSave = Boolean(file && preview && isNameValid && !isSaving)
 

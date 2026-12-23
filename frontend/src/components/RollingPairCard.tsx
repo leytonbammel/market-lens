@@ -2,6 +2,7 @@ import React, { useMemo } from 'react'
 import { useRollingPair } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
+import { formatSmall } from '../utils/numbers.ts'
 import { shouldHideWeekends } from '../utils/pairChart.ts'
 import Card from './Card.tsx'
 import Plot from './Plot.tsx'
@@ -90,7 +91,7 @@ export default function RollingPairCard() {
       line: { color: tokens.series[1], width: 2 },
       connectgaps: false,
       showlegend: false,
-      hovertemplate: `β (${focusPair.a} on ${focusPair.b}) = %{y:.3f}<extra></extra>`,
+      hovertemplate: `β (${focusPair.a} on ${focusPair.b}) = %{y:.4~g}<extra></extra>`,
     }
 
     const betaLayout: Record<string, unknown> = {
@@ -162,7 +163,7 @@ export default function RollingPairCard() {
               </span>
             ) : null}
             {latestBeta !== null ? (
-              <span className="pair-badge">β = {latestBeta.toFixed(2)}</span>
+              <span className="pair-badge">β = {formatSmall(latestBeta, 2)}</span>
             ) : null}
           </div>
         ) : null

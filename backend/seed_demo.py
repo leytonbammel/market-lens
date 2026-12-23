@@ -172,8 +172,8 @@ def seed_demo(end_date: date | None = None, seed: int = 42, force: bool = False)
     print("WARNING: Seeding SYNTHETIC demo data (not real market prices).")
     print("Note: The API must have started once so the price_data table exists.")
     rows = generate_demo_rows(end_date=end_date, seed=seed)
+    _clear_demo_fetch_log(DEMO_TICKERS)  # first: if it failed later, the rows would look fresh
     _upsert_rows(rows)
-    _clear_demo_fetch_log(DEMO_TICKERS)
     for ticker in DEMO_TICKERS:
         bump_ticker_version(ticker)
     print(

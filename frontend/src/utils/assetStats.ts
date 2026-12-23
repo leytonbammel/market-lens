@@ -1,3 +1,4 @@
+import { formatSmall } from './numbers.ts'
 import type { AssetStatRow } from '../api/marketApi.ts'
 
 export type AssetStatSortKey =
@@ -95,7 +96,7 @@ export function formatLevel(value: number | null | undefined): string {
   const abs = Math.abs(value)
   if (abs === 0) return '0.00'
   if (abs < 0.01) return formatSignificant(value, 4)
-  if (abs < 10) return value.toFixed(3)
+  if (abs < 10) return formatSmall(value, 3, 4)
   return value.toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
@@ -114,7 +115,7 @@ export function formatSignedChange(
     return `${prefix}${formatSignificant(value, kind === 'rate' ? 3 : 4)}`
   }
   if (kind === 'rate') {
-    return `${prefix}${value.toFixed(2)}`
+    return `${prefix}${formatSmall(value, 2)}`
   }
   if (abs >= 1000) {
     const formatted = abs.toLocaleString('en-US', {
@@ -136,7 +137,7 @@ export function formatAnnVol(
     if (abs > 0 && abs < 0.01) {
       return `${formatSignificant(value, 3)} lvl`
     }
-    return `${value.toFixed(2)} lvl`
+    return `${formatSmall(value, 2)} lvl`
   }
   return formatPercent(value, 1)
 }

@@ -4,6 +4,7 @@ import type {
   StressReason,
 } from '../api/marketApi.ts'
 import { isJobUnsatisfied, type TickerIngestionStatus } from './ingestion.ts'
+import { formatSmall } from './numbers.ts'
 import { isCsvTicker } from './presets.ts'
 
 export const HEATMAP_REGIMES = ['all', 'stress', 'calm', 'stress_diff'] as const
@@ -155,7 +156,7 @@ export function formatStressThreshold(
   const sign = threshold > 0 ? '+' : ''
   if (benchmarkKind === 'rate') {
     const abs = Math.abs(threshold)
-    const formatted = abs > 0 && abs < 0.001 ? threshold.toPrecision(3) : threshold.toFixed(3)
+    const formatted = abs > 0 && abs < 0.001 ? threshold.toPrecision(3) : formatSmall(threshold, 3)
     return `${op} ${sign}${formatted} level change`
   }
   const pct = threshold * 100

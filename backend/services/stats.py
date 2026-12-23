@@ -314,8 +314,9 @@ def pair_chart(a: pd.Series, b: pd.Series, kind_a: str, kind_b: str) -> dict[str
         if kind == "price":
             # Both prices share one base date so the lines start together.
             base = values[usable].iloc[0] if usable.any() else np.nan
-            values = values / base * 100
-        return [_num(v) for v in values]
+            return [_num(v) for v in values / base * 100]
+        # Rates may be decimals (0.0425), whose changes fixed places would erase.
+        return [None if pd.isna(v) else _level(v) for v in values]
 
     return {
         "dates": _dates(levels.index),
@@ -502,7 +503,7 @@ def rolling_pair(
     return {
         "dates": _dates(corr.index),
         "corr": [_num(v) for v in corr],
-        "beta": [_num(v) for v in beta],
+        "beta": [_level(v) for v in beta],
     }
 
 
@@ -624,7 +625,7 @@ def _asset_row(ticker: str, s: pd.Series, kinds: Kinds | None) -> dict[str, Any]
         "last": _level(last),
         "total_return": _num(total_return),
         "ann_return": _num(ann_return),
-        "ann_vol": _num(ann_vol),
+        "ann_vol": _level(ann_vol) if kind == "rate" and ann_vol is not None else _num(ann_vol),
         "sharpe": _num(sharpe),
         "max_drawdown": _num(max_drawdown),
         "change": _level(last - first),

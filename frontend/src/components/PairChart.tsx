@@ -2,9 +2,12 @@ import React, { useMemo } from 'react'
 import { usePairChart } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
-import { isSingleAxisPair, shouldHideWeekends } from '../utils/pairChart.ts'
+import { isSingleAxisPair, type SeriesKind, shouldHideWeekends } from '../utils/pairChart.ts'
 import Card from './Card.tsx'
 import Plot from './Plot.tsx'
+
+/** Rates keep significant digits: one stored as a decimal moves by less than 0.01. */
+const hoverFormat = (kind: SeriesKind) => (kind === 'rate' ? '.6~g' : '.2f')
 
 export default function PairChart() {
   const focusPair = useMarketStore((s) => s.focusPair)
@@ -97,7 +100,7 @@ export default function PairChart() {
           yaxis: 'y',
           line: { color: tokens.series[0], width: 2 },
           connectgaps: false,
-          hovertemplate: `${focusPair.a}: %{y:.2f}<extra></extra>`,
+          hovertemplate: `${focusPair.a}: %{y:${hoverFormat(data.a_kind)}}<extra></extra>`,
         },
         {
           x: data.dates,
@@ -109,7 +112,7 @@ export default function PairChart() {
           yaxis: 'y2',
           line: { color: tokens.series[1], width: 2 },
           connectgaps: false,
-          hovertemplate: `${focusPair.b}: %{y:.2f}<extra></extra>`,
+          hovertemplate: `${focusPair.b}: %{y:${hoverFormat(data.b_kind)}}<extra></extra>`,
         },
       ],
       plotLayout: {

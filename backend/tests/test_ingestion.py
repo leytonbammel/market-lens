@@ -447,8 +447,13 @@ def test_seed_demo_is_deterministic_and_prints_synthetic(monkeypatch, capsys):
 
     upserted = []
     cleared = []
+
+    def upsert(rows):
+        assert cleared, "a failure after the upsert would leave synthetic data marked fresh"
+        upserted.extend(rows)
+
     monkeypatch.setattr(seed_demo_mod, "_existing_demo_tickers", lambda tickers: [])
-    monkeypatch.setattr(tasks_mod, "_upsert_rows", lambda rows: upserted.extend(rows))
+    monkeypatch.setattr(tasks_mod, "_upsert_rows", upsert)
     monkeypatch.setattr(seed_demo_mod, "_clear_demo_fetch_log", lambda tickers: cleared.extend(tickers))
     monkeypatch.setattr(cache_mod, "bump_ticker_version", lambda t: 1)
 

@@ -2,13 +2,14 @@ import React, { useMemo } from 'react'
 import { useCointegration } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
+import { formatSmall } from '../utils/numbers.ts'
 import { shouldHideWeekends } from '../utils/pairChart.ts'
 import Card from './Card.tsx'
 import Plot from './Plot.tsx'
 
 function formatMetric(value: number | null | undefined, digits: number, suffix = ''): string {
   if (value === null || value === undefined || Number.isNaN(value)) return '—'
-  return `${value.toFixed(digits)}${suffix}`
+  return `${formatSmall(value, digits)}${suffix}`
 }
 
 function latestFinite(values: (number | null)[] | undefined): number | null {

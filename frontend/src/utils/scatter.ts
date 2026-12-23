@@ -1,3 +1,4 @@
+import { formatSmall } from './numbers.ts'
 import type { ScatterPoint } from '../api/marketApi.ts'
 
 export interface RegressionSegment {
@@ -46,8 +47,7 @@ export function computeRegressionLine(
 
 export function formatRegressionBeta(beta: number | null | undefined): string {
   if (typeof beta !== 'number' || !Number.isFinite(beta)) return '—'
-  const normalized = Math.abs(beta) < 0.0005 ? 0 : beta
-  return normalized.toFixed(3)
+  return formatSmall(beta, 3)
 }
 
 export function formatRegressionAlpha(alpha: number | null | undefined): string {

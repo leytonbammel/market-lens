@@ -14,6 +14,7 @@ import workers.tasks as tasks
 from conftest import walk
 from main import app
 from routers.params import is_valid_ticker
+from services import stats
 from services.csv_import import MAX_ERRORS, MAX_ROWS, CsvImportError, is_csv_ticker, parse_csv
 
 HEADER = {"X-Requested-With": "marketlens"}
@@ -407,3 +408,44 @@ def test_an_imported_rate_without_data_in_range_keeps_its_kind(use_prices, monke
     assert stress["benchmark_kind"] == "rate" and stress["reason"] == "benchmark_no_data"
     portfolio = get("/portfolio", tickers="SPY,CSV:spread", weights="1,1")
     assert portfolio["excluded"] == [{"ticker": "CSV:spread", "reason": "not_investable"}]
+
+
+def test_decimal_rates_keep_their_precision():
+    """0.0425 for 4.25%: rounding to 4 places would erase most daily changes."""
+    days = pd.bdate_range("2022-01-03", periods=200, tz="UTC")
+    percent = 4 + pd.Series(np.random.default_rng(3).normal(0, 0.03, 200), index=days).cumsum()
+    decimal, spy = percent / 100, walk(days, 1)
+    chart = stats.pair_chart(decimal, spy, "rate", "price")
+    assert chart["a"] == pytest.approx(decimal.tolist(), rel=1e-7)
+    rows = stats.asset_stats(pd.DataFrame({"CSV:d": decimal, "CSV:p": percent}),
+                             ["CSV:d", "CSV:p"], {"CSV:d": "rate", "CSV:p": "rate"})
+    assert rows[0]["ann_vol"] * 100 == pytest.approx(rows[1]["ann_vol"], rel=1e-6)
+    small, large = (stats.rolling_pair(s, spy, "rate", "price", 60)["beta"] for s in (decimal, percent))
+    assert [v * 100 for v in small] == pytest.approx(large, rel=1e-6)
+
+
+def test_warns_about_outlying_steps_of_a_rate():
+    def warnings(values):
+        rows = "".join(f"{date(2024, 1, 1) + timedelta(days=i)},{v}\n" for i, v in enumerate(values))
+        return " ".join(parse_csv(f"date,value\n{rows}".encode()).rate_warnings)
+
+    spread = [round(0.1 * np.sin(i), 3) for i in range(40)]  # crosses zero all the time
+    assert warnings(spread) == ""
+    assert warnings([5.0] * 20 + [5.25] * 20 + [4.75] * 20) == ""  # a policy rate, mostly flat
+    typo = [*spread[:20], 42.5, *spread[21:]]
+    assert "2 steps" in warnings(typo) and "2024-01-21" in warnings(typo)
+    flat = [5.0 + 0.25 * (i // 5) for i in range(60)]
+    flat[30] = 650
+    assert "2 steps" in warnings(flat)
+    assert warnings([1, 1.1, 500]) == ""  # too few steps to know what is usual
+
+
+def test_rate_outliers_are_reported_only_for_a_rate(db):
+    values = [round(3 + 0.1 * np.sin(i), 3) for i in range(40)]
+    values[20] = 20
+    rows = "".join(f"{date(2024, 1, 1) + timedelta(days=i)},{v}\n" for i, v in enumerate(values))
+    data = f"date,value\n{rows}".encode()
+    warned = upload(data, kind="rate").json()["warnings"]
+    assert len(warned) == 1 and "usual" in warned[0]
+    assert upload(data, kind="price").json()["warnings"] == []
+    assert upload(data, name=None, path="/assets/upload/preview").json()["rate_warnings"] == warned

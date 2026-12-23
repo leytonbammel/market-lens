@@ -50,7 +50,7 @@ export default function PairScatterCard() {
           size: 5,
           opacity: 0.65,
         },
-        hovertemplate: `%{customdata}<br>${focusPair.b}: %{x:.4f}<br>${focusPair.a}: %{y:.4f}<extra></extra>`,
+        hovertemplate: `%{customdata}<br>${focusPair.b}: %{x:.4~g}<br>${focusPair.a}: %{y:.4~g}<extra></extra>`,
       },
     ]
 

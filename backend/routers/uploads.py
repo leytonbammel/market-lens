@@ -146,6 +146,7 @@ async def preview_upload(request: Request):
         **_summary(series),
         "suggested_kind": series.suggested_kind,
         "price_warnings": series.price_warnings,
+        "rate_warnings": series.rate_warnings,
         "head": points[:PREVIEW_ROWS],
         "tail": points[PREVIEW_ROWS:][-PREVIEW_ROWS:],
     }
@@ -169,8 +170,8 @@ async def upload_series(request: Request):
         ) from None
     await asyncio.to_thread(bump_ticker_version, ticker)  # drops cached results
     summary = _summary(series)
-    if kind == "price":
-        summary["warnings"] = [*series.price_warnings, *series.warnings]
+    extra = series.price_warnings if kind == "price" else series.rate_warnings
+    summary["warnings"] = [*extra, *series.warnings]
     return {"ticker": ticker, "kind": kind, **summary, "replaced": replaced}
 
 

@@ -50,7 +50,8 @@ describe('scatter utils', () => {
 
   it('formats beta, alpha, and R2 cleanly without negative zero', () => {
     expect(formatRegressionBeta(1.2346)).toBe('1.235')
-    expect(formatRegressionBeta(-0.0001)).toBe('0.000')
+    expect(formatRegressionBeta(-0.0001)).toBe('-0.0001')
+    expect(formatRegressionBeta(-1e-12)).toBe('0.000')
     expect(formatRegressionBeta(null)).toBe('—')
     expect(formatRegressionAlpha(0.00124)).toBe('+0.0012')
     expect(formatRegressionAlpha(-0.0005)).toBe('-0.0005')

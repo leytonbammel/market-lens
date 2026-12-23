@@ -291,6 +291,8 @@ export interface UploadPreview extends UploadSummary {
   suggested_kind: SeriesKind
   /** Apply only if the series is stored as a price. */
   price_warnings: string[]
+  /** Apply only if the series is stored as a rate. */
+  rate_warnings: string[]
   head: UploadPoint[]
   tail: UploadPoint[]
 }
