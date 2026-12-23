@@ -9,6 +9,7 @@ Conventions
 import logging
 import math
 from collections.abc import Callable, Iterable, Mapping
+from datetime import date
 from functools import cache
 from itertools import combinations
 from statistics import NormalDist
@@ -94,10 +95,11 @@ def _clean(series: pd.Series) -> pd.Series:
 
 def _low_frequency(s: pd.Series) -> tuple[float, str] | None:
     """(median gap in days, pandas period) if the series is slower than daily."""
-    if len(s) < 3:
+    if len(s) < 2:
         return None
     gap = float(np.median(np.diff(s.index.to_numpy()) / np.timedelta64(1, "D")))
-    if gap <= 5:
+    # A single gap may be a holiday or missing days, unless it is about a month long.
+    if gap <= (5 if len(s) > 2 else 25):
         return None
     period = "W" if gap <= 10 else "M" if gap <= 45 else "Q" if gap <= 135 else "Y"
     return gap, period
@@ -752,26 +754,55 @@ def diversification(
     return result
 
 
+def _covered(day: pd.Timestamp, period: str | None) -> pd.Timestamp:
+    """The last day a value stands for: a month's label is its first day."""
+    return day.to_period(period).end_time.normalize() if period else day
+
+
 def _end_limited_by(held: dict[str, pd.Series], common_end: pd.Timestamp) -> str | None:
     """The series whose end, over a week before the latest, cuts the common history."""
     slowest = _slowest(held)
-
-    def covered(day: pd.Timestamp, period: str | None) -> pd.Timestamp:
-        """The last day a value stands for: a month's label is its first day."""
-        return day.to_period(period).end_time.normalize() if period else day
-
     latest = max(s.index[-1] for s in held.values())
     ends = {}
     for name, s in held.items():
         low = _low_frequency(s)
-        ends[name] = min(latest, covered(s.index[-1], low[1] if low else None))
+        ends[name] = min(latest, _covered(s.index[-1], low[1] if low else None))
     first = min(ends, key=ends.get)
-    gaps = (latest - covered(common_end, slowest[1] if slowest else None), latest - ends[first])
+    gaps = (latest - _covered(common_end, slowest[1] if slowest else None), latest - ends[first])
     return first if min(gaps).days > LIMITED_BY_MIN_DAYS else None
 
 
+def _stale_in_last_period(
+    held: dict[str, pd.Series], common_end: pd.Timestamp, end: date | None
+) -> list[dict[str, str]]:
+    """Series whose value for the last period is over a week older than that period's end.
+
+    The period may not be over yet, so its end is at most `end`, or else the latest held date.
+    """
+    slowest = _slowest(held)
+    if not slowest:
+        return []
+    period = slowest[1]
+    known = pd.Timestamp(end) if end else max(s.index[-1] for s in held.values())
+    period_end = min(_covered(common_end, period), known)
+    stale = []
+    for name, s in held.items():
+        low = _low_frequency(s)
+        own = low[1] if low else None
+        if own == period:
+            continue
+        last = s.index[s.index.to_period(period) == common_end.to_period(period)][-1]
+        if (period_end - _covered(last, own)).days > LIMITED_BY_MIN_DAYS:
+            stale.append({"ticker": name, "last": last.strftime("%Y-%m-%d")})
+    return stale
+
+
 def portfolio(
-    prices: pd.DataFrame, tickers: list[str], weights: list[float], kinds: Kinds | None = None
+    prices: pd.DataFrame,
+    tickers: list[str],
+    weights: list[float],
+    kinds: Kinds | None = None,
+    end: date | None = None,
 ) -> dict[str, Any]:
     """Growth of 100 in a mix rebalanced every period, on the assets' common dates.
 
@@ -780,6 +811,8 @@ def portfolio(
     the others. "limited_by" is the asset whose start, over a week later, cuts the common history;
     "end_limited_by" is the same for the end. "frequency" is the period between values: daily,
     or that of the slowest held asset, which "frequency_limited_by" names if others are faster.
+    "stale_in_last_period" lists faster assets whose data stops well before that period's end
+    (`end` is the last day data could exist for) and that "end_limited_by" does not name.
     With no result, "reason" is no_assets or no_common_dates.
     """
     series, raw, excluded = {}, {}, []
@@ -812,6 +845,7 @@ def portfolio(
         "reason": None,
         "limited_by": None,
         "end_limited_by": None,
+        "stale_in_last_period": [],
         "frequency": None,
         "frequency_limited_by": None,
     }
@@ -836,6 +870,11 @@ def portfolio(
     if levels.index[0] > first and (last - first).days > LIMITED_BY_MIN_DAYS:
         result["limited_by"] = max(starts, key=starts.get)
     result["end_limited_by"] = _end_limited_by(used, levels.index[-1])
+    result["stale_in_last_period"] = [
+        item
+        for item in _stale_in_last_period(used, levels.index[-1], end)
+        if item["ticker"] != result["end_limited_by"]
+    ]
 
     returns = (levels / levels.shift() - 1).iloc[1:]
     mix = returns.mul(pd.Series(held)).sum(axis=1)

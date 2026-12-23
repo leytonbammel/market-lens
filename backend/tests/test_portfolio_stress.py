@@ -1,4 +1,5 @@
 import json
+from datetime import date
 
 import numpy as np
 import pandas as pd
@@ -147,6 +148,42 @@ def test_monthly_labels_do_not_look_like_a_cut_end():
     assert portfolio({"A": day[:-60], "M": covered}, [1, 1])["end_limited_by"] == "A"
 
 
+def test_two_monthly_values_are_monthly():
+    """Over about two months a monthly series has two values, which is one gap to judge by."""
+    days = pd.bdate_range("2021-05-03", "2021-06-30")
+    months = walk(pd.date_range("2021-05-01", periods=2, freq="MS"), 2)
+    alone = portfolio({"M": months}, [1])
+    assert alone["frequency"] == "monthly" and alone["dates"] == ["2021-05-01", "2021-06-01"]
+    mixed = portfolio({"A": walk(days, 1), "M": months}, [1, 1])
+    assert (mixed["frequency"], mixed["frequency_limited_by"]) == ("monthly", "M")
+    assert mixed["dates"] == ["2021-05-01", "2021-06-01"]
+    # Two daily values, even over a long holiday, are still daily.
+    assert portfolio({"A": walk(days[[0, 8]], 1)}, [1])["frequency"] == "daily"
+
+
+def test_portfolio_names_series_that_stop_within_the_last_period():
+    days = pd.bdate_range("2020-01-01", "2021-06-29")
+    day, stale = walk(days, 1), walk(days[:-12], 3)
+    months = walk(pd.date_range("2020-01-01", "2021-06-01", freq="MS"), 2)
+    flag = [{"ticker": "B", "last": "2021-06-11"}]
+
+    def flagged(columns, weights=None, end=None):
+        frame, weights = pd.DataFrame(columns), weights or [1] * len(columns)
+        return stats.portfolio(frame, list(columns), weights, end=end)["stale_in_last_period"]
+
+    assert flagged({"A": day, "B": stale, "M": months}) == flag
+    assert flagged({"A": day, "B": stale, "M": months}, [1, 0, 1]) == []  # not held
+    assert flagged({"A": day, "B": walk(days[:-4], 3), "M": months}) == []  # a late update
+    assert flagged({"A": day, "B": stale}) == []  # daily values: end_limited_by covers it
+    # Without another daily series, the requested end tells; the month may not be over by then.
+    assert flagged({"B": stale, "M": months}) == []
+    assert flagged({"B": stale, "M": months}, end=date(2021, 12, 31)) == flag
+    assert flagged({"B": stale, "M": months}, end=date(2021, 6, 14)) == []
+    # Cut off a month early, it is named as the end's limit instead.
+    out = portfolio({"A": day, "B": walk(days[:-30], 3), "M": months}, [1, 1, 1])
+    assert out["end_limited_by"] == "B" and out["stale_in_last_period"] == []
+
+
 def test_portfolio_without_usable_data():
     empty = portfolio({"FRED:DGS10": walk(DAYS, 1)}, [1])
     assert empty["reason"] == "no_assets" and empty["dates"] == [] and empty["sharpe"] is None
@@ -211,6 +248,14 @@ def test_stress_pair_with_little_overlap_is_null_alone():
     assert out["stress"]["SPY"]["A"] is not None and out["stress"]["A"]["NEW"] is None
     assert out["calm"]["A"]["NEW"] is not None
     assert out["reason"] is None
+
+
+def test_stress_excludes_a_series_with_two_monthly_values():
+    months = pd.date_range("2020-01-01", periods=2, freq="MS")
+    columns = {"SPY": walk(DAYS, 1), "A": walk(DAYS, 2), "FRED:M": walk(months, 3)}
+    assert stress(columns, ["A", "FRED:M"])["excluded"] == [
+        {"ticker": "FRED:M", "reason": "low_frequency"}
+    ]
 
 
 def test_stress_excludes_missing_and_low_frequency_series():
@@ -308,7 +353,7 @@ def test_portfolio_endpoint(client, cache):
     assert set(out) == {
         "dates", "index", "drawdown", "ann_return", "ann_vol", "sharpe", "max_drawdown",
         "risk_contribution", "excluded", "weights", "reason", "limited_by",
-        "end_limited_by", "frequency", "frequency_limited_by",
+        "end_limited_by", "stale_in_last_period", "frequency", "frequency_limited_by",
     }
     assert out["weights"] == {"SPY": 0.6, "GLD": 0.4}
     assert list(cache.values()) == [out]

@@ -256,6 +256,8 @@ export function getPortfolioPending(
   return held.filter((ticker) => noData.includes(ticker))
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
 const PERIOD_NOUNS: Record<PortfolioFrequency, string> = {
   daily: 'days',
   weekly: 'weeks',
@@ -271,6 +273,44 @@ export function getPortfolioPeriodLabels(
   return {
     adverb: frequency[0].toUpperCase() + frequency.slice(1),
     dates: `common ${PERIOD_NOUNS[frequency]}`,
+  }
+}
+
+/** A period's date, its first day, written as the period: "Jun 2021" for 2021-06-01. */
+export function formatPortfolioDate(
+  iso: string,
+  frequency: PortfolioFrequency | null | undefined
+): string {
+  const [year, month] = iso.split('-')
+  switch (frequency) {
+    case 'weekly':
+      return `week of ${iso}`
+    case 'monthly':
+      return `${MONTHS[Number(month) - 1]} ${year}`
+    case 'quarterly':
+      return `Q${Math.ceil(Number(month) / 3)} ${year}`
+    case 'yearly':
+      return year
+    default:
+      return iso
+  }
+}
+
+/** The same as a Plotly date format; undefined keeps the full date. */
+export function getPortfolioHoverFormat(
+  frequency: PortfolioFrequency | null | undefined
+): string | undefined {
+  switch (frequency) {
+    case 'weekly':
+      return 'week of %Y-%m-%d'
+    case 'monthly':
+      return '%b %Y'
+    case 'quarterly':
+      return 'Q%q %Y'
+    case 'yearly':
+      return '%Y'
+    default:
+      return undefined
   }
 }
 

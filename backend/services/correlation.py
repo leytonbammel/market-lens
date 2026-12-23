@@ -160,7 +160,10 @@ async def portfolio(
     """The portfolio, and whether every ticker had data (so it is safe to cache)."""
     prices, kinds = await _shared_prices(tickers, start, end)
     complete = all(t in prices.columns for t in tickers)
-    result = await asyncio.to_thread(stats.portfolio, prices, tickers, weights, kinds)
+    known_until = min(end, date.today())
+    result = await asyncio.to_thread(
+        stats.portfolio, prices, tickers, weights, kinds, known_until
+    )
     return result, complete
 
 

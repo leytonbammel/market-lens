@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from conftest import walk
-from services import correlation as service
+from services import correlation as service, stats
 
 START, END = date(2020, 1, 1), date(2024, 12, 31)
 
@@ -63,6 +63,13 @@ def test_low_frequency_series_is_resampled(use_prices):
     use_prices({"SPY": stock[stock.index.dayofweek < 5], "FRED:CPIAUCSL": cpi})
     rho = matrix(["SPY", "FRED:CPIAUCSL"], 36)["SPY"]["FRED:CPIAUCSL"]
     assert rho > 0.9
+
+
+def test_two_monthly_values_align_with_daily_ones():
+    days = pd.bdate_range("2021-05-03", "2021-06-30")
+    months = pd.Series([1.0, 2.0], pd.DatetimeIndex(["2021-05-01", "2021-06-01"]))
+    levels = stats.align_pair(walk(days, 1), months)  # May 1 was a Saturday
+    assert levels.index.tolist() == months.index.tolist()
 
 
 def test_short_range_still_gives_a_matrix(use_prices):

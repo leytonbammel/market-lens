@@ -8,6 +8,8 @@ import {
   equalWeightValue,
   formatPortfolioExclusionReason,
   formatPortfolioReason,
+  formatPortfolioDate,
+  getPortfolioHoverFormat,
   getPortfolioPeriodLabels,
   getPortfolioPending,
   isExclusionPending,
@@ -127,6 +129,17 @@ describe('portfolio utilities', () => {
     expect(getPortfolioPeriodLabels('monthly')).toEqual({ adverb: 'Monthly', dates: 'common months' })
     expect(getPortfolioPeriodLabels('quarterly').dates).toBe('common quarters')
     expect(getPortfolioPeriodLabels(null)).toEqual({ adverb: 'Periodically', dates: 'common dates' })
+  })
+
+  it('shows the first day of a period as the period', () => {
+    expect(formatPortfolioDate('2021-06-01', 'daily')).toBe('2021-06-01')
+    expect(formatPortfolioDate('2021-05-31', 'weekly')).toBe('week of 2021-05-31')
+    expect(formatPortfolioDate('2021-06-01', 'monthly')).toBe('Jun 2021')
+    expect(formatPortfolioDate('2021-04-01', 'quarterly')).toBe('Q2 2021')
+    expect(formatPortfolioDate('2021-01-01', 'yearly')).toBe('2021')
+    expect(formatPortfolioDate('2021-01-01', null)).toBe('2021-01-01')
+    expect(getPortfolioHoverFormat('monthly')).toBe('%b %Y')
+    expect(getPortfolioHoverFormat('daily')).toBeUndefined()
   })
 
   it('knows when an empty portfolio is only waiting for data', () => {

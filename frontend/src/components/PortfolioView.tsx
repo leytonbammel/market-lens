@@ -14,9 +14,11 @@ import {
   computeNormalizedShares,
   computePortfolioDrawdownYRange,
   computeRiskBarXRange,
+  formatPortfolioDate,
   formatPortfolioExclusionReason,
   formatPortfolioReason,
   formatWeightForInput,
+  getPortfolioHoverFormat,
   getPortfolioPending,
   getPortfolioPeriodLabels,
   getWeightInputHint,
@@ -228,8 +230,12 @@ export default function PortfolioView({ statuses, isAnyLoading }: PortfolioViewP
 
   const periodLabels = getPortfolioPeriodLabels(data?.frequency)
   const hasSeries = Boolean(data && !data.reason && data.dates.length >= 2)
-  const actualStart = hasSeries && data ? data.dates[0] : null
-  const actualEnd = hasSeries && data ? data.dates[data.dates.length - 1] : null
+  const actualStart = hasSeries && data ? formatPortfolioDate(data.dates[0], data.frequency) : null
+  const actualEnd =
+    hasSeries && data
+      ? formatPortfolioDate(data.dates[data.dates.length - 1], data.frequency)
+      : null
+  const staleAssets = data?.stale_in_last_period ?? []
 
   const { valuePlotData, valuePlotLayout } = useMemo(() => {
     if (!data || !hasSeries) {
@@ -261,6 +267,8 @@ export default function PortfolioView({ statuses, isAnyLoading }: PortfolioViewP
       showgrid: true,
       zeroline: false,
     }
+    const hoverFormat = getPortfolioHoverFormat(data.frequency)
+    if (hoverFormat) xaxis.hoverformat = hoverFormat
     if (hideWeekends) {
       xaxis.rangebreaks = [{ bounds: ['sat', 'mon'] }]
     }
@@ -602,6 +610,23 @@ export default function PortfolioView({ statuses, isAnyLoading }: PortfolioViewP
               <span className="mono">{dateRange.end}</span>) — limited by{' '}
               <span className="mono">{data.end_limited_by}</span>, whose data stops earliest. Newer
               data of the other assets is not used.
+            </span>
+          </div>
+        )}
+
+        {hasSeries && staleAssets.length > 0 && !isPlaceholderData && (
+          <div className="notice-banner" role="status">
+            <span className="notice-banner-tag">Stale data</span>
+            <span className="notice-banner-text">
+              The value for <span className="mono">{actualEnd}</span> uses older prices:{' '}
+              {staleAssets.map((item, idx) => (
+                <React.Fragment key={item.ticker}>
+                  {idx > 0 ? ', ' : ''}
+                  <span className="mono">{item.ticker}</span> (last{' '}
+                  <span className="mono">{item.last}</span>)
+                </React.Fragment>
+              ))}
+              .
             </span>
           </div>
         )}

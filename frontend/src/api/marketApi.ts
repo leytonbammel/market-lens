@@ -187,6 +187,8 @@ export interface PortfolioResponse {
   limited_by: string | null
   /** The same for the end. */
   end_limited_by: string | null
+  /** Assets whose data stops over a week before the last week, month, ... ends. */
+  stale_in_last_period: { ticker: string; last: string }[]
   frequency: PortfolioFrequency | null
   /** The slowest held asset, when others have more frequent data. */
   frequency_limited_by: string | null
