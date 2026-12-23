@@ -1,7 +1,11 @@
+from datetime import date
+
 from fastapi import APIRouter, Query
 from pydantic import BaseModel
 import httpx
+from routers.params import parse_tickers
 from services.cache import cache_get, cache_set
+from services.correlation import asset_stats
 
 router = APIRouter()
 
@@ -56,6 +60,15 @@ async def search_assets(q: str = Query(..., min_length=1)):
 
     cache_set(cache_key, results, ttl=86400)
     return results
+
+
+@router.get("/stats")
+async def get_asset_stats(
+    tickers: str = Query(..., description="Comma-separated list of tickers"),
+    start: date = Query(...),
+    end: date = Query(...),
+):
+    return await asset_stats(parse_tickers(tickers), start, end)
 
 
 class LoadRequest(BaseModel):

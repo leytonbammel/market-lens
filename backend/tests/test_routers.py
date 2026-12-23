@@ -1,0 +1,93 @@
+import pandas as pd
+import pytest
+from fastapi.testclient import TestClient
+
+import routers.correlations as correlations_router
+from conftest import walk
+from main import app
+
+RANGE = {"start": "2022-01-01", "end": "2023-12-31"}
+PAIR = {"a": "SPY", "b": "FRED:DGS10", **RANGE}
+
+
+@pytest.fixture
+def cache(monkeypatch):
+    store = {}
+    monkeypatch.setattr(correlations_router, "cache_get", store.get)
+    monkeypatch.setattr(correlations_router, "cache_set", lambda k, v, ttl: store.update({k: v}))
+    return store
+
+
+@pytest.fixture
+def client(use_prices, cache):
+    days = pd.bdate_range("2022-01-03", periods=300, tz="UTC")
+    use_prices({"SPY": walk(days, 1), "GLD": walk(days, 2), "FRED:DGS10": walk(days, 3, start=4)})
+    return TestClient(app)  # not entered, so the database lifespan never runs
+
+
+def get(client, path, **params):
+    response = client.get(path, params=params)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_matrix(client, cache):
+    out = get(client, "/correlations/matrix", tickers="SPY, GLD,SPY", **RANGE)
+    assert set(out) == {"tickers", "missing", "window", "matrix", "observations", "changes", "order"}
+    assert out["tickers"] == ["SPY", "GLD"] and out["window"] == 90
+    assert len(cache) == 1
+    assert get(client, "/correlations/matrix", tickers="GLD,SPY", **RANGE)["tickers"] == ["GLD", "SPY"]
+
+
+def test_matrix_with_missing_ticker_is_not_cached(client, cache):
+    out = get(client, "/correlations/matrix", tickers="SPY,NOPE", **RANGE)
+    assert out["missing"] == ["NOPE"] and out["tickers"] == ["SPY"]
+    assert cache == {}
+
+
+def test_pair_endpoints(client):
+    chart = get(client, "/pairs/chart", **PAIR)
+    assert len(chart["dates"]) == len(chart["a"]) == len(chart["b"]) == 300
+    assert (chart["a_kind"], chart["b_kind"]) == ("price", "rate")
+    ccf = get(client, "/pairs/ccf", max_lag=7, **PAIR)
+    assert set(ccf) == {"lags", "n", "bound", "best"} and len(ccf["lags"]) == 15
+    rolling = get(client, "/pairs/rolling", window=30, **PAIR)
+    assert len(rolling["dates"]) == len(rolling["corr"]) == len(rolling["beta"]) > 0
+    coint = get(client, "/pairs/cointegration", **PAIR)
+    assert set(coint) == {
+        "is_cointegrated", "p_value", "interpretation", "hedge_ratio", "intercept", "half_life", "spread",
+    }
+
+
+@pytest.mark.parametrize("path", ["chart", "ccf", "rolling", "cointegration"])
+@pytest.mark.parametrize("b", ["SPY", "NOPE"])
+def test_pair_endpoints_with_same_or_missing_ticker(client, path, b):
+    get(client, f"/pairs/{path}", a="SPY", b=b, **RANGE)
+
+
+def test_asset_stats(client):
+    out = get(client, "/assets/stats", tickers="GLD,NOPE,FRED:DGS10", **RANGE)
+    assert [r["ticker"] for r in out] == ["GLD", "FRED:DGS10"]
+    assert set(out[0]) == {
+        "ticker", "kind", "observations", "start", "end", "last", "total_return",
+        "ann_return", "ann_vol", "sharpe", "max_drawdown", "change",
+    }
+
+
+@pytest.mark.parametrize(
+    "path, params",
+    [
+        ("/correlations/matrix", {"tickers": "SPY,GLD"}),
+        ("/assets/stats", {"tickers": "SPY"}),
+        ("/macro/series", {"series_id": "FRED:DGS10"}),
+        *((f"/pairs/{p}", {"a": "SPY", "b": "GLD"}) for p in ("chart", "ccf", "rolling", "cointegration")),
+    ],
+)
+def test_bad_date_is_422(client, path, params):
+    assert client.get(path, params={**params, "start": "yesterday", "end": "2023-01-01"}).status_code == 422
+
+
+def test_ticker_limit_counts_unique_tickers(client):
+    many = [f"T{i}" for i in range(26)]
+    assert client.get("/correlations/matrix", params={"tickers": ",".join(many), **RANGE}).status_code == 422
+    get(client, "/correlations/matrix", tickers=",".join(many[:25] * 2), **RANGE)

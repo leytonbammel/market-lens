@@ -1,0 +1,30 @@
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+
+def walk(index, seed, vol=0.01, start=100.0):
+    """Seeded geometric random walk."""
+    steps = np.random.default_rng(seed).normal(0, vol, len(index))
+    return pd.Series(start * np.exp(np.cumsum(steps)), index=index)
+
+
+@pytest.fixture
+def use_prices(monkeypatch):
+    """Serve a synthetic price frame in place of the database."""
+    import services.correlation as service
+
+    def install(columns: dict):
+        frame = pd.DataFrame(columns)
+
+        async def fake_load(tickers, start, end):
+            return frame[[t for t in dict.fromkeys(tickers) if t in frame.columns]]
+
+        monkeypatch.setattr(service, "_load_prices", fake_load)
+
+    return install

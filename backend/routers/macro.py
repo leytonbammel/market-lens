@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Query
-from datetime import date as date_type
+from datetime import date
 from services.data_fetch import fetch_fred_series
 
 router = APIRouter()
@@ -17,13 +17,10 @@ FRED_SERIES_NAMES = {
 @router.get("/series")
 async def get_macro_series(
     series_id: str = Query(...),
-    start: str = Query(...),
-    end: str = Query(...),
+    start: date = Query(...),
+    end: date = Query(...),
 ):
-    start_date = date_type.fromisoformat(start)
-    end_date = date_type.fromisoformat(end)
-
-    df = await fetch_fred_series(series_id, start_date, end_date)
+    df = await fetch_fred_series(series_id, start, end)
     if df.empty:
         return {"dates": [], "values": [], "name": FRED_SERIES_NAMES.get(series_id, series_id)}
 

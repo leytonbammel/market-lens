@@ -1,0 +1,365 @@
+"""Pure statistics for MarketLens: pandas in, JSON-safe dicts out, no I/O.
+
+Conventions
+- A pair is always aligned on common dates *before* changes are computed.
+- "price" series use log returns; "rate" series (yields, spreads) use first
+  differences because they can sit near or cross zero.
+- Non-finite results are returned as None.
+"""
+import logging
+import math
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+logger = logging.getLogger(__name__)
+
+RATE_TICKERS = frozenset({"FRED:DGS10", "FRED:T10Y2Y", "FRED:BAMLH0A0HYM2"})
+MIN_OBSERVATIONS = 10
+MIN_COINT_OBSERVATIONS = 30
+_EPS = 1e-10  # standard deviations below this are floating-point noise
+
+
+def kind_of(ticker: str) -> str:
+    return "rate" if ticker in RATE_TICKERS else "price"
+
+
+def _num(value: Any, digits: int = 4) -> float | None:
+    if value is None or not math.isfinite(value):
+        return None
+    return round(float(value), digits)
+
+
+def _dates(index: pd.DatetimeIndex) -> list[str]:
+    return index.strftime("%Y-%m-%d").tolist()
+
+
+# --- alignment and changes -------------------------------------------------
+
+
+def _clean(series: pd.Series) -> pd.Series:
+    """Finite values on a sorted, unique, tz-naive daily index."""
+    s = pd.to_numeric(series, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+    index = pd.DatetimeIndex(s.index)
+    if index.tz is not None:
+        index = index.tz_convert("UTC").tz_localize(None)
+    s = pd.Series(s.to_numpy(dtype=float), index=index.normalize()).sort_index()
+    return s[~s.index.duplicated(keep="last")]
+
+
+def _low_frequency(s: pd.Series) -> tuple[float, str] | None:
+    """(median gap in days, pandas period) if the series is slower than daily."""
+    if len(s) < 3:
+        return None
+    gap = float(np.median(np.diff(s.index.to_numpy()) / np.timedelta64(1, "D")))
+    if gap <= 5:
+        return None
+    period = "W" if gap <= 10 else "M" if gap <= 45 else "Q" if gap <= 135 else "Y"
+    return gap, period
+
+
+def align_pair(a: pd.Series, b: pd.Series) -> pd.DataFrame:
+    """Raw levels of both series (columns "a", "b") on their common dates.
+
+    If either is low-frequency, both are first reduced to the last value per
+    period, labelled with the period's first day (the FRED convention).
+    """
+    a, b = _clean(a), _clean(b)
+    low = [f for f in (_low_frequency(a), _low_frequency(b)) if f]
+    if low:
+        period = max(low)[1]
+        a, b = (s.groupby(s.index.to_period(period)).last() for s in (a, b))
+        a.index, b.index = a.index.to_timestamp(), b.index.to_timestamp()
+    return pd.concat({"a": a, "b": b}, axis=1, join="inner").sort_index()
+
+
+def _log_levels(level: pd.Series, kind: str) -> pd.Series:
+    """Log prices with non-positive values masked; rates unchanged."""
+    return level if kind == "rate" else np.log(level.where(level > 0))
+
+
+def _changes(level: pd.Series, kind: str) -> pd.Series:
+    """Period changes. A masked level stays as a NaN row so nothing spans it."""
+    return _log_levels(level, kind).diff().iloc[1:]
+
+
+def pair_changes(a: pd.Series, b: pd.Series, kind_a: str, kind_b: str) -> pd.DataFrame:
+    levels = align_pair(a, b)
+    return pd.DataFrame(
+        {"a": _changes(levels["a"], kind_a), "b": _changes(levels["b"], kind_b)}
+    )
+
+
+def _corr(x: np.ndarray, y: np.ndarray) -> float | None:
+    if len(x) < MIN_OBSERVATIONS or x.std() < _EPS or y.std() < _EPS:
+        return None
+    return float(np.clip(np.corrcoef(x, y)[0, 1], -1, 1))
+
+
+def _min_periods(window: int) -> int:
+    return max(int(window * 0.7), MIN_OBSERVATIONS)
+
+
+# --- correlation matrix ----------------------------------------------------
+
+
+def _cluster_order(tickers: list[str], rho: dict[str, dict[str, float | None]]) -> list[str]:
+    if len(tickers) < 3:
+        return list(tickers)
+    from scipy.cluster.hierarchy import leaves_list, linkage
+
+    # Condensed upper triangle; an unknown correlation counts as uncorrelated.
+    distances = [
+        max(0.0, 1 - (rho[x][y] or 0.0))
+        for i, x in enumerate(tickers)
+        for y in tickers[i + 1 :]
+    ]
+    return [tickers[i] for i in leaves_list(linkage(distances, method="average"))]
+
+
+def correlation_matrix(prices: pd.DataFrame, tickers: list[str], window: int) -> dict[str, Any]:
+    tickers = list(dict.fromkeys(tickers))
+    present = [t for t in tickers if t in prices.columns and prices[t].notna().any()]
+    matrix: dict = {t: {} for t in present}
+    observations: dict = {t: {} for t in present}
+    changes: dict = {t: {} for t in present}
+
+    for i, x in enumerate(present):
+        for y in present[i:]:
+            joint = pair_changes(prices[x], prices[y], kind_of(x), kind_of(y)).dropna().to_numpy()
+            current, previous = joint[-window:], joint[-2 * window : -window]
+            rho = _corr(current[:, 0], current[:, 1])
+            before = None
+            if len(previous) >= _min_periods(window):
+                before = _corr(previous[:, 0], previous[:, 1])
+            delta = None if rho is None or before is None else rho - before
+            for p, q in ((x, y), (y, x)):
+                matrix[p][q] = _num(rho)
+                observations[p][q] = len(current)
+                changes[p][q] = _num(delta)
+
+    # Row keys in request order, whichever half of the matrix filled them.
+    def ordered(m: dict) -> dict:
+        return {p: {q: m[p][q] for q in present} for p in present}
+
+    return {
+        "tickers": present,
+        "missing": [t for t in tickers if t not in present],
+        "window": window,
+        "matrix": ordered(matrix),
+        "observations": ordered(observations),
+        "changes": ordered(changes),
+        "order": _cluster_order(present, matrix),
+    }
+
+
+# --- pairs -----------------------------------------------------------------
+
+
+def pair_chart(a: pd.Series, b: pd.Series, kind_a: str, kind_b: str) -> dict[str, Any]:
+    levels = align_pair(a, b)
+    usable = pd.Series(True, index=levels.index)
+    for col, kind in (("a", kind_a), ("b", kind_b)):
+        if kind == "price":
+            usable &= levels[col] > 0
+
+    def series(col: str, kind: str) -> list[float | None]:
+        values = levels[col]
+        if kind == "price":
+            # Both prices share one base date so the lines start together.
+            base = values[usable].iloc[0] if usable.any() else np.nan
+            values = values / base * 100
+        return [_num(v) for v in values]
+
+    return {
+        "dates": _dates(levels.index),
+        "a": series("a", kind_a),
+        "b": series("b", kind_b),
+        "a_kind": kind_a,
+        "b_kind": kind_b,
+    }
+
+
+def cross_correlation(
+    a: pd.Series, b: pd.Series, kind_a: str, kind_b: str, max_lag: int
+) -> dict[str, Any]:
+    """corr(a[t], b[t+lag]) per lag, so a positive lag means A leads B."""
+    joint = pair_changes(a, b, kind_a, kind_b)
+    n = len(joint.dropna())
+    if n < MIN_OBSERVATIONS:
+        return {"lags": [], "n": n, "bound": None, "best": None}
+
+    # Masked rows are kept so that every shift is a true number of periods.
+    x, y = joint["a"].to_numpy(), joint["b"].to_numpy()
+    size = len(x)
+    lags = []
+    for lag in range(-max_lag, max_lag + 1):
+        overlap = max(size - abs(lag), 0)
+        xs = x[max(-lag, 0) :][:overlap]
+        ys = y[max(lag, 0) :][:overlap]
+        ok = ~(np.isnan(xs) | np.isnan(ys))
+        lags.append({"lag": lag, "corr": _num(_corr(xs[ok], ys[ok]))})
+
+    defined = [x for x in lags if x["corr"] is not None]
+    best = max(defined, key=lambda x: (abs(x["corr"]), -abs(x["lag"])), default=None)
+    return {"lags": lags, "n": n, "bound": _num(1.96 / math.sqrt(n)), "best": best}
+
+
+def rolling_pair(
+    a: pd.Series, b: pd.Series, kind_a: str, kind_b: str, window: int
+) -> dict[str, Any]:
+    """Rolling correlation and beta of A on B; the last point matches the matrix."""
+    joint = pair_changes(a, b, kind_a, kind_b).dropna()
+    empty: dict[str, Any] = {"dates": [], "corr": [], "beta": []}
+    if len(joint) < MIN_OBSERVATIONS:
+        return empty
+    # Shorter than min_periods: a single point using everything available.
+    needed = min(_min_periods(window), len(joint))
+    window = max(window, needed)
+
+    roll_a = joint["a"].rolling(window, min_periods=needed)
+    roll_b = joint["b"].rolling(window, min_periods=needed)
+    std_a, std_b = roll_a.std(), roll_b.std()
+    cov = roll_a.cov(joint["b"])
+    valid = (std_a > _EPS) & (std_b > _EPS)
+    corr = (cov / (std_a * std_b)).clip(-1, 1)[valid]
+    beta = (cov / std_b**2)[valid]
+    return {
+        "dates": _dates(corr.index),
+        "corr": [_num(v) for v in corr],
+        "beta": [_num(v) for v in beta],
+    }
+
+
+def _half_life(spread: np.ndarray) -> float | None:
+    """Observations for a deviation to halve, from an AR(1) fit."""
+    phi = np.polyfit(spread[:-1], spread[1:], 1)[0]
+    return -math.log(2) / math.log(phi) if 0 < phi < 1 else None
+
+
+def cointegration(a: pd.Series, b: pd.Series, kind_a: str, kind_b: str) -> dict[str, Any]:
+    from statsmodels.tsa.stattools import coint
+
+    result: dict[str, Any] = {
+        "is_cointegrated": False,
+        "p_value": None,
+        "interpretation": "",
+        "hedge_ratio": None,
+        "intercept": None,
+        "half_life": None,
+        "spread": {"dates": [], "z": []},
+    }
+    levels = align_pair(a, b)
+    levels = pd.DataFrame(
+        {"a": _log_levels(levels["a"], kind_a), "b": _log_levels(levels["b"], kind_b)}
+    ).dropna()
+    if len(levels) < MIN_COINT_OBSERVATIONS:
+        result["interpretation"] = (
+            f"Not enough overlapping data to run the test: {len(levels)} common "
+            f"observations, at least {MIN_COINT_OBSERVATIONS} needed."
+        )
+        return result
+
+    y, x = levels["a"].to_numpy(), levels["b"].to_numpy()
+    if y.std() < _EPS or x.std() < _EPS:
+        result["interpretation"] = "The test needs both series to vary; at least one is constant."
+        return result
+
+    hedge, intercept = np.polyfit(x, y, 1)
+    spread = y - (intercept + hedge * x)
+    if spread.std() < 1e-8:
+        result["interpretation"] = (
+            "The two series are exact transformations of each other, so the test is not meaningful."
+        )
+        return result
+
+    result["hedge_ratio"] = _num(hedge, 6)
+    result["intercept"] = _num(intercept, 6)
+    result["half_life"] = _num(_half_life(spread), 2)
+    z = (spread - spread.mean()) / spread.std(ddof=1)
+    result["spread"] = {"dates": _dates(levels.index), "z": [_num(v) for v in z]}
+
+    try:
+        p_value = float(coint(y, x)[1])
+    except (ValueError, np.linalg.LinAlgError):
+        logger.exception("Cointegration test failed")
+        p_value = math.nan
+    if not math.isfinite(p_value):
+        result["interpretation"] = "The test could not be completed for this data."
+        return result
+
+    result["p_value"] = _num(p_value)
+    result["is_cointegrated"] = p_value < 0.05
+    if p_value < 0.05:
+        result["interpretation"] = (
+            f"These two series appear to be cointegrated (p = {p_value:.3f}). "
+            "They have tended to move together over this period, with divergences "
+            "fading back toward a stable long-run relationship."
+        )
+    elif p_value < 0.10:
+        result["interpretation"] = (
+            f"Weak evidence of cointegration (p = {p_value:.3f}). There may be a loose "
+            "long-run relationship, but it is not significant at the 5% level."
+        )
+    else:
+        result["interpretation"] = (
+            f"No evidence of cointegration (p = {p_value:.3f}). The data does not show a "
+            "stable long-run relationship, so divergences need not revert."
+        )
+    return result
+
+
+# --- single assets ---------------------------------------------------------
+
+
+def _asset_row(ticker: str, s: pd.Series) -> dict[str, Any]:
+    kind = kind_of(ticker)
+    first, last, n = s.iloc[0], s.iloc[-1], len(s)
+    years = (s.index[-1] - s.index[0]).days / 365.25
+
+    ann_vol = None
+    changes = _changes(s, kind).dropna()
+    if years > 0 and len(changes) >= 2:
+        ann_vol = float(changes.std() * math.sqrt((n - 1) / years))
+
+    total_return = ann_return = sharpe = max_drawdown = None
+    if kind == "price":
+        positive = s[s > 0]
+        if len(positive):
+            max_drawdown = (positive / positive.cummax() - 1).min()
+        if first > 0 and last > 0:
+            total_return = last / first - 1
+            if years > 0:
+                try:
+                    ann_return = math.expm1(math.log(last / first) / years)
+                except OverflowError:  # a big move over a few days
+                    pass
+        if ann_return is not None and ann_vol is not None and ann_vol > _EPS:
+            sharpe = ann_return / ann_vol
+
+    return {
+        "ticker": ticker,
+        "kind": kind,
+        "observations": n,
+        "start": s.index[0].strftime("%Y-%m-%d"),
+        "end": s.index[-1].strftime("%Y-%m-%d"),
+        "last": _num(last),
+        "total_return": _num(total_return),
+        "ann_return": _num(ann_return),
+        "ann_vol": _num(ann_vol),
+        "sharpe": _num(sharpe),
+        "max_drawdown": _num(max_drawdown),
+        "change": _num(last - first),
+    }
+
+
+def asset_stats(prices: pd.DataFrame, tickers: list[str]) -> list[dict[str, Any]]:
+    """Summary per ticker on its own calendar. Returns are fractions (0.1 = 10%)."""
+    rows = []
+    for ticker in dict.fromkeys(tickers):
+        if ticker in prices.columns:
+            s = _clean(prices[ticker])
+            if len(s):
+                rows.append(_asset_row(ticker, s))
+    return rows
