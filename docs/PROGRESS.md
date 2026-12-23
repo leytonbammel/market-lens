@@ -55,7 +55,7 @@ Judgment calls (cost if wrong):
 - With monthly data, the portfolio's start notice can name the monthly series for a gap of about a month.
 - `ALLOWED_HOSTS` cannot hold IPv6 addresses (Starlette splits the Host header at the first colon).
 - `/correlations/leadlag` is the slowest endpoint (about 1.1 s for 25 assets over 5Y when not cached), mostly in the per-lag correlations.
-- 25 new assets load in about 5 s into an empty database. Databases created before Task 18 keep their weekly `price_data` chunks, so their writes stay slower.
+- 25 new assets load in about 5 s into an empty database. Databases created before Task 18 get one-year chunks for new dates at startup, but keep the weekly `price_data` chunks they already have, so writes to those dates stay slower.
 - The benchmark is drawn only on the Growth chart, not on Drawdown.
 - Preset messages (what the weights were fitted to) are not kept over a reload; the weights are.
 

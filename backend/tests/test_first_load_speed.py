@@ -1,7 +1,9 @@
 """First-load speed: provider queues, bulk upsert and chunk size."""
+import asyncio
 import re
 import threading
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +15,7 @@ from yfinance.exceptions import YFRateLimitError
 from yfinance.data import YfData
 from yfinance.data import requests as yf_requests
 
+import db.timescale as timescale_mod
 import services.data_fetch as data_fetch_mod
 import workers.tasks as tasks_mod
 from db.timescale import CREATE_HYPERTABLE_SQL
@@ -89,6 +92,32 @@ def test_upsert_sends_each_ticker_and_date_once_keeping_the_last(monkeypatch):
 
 def test_price_chunks_cover_a_year():
     assert "chunk_time_interval => INTERVAL '1 year'" in CREATE_HYPERTABLE_SQL
+
+
+def test_startup_gives_an_existing_hypertable_one_year_chunks(monkeypatch):
+    # create_hypertable with if_not_exists leaves the interval of an existing hypertable alone.
+    transactions = []
+
+    class FakeConn:
+        async def run_sync(self, fn):
+            pass
+
+        async def execute(self, stmt):
+            transactions[-1].append(str(stmt))
+
+    class FakeEngine:
+        @asynccontextmanager
+        async def begin(self):
+            transactions.append([])
+            yield FakeConn()
+
+    monkeypatch.setattr(timescale_mod, "engine", FakeEngine())
+    asyncio.run(timescale_mod.init_db())
+
+    lock, create, set_interval = transactions[-1]
+    assert "pg_advisory_xact_lock" in lock
+    assert create == CREATE_HYPERTABLE_SQL
+    assert "set_chunk_time_interval('price_data', INTERVAL '1 year')" in set_interval
 
 
 # --- Yahoo cookie: networks that block fc.yahoo.com ---
