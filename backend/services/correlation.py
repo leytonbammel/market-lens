@@ -53,6 +53,35 @@ async def asset_series(tickers: list[str], start: date, end: date) -> JSONRespon
     return await asyncio.to_thread(lambda: JSONResponse(stats.asset_series(prices, tickers)))
 
 
+async def asset_coverage(tickers: list[str]) -> list[dict[str, Any]]:
+    if not tickers:
+        return []
+    async with AsyncSessionLocal() as session:
+        result = await session.execute(
+            text("""
+                SELECT ticker, MIN(ts) AS first_ts, MAX(ts) AS last_ts, COUNT(*) AS rows
+                FROM price_data
+                WHERE ticker = ANY(:tickers)
+                GROUP BY ticker
+            """),
+            {"tickers": tickers},
+        )
+        rows = result.fetchall()
+
+    by_ticker: dict[str, dict[str, Any]] = {}
+    for ticker, first_ts, last_ts, count in rows:
+        first_str = first_ts.date().isoformat() if hasattr(first_ts, "date") else str(first_ts)[:10]
+        last_str = last_ts.date().isoformat() if hasattr(last_ts, "date") else str(last_ts)[:10]
+        by_ticker[str(ticker)] = {
+            "ticker": str(ticker),
+            "first": first_str,
+            "last": last_str,
+            "rows": int(count),
+        }
+
+    return [by_ticker[t] for t in tickers if t in by_ticker]
+
+
 async def lead_lag(
     tickers: list[str], start: date, end: date, max_lag: int
 ) -> tuple[dict[str, Any], bool]:

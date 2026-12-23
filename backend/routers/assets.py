@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from routers.params import MAX_TICKERS, parse_tickers
 from services.cache import cache_get, cache_set
-from services.correlation import asset_series, asset_stats
+from services.correlation import asset_coverage, asset_series, asset_stats
 from services.data_fetch import sanitize_error_detail
 from workers.celery_app import celery_app
 
@@ -89,6 +89,13 @@ async def get_asset_series(
     end: date = Query(...),
 ):
     return await asset_series(parse_tickers(tickers), start, end)
+
+
+@router.get("/coverage")
+async def get_asset_coverage(
+    tickers: str = Query(..., description="Comma-separated list of tickers"),
+):
+    return await asset_coverage(parse_tickers(tickers))
 
 
 class LoadRequest(BaseModel):

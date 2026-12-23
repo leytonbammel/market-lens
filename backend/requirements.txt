@@ -6,7 +6,7 @@ pandas==2.2.2
 numpy==1.26.4
 scipy==1.17.1
 statsmodels==0.14.2
-yfinance>=0.2.54
+yfinance==1.9.0
 celery[redis]==5.7.0
 kombu==5.7.0
 redis==6.4.0

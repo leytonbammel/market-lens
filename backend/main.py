@@ -1,8 +1,16 @@
+import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from db.timescale import init_db
 from routers import assets, correlations, pairs, macro
+
+DEFAULT_CORS_ORIGINS = "http://localhost:5173"
+
+
+def parse_cors_origins(raw: str | None) -> list[str]:
+    origins = [o.strip() for o in (raw or "").split(",") if o.strip()]
+    return origins or [DEFAULT_CORS_ORIGINS]
 
 
 @asynccontextmanager
@@ -15,7 +23,7 @@ app = FastAPI(title="MarketLens API", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=parse_cors_origins(os.getenv("CORS_ORIGINS", DEFAULT_CORS_ORIGINS)),
     allow_methods=["*"],
     allow_headers=["*"],
 )

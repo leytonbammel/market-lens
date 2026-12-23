@@ -12,10 +12,11 @@ Note (Task 4): Analytics components (`RollingPairCard`, `CointegrationCard` spre
 Note (Task 5): Frontend unit tests now run via Vitest (`cd frontend && npm test`, configured in `frontend/vitest.config.ts`), `Plot.tsx` lazy-loads `PlotlyChart.tsx` / `plotly.js-dist-min` to keep the initial JS bundle small, and `.github/workflows/ci.yml` runs backend pytest and frontend test/build on push and PR.
 - [x] Task 6 lead-lag/scatter/diversification backend
 - [x] Task 7 scanner/performance/scatter UI
-- [ ] Task 8 operability
+- [x] Task 8 operability
 
 Note (Task 6): `/correlations/leadlag`, `/correlations/diversification`, `/pairs/scatter` and `/assets/series` are pure functions in `services/stats.py`. Lead/lag `tested` counts pairs with enough data (significance is corrected for pairs * 2 * max_lag tests), and `lag` counts common observations, which are months when either series is monthly, so do not label it "days". `effective_bets` is null when any price pair lacks a correlation or has fewer than 2 observations per asset. `significant` needs both the z/sqrt(n) bound and a volatility-robust statistic. `/correlations/leadlag` is cached like the matrix (ticker versions + params, never with a missing ticker). `index`/`drawdown` contain nulls at non-positive prices.
 Note (Task 7): Added `PerformanceCard` (price assets rebased to 100 with Drawdown toggle), `LeadLagScannerCard` (clickable rows, tested count, Bonferroni-significant filter toggle, "historical, not predictive" note, lag labeled in `obs`), `PairScatterCard` (changes scatter with OLS regression line), Diversification stat tile in `InsightsCard`, and keyboard shortcuts (`?` help modal, `/` search, `t` theme, `s` swap) with Vitest coverage in `frontend/tests/` and query invalidation in `useIngestion`.
+Note (Task 8): Added restart policies, backend `/health` healthcheck, frontend `depends_on: backend (service_healthy)`, and `beat` service to `docker-compose.yml`; added multi-stage `frontend/Dockerfile` (`dev`/`build`/`prod` with `frontend/nginx.conf` `/api` proxy and SPA fallback) and standalone `docker-compose.prod.yml` (no DB/Redis ports, no `--reload`, no bind mounts, single `beat` instance). Configured `CORS_ORIGINS` env (default `http://localhost:5173`), `GET /assets/coverage?tickers` rendered in chip tooltips with "Data as of" date, daily Celery beat `refresh_all_tickers` refetching each stored ticker's full range with staggered countdowns and `FRED:` routing, Yahoo empty-response retry when stored rows exist, pinned `yfinance==1.9.0`, and softened CCF significant lead/lag wording.
 
 ## Handoff notes
 - UI rules: `docs/DESIGN.md`. Task specs: `docs/ROADMAP.md`.
@@ -27,7 +28,5 @@ Note (Task 7): Added `PerformanceCard` (price assets rebased to 100 with Drawdow
 - Positive CCF lag = A leads B. Yield/spread series use first differences.
 
 ## Deferred / open
-- `/pairs/ccf` now returns `threshold` and `best.significant` (corrected for all lags and volatility-robust) and the CCF card uses them. FRED:DGS10 vs SPY (2Y) still passes at lag 24, so the card still states that lead; softer sentence wording is undecided.
 - FRED series not yet checked live in the browser.
 - Scanner returns top 25 rows only.
-- `yf.download` swallows rate-limit errors, so they surface as `no_data` without retry.

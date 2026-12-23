@@ -1,5 +1,6 @@
 import os
 from celery import Celery
+from celery.schedules import crontab
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
@@ -19,4 +20,10 @@ celery_app.conf.update(
     task_track_started=True,
     redis_socket_timeout=5,
     redis_socket_connect_timeout=5,
+    beat_schedule={
+        "daily-refresh-stored-tickers": {
+            "task": "refresh_all_tickers",
+            "schedule": crontab(hour=6, minute=0),
+        },
+    },
 )

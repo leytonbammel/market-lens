@@ -104,6 +104,13 @@ export interface AssetSeriesItem {
 
 export type AssetSeriesResponse = Record<string, AssetSeriesItem>
 
+export interface AssetCoverage {
+  ticker: string
+  first: string
+  last: string
+  rows: number
+}
+
 export interface LeadLagRow {
   leader: string
   follower: string
@@ -288,6 +295,17 @@ export function useAssetSeries(tickers: string[], start: string, end: string) {
     queryFn: () =>
       fetchJson(
         `${BASE}/assets/series?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`
+      ),
+    enabled: tickers.length >= 1,
+  })
+}
+
+export function useAssetCoverage(tickers: string[]) {
+  return useQuery<AssetCoverage[]>({
+    queryKey: ['assetCoverage', tickers],
+    queryFn: () =>
+      fetchJson(
+        `${BASE}/assets/coverage?tickers=${encodeURIComponent(tickers.join(','))}`
       ),
     enabled: tickers.length >= 1,
   })

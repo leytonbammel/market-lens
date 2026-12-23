@@ -21,9 +21,12 @@ describe('CCF plain-English lead/lag summary', () => {
       'trading day'
     )
     expect(strongPos.significant).toBe(true)
-    expect(strongPos.sentence).toMatch(/^SPY leads GLD by 3 trading days/)
+    expect(strongPos.sentence).toMatch(
+      /^Historically, changes in SPY were followed by changes in GLD 3 trading days later \(peak ρ = \+0\.312/
+    )
     expect(strongPos.sentence).toMatch(/positively/)
     expect(strongPos.sentence).toContain('±0.237')
+    expect(strongPos.sentence).toMatch(/One pair in isolation, not predictive\.$/)
   })
 
   it('does not claim a lead above the threshold when the robust test fails', () => {
@@ -47,8 +50,11 @@ describe('CCF plain-English lead/lag summary', () => {
       'trading day'
     )
     expect(out.significant).toBe(true)
-    expect(out.sentence).toMatch(/^TLT leads SPY by 1 trading day\b/)
+    expect(out.sentence).toMatch(
+      /^Historically, changes in TLT were followed by changes in SPY 1 trading day later \(peak ρ = -0\.295/
+    )
     expect(out.sentence).toMatch(/inversely/)
+    expect(out.sentence).toMatch(/One pair in isolation, not predictive\.$/)
   })
 
   it('describes lag 0 as contemporaneous when above multiple-lag threshold', () => {

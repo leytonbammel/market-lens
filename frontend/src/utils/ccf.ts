@@ -115,7 +115,7 @@ export function describeCCFLeadLag(
     return {
       significant: true,
       threshold,
-      sentence: `${a} leads ${b} by ${absLag} ${unitLabel}, moving ${direction} (peak ρ = ${corrText}, above ${thresholdText} multiple-lag threshold, n = ${n}).`,
+      sentence: `Historically, changes in ${a} were followed by changes in ${b} ${absLag} ${unitLabel} later (peak ρ = ${corrText}, ${direction}, above ${thresholdText} multiple-lag threshold, n = ${n}). One pair in isolation, not predictive.`,
     }
   }
 
@@ -123,7 +123,7 @@ export function describeCCFLeadLag(
     return {
       significant: true,
       threshold,
-      sentence: `${b} leads ${a} by ${absLag} ${unitLabel}, moving ${direction} (peak ρ = ${corrText}, above ${thresholdText} multiple-lag threshold, n = ${n}).`,
+      sentence: `Historically, changes in ${b} were followed by changes in ${a} ${absLag} ${unitLabel} later (peak ρ = ${corrText}, ${direction}, above ${thresholdText} multiple-lag threshold, n = ${n}). One pair in isolation, not predictive.`,
     }
   }
 

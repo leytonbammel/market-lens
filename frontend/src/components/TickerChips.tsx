@@ -1,5 +1,7 @@
-import React from 'react'
+import React, { useMemo } from 'react'
+import { useAssetCoverage, type AssetCoverage } from '../api/marketApi.ts'
 import { useMarketStore } from '../store/useMarketStore.ts'
+import { formatChipTooltip } from '../utils/coverage.ts'
 import { summarizeIngestionErrors, TickerIngestionStatus } from '../utils/ingestion.ts'
 
 export interface TickerChipsProps {
@@ -73,6 +75,15 @@ export default function TickerChips({
   const tickerNames = useMarketStore((s) => s.tickerNames)
   const removeTicker = useMarketStore((s) => s.removeTicker)
   const clearTickers = useMarketStore((s) => s.clearTickers)
+  const { data: coverageRows } = useAssetCoverage(selectedTickers)
+
+  const coverageByTicker = useMemo(() => {
+    const map = new Map<string, AssetCoverage>()
+    for (const row of coverageRows ?? []) {
+      map.set(row.ticker, row)
+    }
+    return map
+  }, [coverageRows])
 
   if (selectedTickers.length === 0) return null
 
@@ -99,13 +110,18 @@ export default function TickerChips({
             .filter(Boolean)
             .join(' ')
 
-          const tooltipParts = [name, status?.detail].filter(Boolean)
+          const tooltip = formatChipTooltip(
+            ticker,
+            name,
+            coverageByTicker.get(ticker),
+            status?.detail
+          )
 
           return (
             <span
               key={ticker}
               className={chipClass}
-              title={tooltipParts.length > 0 ? tooltipParts.join(' — ') : ticker}
+              title={tooltip}
             >
               <span className="ticker-chip-symbol">{ticker}</span>
               {renderStatus(ticker, status, onRetryTicker)}

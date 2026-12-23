@@ -29,7 +29,7 @@ Cross-market trend and correlation analysis for stocks, ETFs, crypto, commoditie
 cp .env.example .env
 ```
 
-`.env.example` provides the default Docker Compose `DATABASE_URL` and `REDIS_URL`. To ingest `FRED:*` macro series, register for a free API key at [fred.stlouisfed.org](https://fred.stlouisfed.org/docs/api/api_key.html) and set `FRED_API_KEY` in `.env`. (Yahoo Finance tickers work without a FRED key.)
+`.env.example` provides the default Docker Compose `DATABASE_URL`, `REDIS_URL`, and `CORS_ORIGINS` (`http://localhost:5173`, comma-separated for multiple origins). To ingest `FRED:*` macro series, register for a free API key at [fred.stlouisfed.org](https://fred.stlouisfed.org/docs/api/api_key.html) and set `FRED_API_KEY` in `.env`. (Yahoo Finance tickers work without a FRED key.)
 
 ### 2. Start the stack
 
@@ -42,7 +42,18 @@ This starts:
 - **Redis** on port `6379` — response cache and Celery broker
 - **Backend** on [localhost:8000](http://localhost:8000) — FastAPI service
 - **Worker** — Celery worker for async data ingestion
+- **Beat** — Celery Beat scheduler for daily full-range refresh of stored tickers (staggered per ticker)
 - **Frontend** on [localhost:5173](http://localhost:5173) — React + Vite app
+
+### Production deployment
+
+To run the production stack (static Vite build served by nginx with `/api` proxying to FastAPI, no exposed DB/Redis ports, no `--reload`, no bind mounts, and a single Beat instance):
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+By default nginx listens on port `80` (override with `FRONTEND_PORT=8080`). Set `CORS_ORIGINS` in `.env` to your public origin if calling the API directly from another origin.
 
 ### 3. Load data (live or synthetic demo)
 
@@ -82,6 +93,7 @@ FastAPI serves interactive OpenAPI docs at [localhost:8000/docs](http://localhos
 | `GET /assets/jobs?ids=a,b` | Poll Celery ingestion job states (`pending`, `running`, `ok`, `no_data`, `error`) |
 | `GET /assets/stats?tickers=...&start=...&end=...` | Per-asset return, volatility, Sharpe ratio, and max drawdown stats |
 | `GET /assets/series?tickers=...&start=...&end=...` | Per-asset series rebased to 100 with drawdown (raw level for rates) |
+| `GET /assets/coverage?tickers=...` | Stored date range and row count (`first`, `last`, `rows`) per ticker |
 | `GET /correlations/leadlag?tickers=...&start=...&end=...&max_lag=10` | Strongest lagged correlation per pair, with a Bonferroni-corrected significance flag |
 | `GET /correlations/diversification?tickers=...&start=...&end=...&window=90` | Average correlation and effective number of independent bets across price assets |
 | `GET /correlations/matrix?tickers=...&start=...&end=...&window=90` | Rolling correlation matrix, prior-window changes, observation counts, and clustered order |
