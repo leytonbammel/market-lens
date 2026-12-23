@@ -207,4 +207,4 @@ def test_search_drops_option_contracts_labels_types_and_finds_share_classes(
         ("VFIAX", "fund"),
     ]
     client.get("/assets/search", params={"q": "VOD.L"})
-    assert asked == ["brk-b", "VOD.L"]
+    assert asked == ["BRK-B", "VOD.L"]

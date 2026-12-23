@@ -59,7 +59,7 @@ async def search_assets(q: str = Query(..., min_length=1)):
             results.append(ft)
 
     share_class = SHARE_CLASS_RE.fullmatch(q.strip())
-    yahoo_query = "-".join(share_class.groups()) if share_class else q
+    yahoo_query = "-".join(share_class.groups()).upper() if share_class else q
     yahoo_ok = False
     try:
         async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "Mozilla/5.0"}) as client:
