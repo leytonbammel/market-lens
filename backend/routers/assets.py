@@ -174,10 +174,20 @@ async def load_assets(body: LoadRequest):
     for ticker, fetch_start, fetch_end in to_fetch:
         start_str = fetch_start.isoformat()
         end_str = fetch_end.isoformat()
-        if ticker.startswith("FRED:"):
-            task = ingest_fred.delay(ticker, start_str, end_str)
-        else:
-            task = ingest_ticker.delay(ticker, start_str, end_str)
+        ingest = ingest_fred if ticker.startswith("FRED:") else ingest_ticker
+        try:
+            task = ingest.delay(ticker, start_str, end_str)
+        except Exception as exc:
+            logger.warning(
+                "Queued %d of %d jobs before the broker failed (%s).",
+                len(job_ids),
+                len(to_fetch),
+                type(exc).__name__,
+            )
+            if not job_ids:
+                raise HTTPException(status_code=503, detail="The job queue is unavailable.")
+            # Report the queued jobs: after an error the client sends the whole batch again.
+            break
         job_ids.append({"ticker": ticker, "job_id": task.id})
 
     return {"jobs": job_ids, "fresh": fresh}

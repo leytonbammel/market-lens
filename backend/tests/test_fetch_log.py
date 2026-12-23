@@ -488,6 +488,36 @@ def test_load_endpoint_falls_back_when_fetch_log_errors_or_times_out(monkeypatch
     assert "TimeoutError" in caplog.text
 
 
+@pytest.mark.parametrize("working, status", [(1, 200), (0, 503)])
+def test_load_endpoint_reports_jobs_queued_before_the_broker_failed(
+    monkeypatch, caplog, working, status
+):
+    tried = []
+
+    class FakeTask:
+        def delay(self, ticker, start, end):
+            tried.append(ticker)
+            if len(tried) > working:
+                raise ConnectionError("redis://:secret_pw@redis:6379/0 refused")
+            return SimpleNamespace(id=f"job-{ticker}")
+
+    async def no_entries(tickers):
+        return {}
+
+    monkeypatch.setattr(tasks_mod, "ingest_ticker", FakeTask())
+    monkeypatch.setattr(assets_router, "touch_and_get_fetch_logs", no_entries)
+    resp = TestClient(app, raise_server_exceptions=False).post(
+        "/assets/load",
+        json={"tickers": ["SPY", "GLD", "TLT"], "start": "2024-01-01", "end": "2024-12-31"},
+    )
+    # A failed request would be sent again, which queues SPY twice.
+    assert resp.status_code == status
+    if working:
+        assert resp.json() == {"jobs": [{"ticker": "SPY", "job_id": "job-SPY"}], "fresh": []}
+    assert len(tried) == working + 1  # each further attempt could wait for the broker again
+    assert "secret_pw" not in caplog.text + resp.text
+
+
 def test_clear_demo_fetch_log_deletes_demo_tickers(monkeypatch):
     import psycopg2
 
