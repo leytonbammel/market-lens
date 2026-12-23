@@ -57,6 +57,7 @@ export interface CCFResponse {
   lags: CCFPoint[]
   n: number
   bound: number | null
+  threshold: number | null
   best: CCFBest | null
 }
 

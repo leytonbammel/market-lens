@@ -8,11 +8,15 @@ export interface CCFPoint {
 export interface CCFBest {
   lag: number
   corr: number
+  /** Corrected for every lag tried and robust to changing volatility. */
+  significant: boolean
 }
 
 export interface CCFSummaryInput {
   n: number
   bound: number | null
+  /** Bound corrected for every lag tried; necessary but not sufficient for significance. */
+  threshold: number | null
   best: CCFBest | null
 }
 
@@ -24,15 +28,7 @@ export interface CCFLeadLagSummary {
   sentence: string
 }
 
-// Roughly Bonferroni-adjusted across ~61 lags (alpha=0.05 / 61 -> z ~= 3.3).
-export const LEAD_LAG_Z = 3.3
-
 const LOW_FREQ_TICKERS = new Set(['FRED:CPIAUCSL'])
-
-export function leadLagThreshold(n: number): number | null {
-  if (!Number.isFinite(n) || n <= 0) return null
-  return LEAD_LAG_Z / Math.sqrt(n)
-}
 
 function isCryptoTicker(ticker: string): boolean {
   return /-(USD|USDT|EUR|BTC)$/i.test(ticker)
@@ -81,14 +77,20 @@ export function describeCCFLeadLag(
     }
   }
 
-  const { best, bound, n } = data
-  const threshold = leadLagThreshold(n)
+  const { best, bound, threshold, n } = data
   const corrText = formatSignedCorr(best.corr)
   const absCorr = Math.abs(best.corr)
 
-  if (threshold === null || absCorr <= threshold) {
+  if (threshold === null || !best.significant) {
     const thresholdText = threshold !== null ? `±${threshold.toFixed(3)}` : 'the multiple-lag threshold'
     const lagText = formatSignedLag(best.lag)
+    if (threshold !== null && absCorr > threshold) {
+      return {
+        significant: false,
+        threshold,
+        sentence: `No clear lead/lag relationship between ${a} and ${b} (peak ρ = ${corrText} at lag ${lagText} is above the multiple-lag threshold ${thresholdText} but is not significant once changing volatility is allowed for, n = ${n}).`,
+      }
+    }
     if (bound !== null && absCorr >= bound) {
       return {
         significant: false,

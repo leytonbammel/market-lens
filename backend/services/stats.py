@@ -214,6 +214,16 @@ def _robust_z(joint: pd.DataFrame, lag: int) -> float:
     return abs(float(products.sum())) / scale if scale > 0 else 0.0
 
 
+def _bonferroni_z(tests: int) -> float:
+    """Two-sided 5% critical value when the best of several tests is reported."""
+    return NormalDist().inv_cdf(1 - 0.05 / (2 * tests))
+
+
+def _is_significant(joint: pd.DataFrame, lag: int, corr: float, n: int, z: float) -> bool:
+    """Both the white-noise bound and the volatility-robust statistic must pass."""
+    return abs(corr) * math.sqrt(n) > z and _robust_z(joint, lag) > z
+
+
 def _lagged_correlations(
     joint: pd.DataFrame, lags: Iterable[int]
 ) -> tuple[int, dict[int, float | None]]:
@@ -240,15 +250,28 @@ def _lagged_correlations(
 def cross_correlation(
     a: pd.Series, b: pd.Series, kind_a: str, kind_b: str, max_lag: int
 ) -> dict[str, Any]:
-    """corr(a[t], b[t+lag]) per lag, so a positive lag means A leads B."""
+    """corr(a[t], b[t+lag]) per lag, so a positive lag means A leads B.
+
+    "bound" is the 95% line for one lag; "threshold" is corrected for all of them.
+    """
     joint = pair_changes(a, b, kind_a, kind_b)
     n, corrs = _lagged_correlations(joint, range(-max_lag, max_lag + 1))
     if not corrs:
-        return {"lags": [], "n": n, "bound": None, "best": None}
+        return {"lags": [], "n": n, "bound": None, "threshold": None, "best": None}
     lags = [{"lag": lag, "corr": _num(corr)} for lag, corr in corrs.items()]
     defined = [entry for entry in lags if entry["corr"] is not None]
     best = max(defined, key=lambda entry: (abs(entry["corr"]), -abs(entry["lag"])), default=None)
-    return {"lags": lags, "n": n, "bound": _num(1.96 / math.sqrt(n)), "best": best}
+    z = _bonferroni_z(2 * max_lag + 1)
+    if best is not None:
+        lag = best["lag"]
+        best = {**best, "significant": _is_significant(joint, lag, corrs[lag], n, z)}
+    return {
+        "lags": lags,
+        "n": n,
+        "bound": _num(1.96 / math.sqrt(n)),
+        "threshold": _num(z / math.sqrt(n)),
+        "best": best,
+    }
 
 
 def lead_lag(prices: pd.DataFrame, tickers: list[str], max_lag: int) -> dict[str, Any]:
@@ -267,16 +290,12 @@ def lead_lag(prices: pd.DataFrame, tickers: list[str], max_lag: int) -> dict[str
         if defined:
             lag = max(defined, key=lambda k: abs(defined[k]))  # ties go to the shorter lag
             leader, follower = (x, y) if lag > 0 else (y, x)
-            strength, robust = abs(defined[lag]) * math.sqrt(n), _robust_z(joint, lag)
-            found.append((strength, robust, leader, follower, lag, defined[lag], n))
+            found.append((joint, leader, follower, lag, defined[lag], n))
     if not found:
         return {"pairs": [], "tested": 0}
 
-    # Two-sided 5%, Bonferroni-corrected for every pair, direction and lag tried.
-    # Both the white-noise bound and the volatility-robust statistic must pass.
-    tests = len(found) * 2 * max_lag
-    z = NormalDist().inv_cdf(1 - 0.05 / (2 * tests))
-    found.sort(key=lambda row: -row[0])
+    z = _bonferroni_z(len(found) * 2 * max_lag)  # every pair, direction and lag tried
+    found.sort(key=lambda row: -abs(row[4]) * math.sqrt(row[5]))
     return {
         "pairs": [
             {
@@ -285,9 +304,9 @@ def lead_lag(prices: pd.DataFrame, tickers: list[str], max_lag: int) -> dict[str
                 "lag": abs(lag),
                 "corr": _num(corr),
                 "n": n,
-                "significant": min(strength, robust) > z,
+                "significant": _is_significant(joint, lag, corr, n, z),
             }
-            for strength, robust, leader, follower, lag, corr, n in found[:MAX_LEAD_LAG_ROWS]
+            for joint, leader, follower, lag, corr, n in found[:MAX_LEAD_LAG_ROWS]
         ],
         "tested": len(found),
     }

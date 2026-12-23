@@ -27,7 +27,7 @@ Note (Task 7): Added `PerformanceCard` (price assets rebased to 100 with Drawdow
 - Positive CCF lag = A leads B. Yield/spread series use first differences.
 
 ## Deferred / open
-- CCF card sentence uses the plain 3.3/sqrt(n) bound; should use a robust `best.significant` from the backend.
+- `/pairs/ccf` now returns `threshold` and `best.significant` (corrected for all lags and volatility-robust) and the CCF card uses them. FRED:DGS10 vs SPY (2Y) still passes at lag 24, so the card still states that lead; softer sentence wording is undecided.
 - FRED series not yet checked live in the browser.
 - Scanner returns top 25 rows only.
 - `yf.download` swallows rate-limit errors, so they surface as `no_data` without retry.

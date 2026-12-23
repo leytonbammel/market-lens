@@ -50,7 +50,8 @@ def test_pair_endpoints(client):
     assert len(chart["dates"]) == len(chart["a"]) == len(chart["b"]) == 300
     assert (chart["a_kind"], chart["b_kind"]) == ("price", "rate")
     ccf = get(client, "/pairs/ccf", max_lag=7, **PAIR)
-    assert set(ccf) == {"lags", "n", "bound", "best"} and len(ccf["lags"]) == 15
+    assert set(ccf) == {"lags", "n", "bound", "threshold", "best"} and len(ccf["lags"]) == 15
+    assert set(ccf["best"]) == {"lag", "corr", "significant"}
     rolling = get(client, "/pairs/rolling", window=30, **PAIR)
     assert len(rolling["dates"]) == len(rolling["corr"]) == len(rolling["beta"]) > 0
     coint = get(client, "/pairs/cointegration", **PAIR)

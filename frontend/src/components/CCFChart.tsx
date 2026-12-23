@@ -2,7 +2,7 @@ import React, { useMemo } from 'react'
 import { useCCF, usePairChart } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
-import { describeCCFLeadLag, inferLagUnit, leadLagThreshold } from '../utils/ccf.ts'
+import { describeCCFLeadLag, inferLagUnit } from '../utils/ccf.ts'
 import Card from './Card.tsx'
 import Plot from './Plot.tsx'
 
@@ -35,7 +35,7 @@ export default function CCFChart() {
     [focusPair, data, lagUnit]
   )
 
-  const multiLagThreshold = data?.n ? leadLagThreshold(data.n) : null
+  const multiLagThreshold = data?.threshold ?? null
 
   const { plotData, plotLayout } = useMemo(() => {
     if (!focusPair || !data || data.lags.length === 0) {
@@ -153,7 +153,7 @@ export default function CCFChart() {
   const subtitle =
     focusPair && data?.bound !== null && data?.bound !== undefined
       ? `Dashed lines: 95% single-lag bound (±${data.bound.toFixed(3)})${
-          multiLagThreshold !== null ? ` · lead/lag claimed above ±${multiLagThreshold.toFixed(3)}` : ''
+          multiLagThreshold !== null ? ` · multiple-lag threshold ±${multiLagThreshold.toFixed(3)}` : ''
         } · n = ${data.n}`
       : undefined
 

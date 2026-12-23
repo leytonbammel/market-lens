@@ -1,5 +1,6 @@
 import json
 import math
+from statistics import NormalDist
 
 import numpy as np
 import pandas as pd
@@ -32,7 +33,7 @@ def test_ccf_lags_do_not_slip_across_a_masked_gap():
     b = a.shift(3)
     a.iloc[200] = -1
     out = stats.cross_correlation(a, b, "price", "price", 5)
-    assert out["best"] == {"lag": 3, "corr": pytest.approx(1, abs=0.02)}
+    assert out["best"] == {"lag": 3, "corr": pytest.approx(1, abs=0.02), "significant": True}
     assert out["bound"] == pytest.approx(1.96 / math.sqrt(out["n"]), abs=1e-4)
 
 
@@ -290,6 +291,30 @@ def test_lead_lag_still_finds_a_real_lead_under_shared_volatility():
     frame = pd.DataFrame({"L": levels(shocks[:, 0], days), "F": levels(follower, days)})
     row = stats.lead_lag(frame, ["F", "L"], 10)["pairs"][0]
     assert (row["leader"], row["lag"], row["significant"]) == ("L", 2, True)
+
+
+def test_ccf_threshold_is_corrected_for_every_lag():
+    out = stats.cross_correlation(walk(DAYS, 1), walk(DAYS, 2), "price", "price", 30)
+    z = NormalDist().inv_cdf(1 - 0.05 / (2 * 61))
+    assert out["threshold"] == pytest.approx(z / math.sqrt(out["n"]), abs=1e-4)
+    assert out["best"]["significant"] is False
+
+
+def test_ccf_same_day_peak_can_be_significant():
+    a = walk(DAYS, 1)
+    out = stats.cross_correlation(a, a * np.exp(noise(2)), "price", "price", 30)
+    assert out["best"]["lag"] == 0 and out["best"]["significant"] is True
+
+
+def test_ccf_is_not_fooled_by_shared_volatility():
+    days, flagged, above = pd.bdate_range("2020-01-01", periods=750), 0, 0
+    for seed in range(200):
+        shocks = shared_volatility(seed, assets=2)
+        a, b = levels(shocks[:, 0], days), levels(shocks[:, 1], days)
+        out = stats.cross_correlation(a, b, "price", "price", 30)
+        flagged += out["best"]["significant"]
+        above += abs(out["best"]["corr"]) > out["threshold"]
+    assert flagged <= 18 < above  # nominal 5% of 200 is 10; the bound alone over-claims
 
 
 def test_lead_lag_is_sorted_and_capped_but_counts_every_pair():

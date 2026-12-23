@@ -1,38 +1,49 @@
 import { describe, expect, it } from 'vitest'
-import { describeCCFLeadLag, inferLagUnit, leadLagThreshold } from '../src/utils/ccf.ts'
+import { describeCCFLeadLag, inferLagUnit } from '../src/utils/ccf.ts'
 
 describe('CCF plain-English lead/lag summary', () => {
-  it('claims lead/lag only when |best.corr| > 3.3 / sqrt(n)', () => {
-    // n = 200 -> 95% bound ~= 0.139, Bonferroni threshold ~= 0.233
-    expect(leadLagThreshold(200)).toBeCloseTo(3.3 / Math.sqrt(200), 9)
+  it('claims lead/lag only when the backend marks the peak significant', () => {
+    const base = { n: 200, bound: 0.139, threshold: 0.237 }
 
-    // Weak peak above 95% line (0.18 > 0.139) but below 3.3/sqrt(n) (~0.233) must NOT claim lead/lag
     const weak = describeCCFLeadLag('SPY', 'GLD', {
-      n: 200,
-      bound: 0.139,
-      best: { lag: 3, corr: 0.18 },
+      ...base,
+      best: { lag: 3, corr: 0.18, significant: false },
     })
     expect(weak.significant).toBe(false)
     expect(weak.sentence).toMatch(/No clear lead\/lag relationship/)
     expect(weak.sentence).toMatch(/weak peak/)
+    expect(weak.sentence).toContain('±0.237')
 
-    // Strong peak above 3.3/sqrt(n) claims A leads B in trading days
     const strongPos = describeCCFLeadLag(
       'SPY',
       'GLD',
-      { n: 200, bound: 0.139, best: { lag: 3, corr: 0.312 } },
+      { ...base, best: { lag: 3, corr: 0.312, significant: true } },
       'trading day'
     )
     expect(strongPos.significant).toBe(true)
     expect(strongPos.sentence).toMatch(/^SPY leads GLD by 3 trading days/)
     expect(strongPos.sentence).toMatch(/positively/)
+    expect(strongPos.sentence).toContain('±0.237')
+  })
+
+  it('does not claim a lead above the threshold when the robust test fails', () => {
+    const out = describeCCFLeadLag('FRED:DGS10', 'SPY', {
+      n: 495,
+      bound: 0.0881,
+      threshold: 0.1505,
+      best: { lag: 24, corr: 0.1878, significant: false },
+    })
+    expect(out.significant).toBe(false)
+    expect(out.sentence).toMatch(/^No clear lead\/lag relationship/)
+    expect(out.sentence).toMatch(/changing volatility/)
+    expect(out.sentence).not.toMatch(/weak|within/)
   })
 
   it('describes negative lag as B leads A with singular unit', () => {
     const out = describeCCFLeadLag(
       'SPY',
       'TLT',
-      { n: 200, bound: 0.139, best: { lag: -1, corr: -0.295 } },
+      { n: 200, bound: 0.139, threshold: 0.237, best: { lag: -1, corr: -0.295, significant: true } },
       'trading day'
     )
     expect(out.significant).toBe(true)
@@ -44,7 +55,7 @@ describe('CCF plain-English lead/lag summary', () => {
     const out = describeCCFLeadLag(
       'BTC-USD',
       'ETH-USD',
-      { n: 300, bound: 0.113, best: { lag: 0, corr: 0.812 } },
+      { n: 300, bound: 0.113, threshold: 0.193, best: { lag: 0, corr: 0.812, significant: true } },
       'day'
     )
     expect(out.significant).toBe(true)
@@ -62,7 +73,7 @@ describe('CCF plain-English lead/lag summary', () => {
   })
 
   it('handles insufficient data gracefully', () => {
-    const out = describeCCFLeadLag('SPY', 'GLD', { n: 0, bound: null, best: null })
+    const out = describeCCFLeadLag('SPY', 'GLD', { n: 0, bound: null, threshold: null, best: null })
     expect(out.significant).toBe(false)
     expect(out.sentence).toMatch(/Not enough overlapping observations/)
   })
