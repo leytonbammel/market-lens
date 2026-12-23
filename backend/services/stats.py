@@ -1195,7 +1195,6 @@ def preset_weights(
             excluded.append({"ticker": t, "reason": reason})
         else:
             series[t] = s
-    usable = dict(series)
     result: dict[str, Any] = {
         "method": method,
         "weights": {},
@@ -1238,7 +1237,7 @@ def preset_weights(
 
     weights = _fit_weights(returns, method)
     result["weights"] = {t: _num(w, 6) for t, w in zip(series, weights)}
-    result["holdout"] = _holdout(usable, method)
+    result["holdout"] = _holdout(series, method)
     return result
 
 

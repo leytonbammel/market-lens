@@ -101,6 +101,15 @@ def test_an_asset_that_only_moved_in_the_holdout_is_left_out(method):
     assert got["preset"] == without["preset"] and got["equal_weight"] == without["equal_weight"]
 
 
+@pytest.mark.parametrize("method", METHODS)
+def test_a_short_flat_series_the_preset_drops_does_not_shorten_the_holdout(method):
+    columns = {"A": walk(DAYS, 1), "B": walk(DAYS, 2)}
+    flat = pd.Series(50.0, index=DAYS[-13:])
+    got = holdout({**columns, "FLAT": flat}, method)
+    assert got["reason"] is None
+    assert got == holdout(columns, method)
+
+
 @pytest.mark.parametrize("returns, reason", [(30, "too_few_test"), (31, None)])
 def test_holdout_needs_ten_returns_to_test_on(returns, reason):
     days = DAYS[: returns + 1]

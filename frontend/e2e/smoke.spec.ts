@@ -246,6 +246,7 @@ test.describe('MarketLens smoke suite', () => {
     const card = page.getByRole('region', { name: 'Calendar Returns' })
     await expect(card.getByRole('columnheader')).toHaveText(['Month', 'Portfolio', 'SPY', 'Diff (pp)'])
     await expect(card.locator('tbody tr')).toHaveCount(5)
+    await expect(card.getByText('Portfolio and SPY, 5 months, newest first')).toBeVisible()
     // The benchmark has no value for the newest month.
     await expect(card.locator('tbody tr').first().locator('td')).toHaveText([
       'Dec 2025 partial',
@@ -267,6 +268,7 @@ test.describe('MarketLens smoke suite', () => {
     await card.getByRole('button', { name: 'Yearly' }).click()
     await expect(card.locator('tbody tr')).toHaveCount(1)
     await expect(card.locator('tbody tr td').first()).toHaveText('2025 partial')
+    await expect(card.getByText('Portfolio and SPY, 1 year, newest first')).toBeVisible()
 
     await page.getByRole('button', { name: 'Drawdown', exact: true }).click()
     await expect(page.locator('.ml-plot-wrap--portfolio .legendtext')).toHaveText([

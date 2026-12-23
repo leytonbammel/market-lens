@@ -25,15 +25,15 @@ export default function CalendarReturnsCard({
   // From the answer, which may still be about the previous benchmark.
   const benchmark = data?.benchmark && !data.benchmark.reason ? data.benchmark.ticker : null
   const isReady = card.status === 'ready'
+  const noun = shown === 'monthly' ? 'month' : 'year'
+  const count = rows.length > 0 ? `, ${rows.length} ${noun}${rows.length === 1 ? '' : 's'}` : ''
   const hasGap = benchmark !== null && rows.some((row) => row.benchmark === null)
 
   return (
     <Card
       {...card}
       title="Calendar Returns"
-      subtitle={
-        benchmark ? `Portfolio and ${benchmark}, newest first` : 'Portfolio, newest first'
-      }
+      subtitle={`Portfolio${benchmark ? ` and ${benchmark}` : ''}${count}, newest first`}
       status={isReady && rows.length === 0 ? 'empty' : card.status}
       emptyMessage={
         isReady ? 'The range is too short for a calendar return.' : card.emptyMessage
@@ -105,8 +105,7 @@ export default function CalendarReturnsCard({
         </table>
       </div>
       <p className="table-footnote">
-        Each return runs from the last value of the previous {shown === 'monthly' ? 'month' : 'year'}{' '}
-        to the last value of this one. Partial: the data covers only part of it.
+        Each return runs from the last value of the previous {noun} to the last value of this one. Partial: the data covers only part of it.
         {data?.frequency === 'weekly' ? ' With weekly data, a period ends with its last week.' : ''}
         {hasGap ? ` A dash means ${benchmark} does not cover the same dates.` : ''}
       </p>
