@@ -30,6 +30,14 @@ NON_INVESTABLE_TICKERS = frozenset({"FRED:CPIAUCSL"})
 MIN_OBSERVATIONS = 10
 MIN_COINT_OBSERVATIONS = 30
 MAX_LEAD_LAG_ROWS = 25
+STRESS_QUANTILE = 0.1
+MIN_STRESS_OBSERVATIONS = 20
+STRESS_NOTE = (
+    "Splitting days by the benchmark's own change shifts correlations by itself, in either "
+    "direction, even if the relationship never changed: a one-sided slice narrows the range of "
+    "moves, which tends to lower them, while more volatile days tend to raise them. A gap "
+    "between the two matrices is not by itself evidence that assets behave differently in stress."
+)
 MIN_ANNUALISE_DAYS = 30  # compounding a shorter span to a year is meaningless
 _EPS = 1e-10  # standard deviations below this are floating-point noise
 
@@ -84,19 +92,26 @@ def _low_frequency(s: pd.Series) -> tuple[float, str] | None:
     return gap, period
 
 
-def align_pair(a: pd.Series, b: pd.Series) -> pd.DataFrame:
-    """Raw levels of both series (columns "a", "b") on their common dates.
+def _align(series: dict[str, pd.Series]) -> pd.DataFrame:
+    """Raw levels of all series on their common dates, one column each.
 
-    If either is low-frequency, both are first reduced to the last value per
+    If any is low-frequency, all are first reduced to the last value per
     period, labelled with the period's first day (the FRED convention).
     """
-    a, b = _clean(a), _clean(b)
-    low = [f for f in (_low_frequency(a), _low_frequency(b)) if f]
+    series = {name: _clean(s) for name, s in series.items()}
+    low = [f for f in map(_low_frequency, series.values()) if f]
     if low:
         period = max(low)[1]
-        a, b = (s.groupby(s.index.to_period(period)).last() for s in (a, b))
-        a.index, b.index = a.index.to_timestamp(), b.index.to_timestamp()
-    return pd.concat({"a": a, "b": b}, axis=1, join="inner").sort_index()
+        for name, s in series.items():
+            s = s.groupby(s.index.to_period(period)).last()
+            s.index = s.index.to_timestamp()
+            series[name] = s
+    return pd.concat(series, axis=1, join="inner").sort_index()
+
+
+def align_pair(a: pd.Series, b: pd.Series) -> pd.DataFrame:
+    """Raw levels of both series (columns "a", "b") on their common dates."""
+    return _align({"a": a, "b": b})
 
 
 def _log_levels(level: pd.Series, kind: str) -> pd.Series:
@@ -177,6 +192,74 @@ def correlation_matrix(prices: pd.DataFrame, tickers: list[str], window: int) ->
         "changes": ordered(changes),
         "order": _cluster_order(present, matrix),
     }
+
+
+def stress_correlations(
+    prices: pd.DataFrame, tickers: list[str], benchmark: str
+) -> dict[str, Any]:
+    """Correlations on the benchmark's worst decile of days against all other days.
+
+    Every change covers exactly one benchmark period, so all series are measured over
+    the same span. "threshold" is a log return (price benchmark) or a level change
+    (rate). A pair with too few days of its own is null; both matrices are None when
+    the benchmark cannot be split, and "reason" says why.
+    """
+    series, excluded = {}, []
+    for t in dict.fromkeys(tickers):
+        s = _clean(prices[t]) if t in prices.columns else pd.Series(dtype=float)
+        # Monthly dates would falsely match single days.
+        if s.empty or _low_frequency(s):
+            excluded.append({"ticker": t, "reason": "no_data" if s.empty else "low_frequency"})
+        else:
+            series[t] = s
+    result: dict[str, Any] = {
+        "benchmark": benchmark,
+        "benchmark_kind": kind_of(benchmark),
+        "threshold": None,
+        "n_stress": 0,
+        "n_calm": 0,
+        "tickers": list(series),
+        "excluded": excluded,
+        "stress": None,
+        "calm": None,
+        "observations": None,
+        "reason": None,
+        "note": STRESS_NOTE,
+    }
+
+    bench = _clean(prices[benchmark]) if benchmark in prices.columns else pd.Series(dtype=float)
+    if bench.empty or _low_frequency(bench):
+        result["reason"] = "benchmark_no_data" if bench.empty else "benchmark_low_frequency"
+        return result
+    moves = _changes(bench, kind_of(benchmark)).dropna()
+    if len(moves) and moves.std(ddof=0) < _EPS:
+        result["reason"] = "benchmark_constant"
+        return result
+    threshold = moves.quantile(STRESS_QUANTILE) if len(moves) else math.nan
+    days = {"stress": moves.index[moves <= threshold], "calm": moves.index[moves > threshold]}
+    if len(moves):
+        result["threshold"] = _level(threshold)
+    result["n_stress"], result["n_calm"] = len(days["stress"]), len(days["calm"])
+    if result["n_stress"] < MIN_STRESS_OBSERVATIONS:
+        result["reason"] = "too_few_stress_days"
+        return result
+
+    # On the benchmark's calendar a missing day leaves NaN on both sides of the gap.
+    changes = pd.DataFrame(
+        {t: _changes(s.reindex(bench.index), kind_of(t)) for t, s in series.items()}
+    )
+    matrices: dict = {k: {t: {} for t in series} for k in days}
+    observations: dict = {k: {t: {} for t in series} for k in days}
+    for name, index in days.items():
+        part = changes.reindex(index)
+        for x in series:
+            for y in series:
+                joint = part[[x, y]].dropna().to_numpy()
+                enough = len(joint) >= MIN_STRESS_OBSERVATIONS
+                rho = _corr(joint[:, 0], joint[:, 1]) if enough else None
+                matrices[name][x][y] = _num(rho)
+                observations[name][x][y] = len(joint)
+    return {**result, **matrices, "observations": observations}
 
 
 # --- pairs -----------------------------------------------------------------
@@ -590,3 +673,82 @@ def diversification(prices: pd.DataFrame, tickers: list[str], window: int) -> di
         shares = shares / shares.sum()
         result["effective_bets"] = _num(math.exp(-(shares * np.log(shares)).sum()), 2)
     return result
+
+
+def portfolio(prices: pd.DataFrame, tickers: list[str], weights: list[float]) -> dict[str, Any]:
+    """Growth of 100 in a daily rebalanced mix, on the assets' common dates.
+
+    Weights are renormalised over the usable assets. Risk contribution is each
+    asset's share of portfolio variance; it is negative for an asset that offsets
+    the others. With no result, "reason" is no_assets or no_common_dates.
+    """
+    series, raw, excluded = {}, {}, []
+    for t, weight in zip(tickers, weights, strict=True):
+        s = _clean(prices[t]) if t in prices.columns else pd.Series(dtype=float)
+        if not is_investable(t):
+            reason = "not_investable"
+        elif s.empty:
+            reason = "no_data"
+        elif (s <= 0).any():
+            # A return through zero is undefined, and skipping it would hide the loss.
+            reason = "non_positive_price"
+        else:
+            series[t], raw[t] = s, weight
+            continue
+        excluded.append({"ticker": t, "reason": reason})
+
+    total = sum(raw.values())
+    result: dict[str, Any] = {
+        "dates": [],
+        "index": [],
+        "drawdown": [],
+        "ann_return": None,
+        "ann_vol": None,
+        "sharpe": None,
+        "max_drawdown": None,
+        "risk_contribution": {t: None for t in raw},
+        "excluded": excluded,
+        "weights": {t: _num(w / total, 6) if total > 0 else 0.0 for t, w in raw.items()},
+        "reason": None,
+    }
+    if total <= 0:
+        result["reason"] = "no_assets"
+        return result
+
+    # An asset with no weight must not shorten the common history.
+    held = {t: w / total for t, w in raw.items() if w > 0}
+    levels = _align({t: series[t] for t in held})
+    if len(levels) < 2:
+        result["reason"] = "no_common_dates"
+        return result
+
+    returns = (levels / levels.shift() - 1).iloc[1:]
+    mix = returns.mul(pd.Series(held)).sum(axis=1)
+    growth = pd.concat([pd.Series([1.0], index=levels.index[:1]), (1 + mix).cumprod()])
+    drawdown = growth / growth.cummax() - 1
+    span_days = (levels.index[-1] - levels.index[0]).days
+    years = span_days / 365.25
+
+    ann_return = ann_vol = sharpe = None
+    if span_days >= MIN_ANNUALISE_DAYS:
+        try:
+            ann_return = math.expm1(math.log(growth.iloc[-1]) / years)
+        except OverflowError:  # an extreme move over a short span
+            pass
+    if len(mix) >= 2:
+        ann_vol = float(mix.std() * math.sqrt(len(mix) / years))
+        if mix.std() > _EPS:
+            shares = {t: w * returns[t].cov(mix) / mix.var() for t, w in held.items()}
+            result["risk_contribution"] = {t: _num(shares.get(t, 0.0), 6) for t in raw}
+            if ann_return is not None:
+                sharpe = ann_return / ann_vol
+    return {
+        **result,
+        "dates": _dates(levels.index),
+        "index": [_num(v * 100) for v in growth],
+        "drawdown": [_num(v) for v in drawdown],
+        "ann_return": _num(ann_return),
+        "ann_vol": _num(ann_vol),
+        "sharpe": _num(sharpe),
+        "max_drawdown": _num(drawdown.min()),
+    }

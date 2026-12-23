@@ -100,6 +100,25 @@ async def diversification(
     return await asyncio.to_thread(stats.diversification, prices, tickers, window), complete
 
 
+async def stress_correlations(
+    tickers: list[str], start: date, end: date, benchmark: str
+) -> tuple[dict[str, Any], bool]:
+    """The split matrices, and whether every ticker had data (so it is safe to cache)."""
+    wanted = list(dict.fromkeys([*tickers, benchmark]))
+    prices = await _load_prices(wanted, start, end)
+    complete = all(t in prices.columns for t in wanted)
+    return await asyncio.to_thread(stats.stress_correlations, prices, tickers, benchmark), complete
+
+
+async def portfolio(
+    tickers: list[str], weights: list[float], start: date, end: date
+) -> tuple[dict[str, Any], bool]:
+    """The portfolio, and whether every ticker had data (so it is safe to cache)."""
+    prices = await _load_prices(tickers, start, end)
+    complete = all(t in prices.columns for t in tickers)
+    return await asyncio.to_thread(stats.portfolio, prices, tickers, weights), complete
+
+
 async def _run_pair(func, a: str, b: str, start: date, end: date, *args) -> dict[str, Any]:
     prices = await _load_prices([a, b], start, end)
     series = [

@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from db.timescale import init_db
-from routers import assets, correlations, pairs, macro
+from routers import assets, correlations, pairs, macro, portfolio
 
 DEFAULT_CORS_ORIGINS = "http://localhost:5173"
 
@@ -31,6 +31,7 @@ app.add_middleware(
 app.include_router(assets.router, prefix="/assets", tags=["assets"])
 app.include_router(correlations.router, prefix="/correlations", tags=["correlations"])
 app.include_router(pairs.router, prefix="/pairs", tags=["pairs"])
+app.include_router(portfolio.router, prefix="/portfolio", tags=["portfolio"])
 app.include_router(macro.router, prefix="/macro", tags=["macro"])
 
 
