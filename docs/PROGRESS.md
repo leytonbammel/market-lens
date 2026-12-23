@@ -45,10 +45,10 @@ Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 - With monthly data, the portfolio's start notice can name the monthly series for a gap of about a month.
 - `ALLOWED_HOSTS` cannot hold IPv6 addresses (Starlette splits the Host header at the first colon).
 - `/correlations/leadlag` is the slowest endpoint (about 1.1 s for 25 assets over 5Y when not cached), mostly in the per-lag correlations.
-- Ingestion takes about 1 s per ticker (2 worker processes), so 25 new assets need about 25 s.
+- 25 new assets load in about 5 s into an empty database. Databases created before Task 18 keep their weekly `price_data` chunks, so their writes stay slower.
 
 ## Next steps
-1. Tasks 18-19 of the roadmap.
+1. Task 19 of the roadmap.
 
 - [x] Task 13 fresh-data skip
 - [x] Task 14 rate-kind CSV imports
@@ -58,5 +58,5 @@ Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 
 - [x] Task 16 review fixes
 - [x] Task 17 small UX items, with review fixes
-- [ ] Task 18 first-load speed
+- [x] Task 18 first-load speed (28.4 s to 4.7 s for 25 new assets)
 - [ ] Task 19 portfolio benchmark and presets
