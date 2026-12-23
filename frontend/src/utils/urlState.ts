@@ -12,6 +12,12 @@ import {
   resolvePortfolioWeights,
 } from './portfolio.ts'
 import { sanitizeTickers, TICKER_RE } from './presets.ts'
+import {
+  DEFAULT_REGIME,
+  DEFAULT_STRESS_BENCHMARK,
+  isHeatmapRegime,
+  type HeatmapRegime,
+} from './stress.ts'
 import type { DashboardView } from './views.ts'
 import { parseViewParam } from './views.ts'
 
@@ -31,6 +37,8 @@ export interface ParsedUrlState {
   portfolioWeights?: Record<string, number>
   /** Positional weights parsed from `w_p=` when `t=` is not present in the URL. */
   portfolioWeightsList?: number[]
+  heatmapRegime?: HeatmapRegime
+  stressBenchmark?: string
 }
 
 export interface SerializableUrlState {
@@ -41,6 +49,8 @@ export interface SerializableUrlState {
   focusPair: FocusPair | null
   activeView?: DashboardView
   portfolioWeights?: Record<string, number>
+  heatmapRegime?: HeatmapRegime
+  stressBenchmark?: string
 }
 
 const VALID_MIN_WINDOW = 10
@@ -144,6 +154,23 @@ export function parseUrlState(search: string, today: string = todayIso()): Parse
     result.portfolioWeights = {}
   }
 
+  // A link with a basket describes the whole view, so what it leaves out is the default.
+  const rawRegime = params.get('regime')
+  if (isHeatmapRegime(rawRegime)) {
+    result.hasParams = true
+    result.heatmapRegime = rawRegime
+  } else if (result.selectedTickers !== undefined) {
+    result.heatmapRegime = DEFAULT_REGIME
+  }
+
+  const rawBenchmark = params.get('bench')?.trim()
+  if (rawBenchmark && TICKER_RE.test(rawBenchmark)) {
+    result.hasParams = true
+    result.stressBenchmark = rawBenchmark
+  } else if (result.selectedTickers !== undefined) {
+    result.stressBenchmark = DEFAULT_STRESS_BENCHMARK
+  }
+
   return result
 }
 
@@ -177,6 +204,12 @@ export function serializeUrlState(state: SerializableUrlState): string {
     if (sum > 0) {
       parts.push(`w_p=${resolved.map((v) => encodeURIComponent(formatWeightForUrl(v))).join(',')}`)
     }
+  }
+  if (state.heatmapRegime && state.heatmapRegime !== DEFAULT_REGIME) {
+    parts.push(`regime=${state.heatmapRegime}`)
+  }
+  if (state.stressBenchmark && state.stressBenchmark !== DEFAULT_STRESS_BENCHMARK) {
+    parts.push(`bench=${encodeURIComponent(state.stressBenchmark)}`)
   }
   return `?${parts.join('&')}`
 }

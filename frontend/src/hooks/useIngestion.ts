@@ -51,7 +51,9 @@ export interface UseIngestionResult {
 
 export function useIngestion(
   selectedTickers: string[],
-  dateRange: DateRange
+  dateRange: DateRange,
+  /** One more ticker to load, which is not part of the basket. */
+  benchmark: string | null = null
 ): UseIngestionResult {
   const queryClient = useQueryClient()
   const [statuses, setStatuses] = useState<Record<string, TickerIngestionStatus>>({})
@@ -204,6 +206,15 @@ export function useIngestion(
       void dispatchBatch(batch.tickers, batch.start, batch.end)
     }
   }, [selectedTickers, dateRange.start, dateRange.end, dispatchBatch])
+
+  // In its own request: the API limits the number of tickers in one.
+  useEffect(() => {
+    if (!benchmark) return
+    const { start, end } = dateRange
+    for (const batch of groupLoadBatches([benchmark], requestedRangesRef.current, start, end)) {
+      void dispatchBatch(batch.tickers, batch.start, batch.end)
+    }
+  }, [benchmark, dateRange.start, dateRange.end, dispatchBatch])
 
   const hasNonTerminalJobs = Object.values(statuses).some(
     (entry) => !isJobTerminal(entry.state)

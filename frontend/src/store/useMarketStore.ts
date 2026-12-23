@@ -11,7 +11,12 @@ import {
 import type { HeatmapViewMode } from '../utils/heatmap.ts'
 import { roundWeight } from '../utils/portfolio.ts'
 import { getKnownTickerName, MAX_TICKERS, PresetAsset, sanitizeTickers, TICKER_RE } from '../utils/presets.ts'
-import type { HeatmapRegime } from '../utils/stress.ts'
+import {
+  DEFAULT_REGIME,
+  DEFAULT_STRESS_BENCHMARK,
+  isHeatmapRegime,
+  type HeatmapRegime,
+} from '../utils/stress.ts'
 import { FocusPair, parseUrlState } from '../utils/urlState.ts'
 import { DashboardView, DEFAULT_VIEW, isDashboardView } from '../utils/views.ts'
 
@@ -29,13 +34,13 @@ interface PersistedSlice {
   activeView: DashboardView
   themeMode: ThemeMode
   portfolioWeights: Record<string, number>
+  heatmapRegime: HeatmapRegime
+  stressBenchmark: string
 }
 
 export interface MarketStore extends PersistedSlice {
   heatmapClustered: boolean
   heatmapViewMode: HeatmapViewMode
-  heatmapRegime: HeatmapRegime
-  stressBenchmark: string
   scannerMaxLag: number
   scannerShowNonSignificant: boolean
 
@@ -140,6 +145,8 @@ function applyUrlOverrides(base: PersistedSlice): PersistedSlice {
     focusPair,
     activeView: parsed.activeView ?? base.activeView,
     portfolioWeights,
+    heatmapRegime: parsed.heatmapRegime ?? base.heatmapRegime,
+    stressBenchmark: parsed.stressBenchmark ?? base.stressBenchmark,
   }
 }
 
@@ -153,6 +160,8 @@ const initialPersisted: PersistedSlice = applyUrlOverrides({
   activeView: DEFAULT_VIEW,
   themeMode: 'system',
   portfolioWeights: {},
+  heatmapRegime: DEFAULT_REGIME,
+  stressBenchmark: DEFAULT_STRESS_BENCHMARK,
 })
 
 export const useMarketStore = create<MarketStore>()(
@@ -161,8 +170,6 @@ export const useMarketStore = create<MarketStore>()(
       ...initialPersisted,
       heatmapClustered: true,
       heatmapViewMode: 'corr',
-      heatmapRegime: 'all',
-      stressBenchmark: 'SPY',
       scannerMaxLag: 10,
       scannerShowNonSignificant: false,
 
@@ -298,6 +305,8 @@ export const useMarketStore = create<MarketStore>()(
         activeView: state.activeView,
         themeMode: state.themeMode,
         portfolioWeights: state.portfolioWeights,
+        heatmapRegime: state.heatmapRegime,
+        stressBenchmark: state.stressBenchmark,
       }),
       merge: (persistedState, currentState) => {
         const persisted = (persistedState ?? {}) as Partial<PersistedSlice>
@@ -319,6 +328,13 @@ export const useMarketStore = create<MarketStore>()(
             : currentState.activeView,
           themeMode: persisted.themeMode ?? currentState.themeMode,
           portfolioWeights: sanitizeWeightsMap(persisted.portfolioWeights, selectedTickers),
+          heatmapRegime: isHeatmapRegime(persisted.heatmapRegime)
+            ? persisted.heatmapRegime
+            : currentState.heatmapRegime,
+          stressBenchmark:
+            typeof persisted.stressBenchmark === 'string' && TICKER_RE.test(persisted.stressBenchmark)
+              ? persisted.stressBenchmark
+              : currentState.stressBenchmark,
         }
         if (combined.focusPair && !isPairSelected(combined.focusPair, combined.selectedTickers)) {
           combined.focusPair = null

@@ -9,6 +9,8 @@ export function useUrlSync(): string {
   const focusPair = useMarketStore((s) => s.focusPair)
   const activeView = useMarketStore((s) => s.activeView)
   const portfolioWeights = useMarketStore((s) => s.portfolioWeights)
+  const heatmapRegime = useMarketStore((s) => s.heatmapRegime)
+  const stressBenchmark = useMarketStore((s) => s.stressBenchmark)
   const dateRange = useResolvedDateRange()
 
   const queryString = serializeUrlState({
@@ -19,6 +21,8 @@ export function useUrlSync(): string {
     focusPair,
     activeView,
     portfolioWeights,
+    heatmapRegime,
+    stressBenchmark,
   })
 
   useEffect(() => {

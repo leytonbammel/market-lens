@@ -133,6 +133,40 @@ describe('urlState utilities', () => {
     expect(reparsed.focusPair).toEqual({ a: 'SPY', b: 'GLD' })
   })
 
+  it('round-trips the stress regime and benchmark, omitting defaults', () => {
+    const base = {
+      selectedTickers: ['XLK', 'XLF'],
+      datePreset: '2Y' as const,
+      dateRange: { start: '2024-12-23', end: '2026-12-23' },
+      window: 90,
+      focusPair: null,
+    }
+    const plain = '?t=XLK,XLF&range=2Y&w=90'
+    expect(serializeUrlState({ ...base, heatmapRegime: 'all', stressBenchmark: 'SPY' })).toBe(plain)
+
+    const qs = serializeUrlState({ ...base, heatmapRegime: 'stress_diff', stressBenchmark: '^VIX' })
+    expect(qs).toBe(`${plain}&regime=stress_diff&bench=%5EVIX`)
+    expect(parseUrlState(qs, '2026-12-23')).toMatchObject({
+      heatmapRegime: 'stress_diff',
+      stressBenchmark: '^VIX',
+    })
+    // A benchmark chosen earlier survives a reload in the "all" regime.
+    expect(serializeUrlState({ ...base, heatmapRegime: 'all', stressBenchmark: 'GLD' })).toBe(
+      `${plain}&bench=GLD`
+    )
+  })
+
+  it('resets the regime for a shared basket without one, and ignores bad values', () => {
+    const defaults = { heatmapRegime: 'all', stressBenchmark: 'SPY' }
+    expect(parseUrlState('?t=XLK,XLF', '2026-12-23')).toMatchObject(defaults)
+    expect(parseUrlState('?t=XLK,XLF&regime=panic&bench=a/b', '2026-12-23')).toMatchObject(defaults)
+    expect(parseUrlState('?regime=calm', '2026-12-23')).toEqual({
+      hasParams: true,
+      heatmapRegime: 'calm',
+    })
+    expect(parseUrlState('?regime=panic&bench=a/b', '2026-12-23')).toEqual({ hasParams: false })
+  })
+
   it('parses, validates, and round-trips portfolio view and w_p= weights parameter', () => {
     const qs = serializeUrlState({
       selectedTickers: ['SPY', 'GLD', 'TLT'],

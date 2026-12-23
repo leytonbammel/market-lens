@@ -3,8 +3,18 @@ import type {
   StressExclusionReason,
   StressReason,
 } from '../api/marketApi.ts'
+import { isJobUnsatisfied, type TickerIngestionStatus } from './ingestion.ts'
+import { isCsvTicker } from './presets.ts'
 
-export type HeatmapRegime = 'all' | 'stress' | 'calm' | 'stress_diff'
+export const HEATMAP_REGIMES = ['all', 'stress', 'calm', 'stress_diff'] as const
+export type HeatmapRegime = (typeof HEATMAP_REGIMES)[number]
+
+export const DEFAULT_REGIME: HeatmapRegime = 'all'
+export const DEFAULT_STRESS_BENCHMARK = 'SPY'
+
+export function isHeatmapRegime(value: unknown): value is HeatmapRegime {
+  return (HEATMAP_REGIMES as readonly unknown[]).includes(value)
+}
 
 export const COMMON_STRESS_BENCHMARKS: readonly string[] = [
   'SPY',
@@ -35,6 +45,40 @@ export function getStressBenchmarkOptions(
     common.unshift(currentBenchmark)
   }
   return { selected, common }
+}
+
+/** The benchmark, when a split needs it and neither the basket nor an import provides it. */
+export function getStressBenchmarkToLoad(
+  regime: HeatmapRegime,
+  selectedTickers: readonly string[],
+  benchmark: string
+): string | null {
+  if (regime === 'all' || selectedTickers.length < 2) return null
+  return selectedTickers.includes(benchmark) || isCsvTicker(benchmark) ? null : benchmark
+}
+
+/** Tickers an empty split is still waiting for; none when waiting will not help. */
+export function getStressPending(
+  data: StressCorrelationsResponse,
+  awaiting: readonly string[]
+): string[] {
+  if (data.reason === 'benchmark_no_data' || data.reason === 'too_few_stress_days') {
+    return awaiting.filter((ticker) => ticker === data.benchmark)
+  }
+  if (data.reason || data.tickers.length >= 2) return []
+  const noData = data.excluded.filter((item) => item.reason === 'no_data').map((item) => item.ticker)
+  return awaiting.filter((ticker) => noData.includes(ticker))
+}
+
+export function getStressBenchmarkProblem(
+  benchmark: string,
+  status: TickerIngestionStatus | undefined
+): string | null {
+  if (!status || !isJobUnsatisfied(status.state)) return null
+  const reason =
+    status.detail?.trim() ||
+    (status.state === 'no_data' ? 'The provider has no data for this range.' : 'Unknown error.')
+  return `${benchmark} failed to load: ${reason}`
 }
 
 export function computeStressDiffMatrix(
@@ -127,10 +171,12 @@ export function formatStressDefinition(data: StressCorrelationsResponse): string
     data.benchmark_kind
   )
   const counts = `${data.n_stress} stress / ${data.n_calm} calm benchmark days`
-  if (thresholdLabel) {
-    return `${data.benchmark} ${dirLabel} (${thresholdLabel}) · ${counts}`
-  }
-  return `${data.benchmark} ${dirLabel} · ${counts}`
+  const threshold = thresholdLabel ? ` (${thresholdLabel})` : ''
+  const covered =
+    data.benchmark_first && data.benchmark_last
+      ? ` · data ${data.benchmark_first} to ${data.benchmark_last}`
+      : ''
+  return `${data.benchmark} ${dirLabel}${threshold} · ${counts}${covered}`
 }
 
 export function formatStressExclusionReason(reason: StressExclusionReason): string {
@@ -153,7 +199,9 @@ export function formatStressReason(
     case 'too_few_stress_days':
       return `Too few stress days for ${benchmark} in this range (${nStress} found, at least 20 required). Try a longer date range or another benchmark.`
     case 'benchmark_no_data':
-      return `No stored price observations for benchmark ${benchmark} in this range. Add ${benchmark} to the basket to ingest it, or pick another benchmark.`
+      return isCsvTicker(benchmark)
+        ? `${benchmark} has no values in this range or is not imported here. Import it, try another range, or pick another benchmark.`
+        : `No data for benchmark ${benchmark} in this range. Try another range or benchmark.`
     case 'benchmark_low_frequency':
       return `Benchmark ${benchmark} is lower than daily frequency and cannot be split into daily stress and calm days. Choose a daily benchmark.`
     case 'benchmark_constant':

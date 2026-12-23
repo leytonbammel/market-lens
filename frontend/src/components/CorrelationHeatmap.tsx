@@ -14,13 +14,21 @@ import {
   moveHeatmapCursor,
 } from '../utils/heatmap.ts'
 import {
+  isJobTerminal,
+  tickersAwaitingData,
+  type TickerIngestionStatus,
+} from '../utils/ingestion.ts'
+import {
   formatStressDefinition,
   formatStressExclusionReason,
   formatStressReason,
   getStressActiveValues,
   getStressBenchmarkOptions,
+  getStressBenchmarkProblem,
+  getStressBenchmarkToLoad,
   getStressCsvCorner,
   getStressOrderedTickers,
+  getStressPending,
   getStressRegimeTitle,
   HeatmapRegime,
 } from '../utils/stress.ts'
@@ -36,9 +44,15 @@ const REGIME_OPTIONS: ReadonlyArray<{ id: HeatmapRegime; label: string }> = [
 
 export interface CorrelationHeatmapProps {
   isAnyLoading: boolean
+  statuses: Record<string, TickerIngestionStatus>
+  onRetryTicker: (ticker: string) => void
 }
 
-export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapProps) {
+export default function CorrelationHeatmap({
+  isAnyLoading,
+  statuses,
+  onRetryTicker,
+}: CorrelationHeatmapProps) {
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
   const windowDays = useMarketStore((s) => s.window)
   const focusPair = useMarketStore((s) => s.focusPair)
@@ -440,6 +454,24 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
     ? hasStressMatrices && orderedTickers.length >= 2
     : orderedTickers.length >= 2
 
+  // A benchmark outside the basket has no chip, so its loading state is shown here.
+  const outsideBenchmark = getStressBenchmarkToLoad(regime, selectedTickers, stressBenchmark)
+  const outsideStatus = outsideBenchmark ? statuses[outsideBenchmark] : undefined
+  const isBenchmarkLoading = Boolean(outsideStatus && !isJobTerminal(outsideStatus.state))
+  const benchmarkProblem = outsideBenchmark
+    ? getStressBenchmarkProblem(outsideBenchmark, outsideStatus)
+    : null
+  const stressAwaiting = tickersAwaitingData(
+    Array.from(new Set([...selectedTickers, stressBenchmark])),
+    statuses,
+    isAnyLoading || isBenchmarkLoading || stressQuery.isFetching
+  )
+  const stressPending =
+    stressData && !stressQuery.isPlaceholderData ? getStressPending(stressData, stressAwaiting) : []
+  const isStressEmpty = !hasStressMatrices || Boolean(stressData?.reason) || orderedTickers.length < 2
+  const isStressComputing =
+    stressQuery.isLoading || (stressQuery.isPlaceholderData && isStressEmpty)
+
   let cardStatus: 'ready' | 'loading' | 'empty' | 'error' = 'ready'
   let emptyMessage = 'Add at least 2 assets to compute a correlation matrix.'
   if (selectedTickers.length < 2) {
@@ -640,6 +672,26 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
               {formatStressDefinition(stressData)}
             </span>
           )}
+          {isBenchmarkLoading && (
+            <span className="chip-status chip-status--loading" role="status">
+              <span className="spinner" aria-hidden="true" />
+              Loading {outsideBenchmark}
+            </span>
+          )}
+        </div>
+      )}
+
+      {outsideBenchmark && benchmarkProblem && (
+        <div className="notice-banner notice-banner--error" role="alert">
+          <span className="notice-banner-tag notice-banner-tag--critical">Benchmark</span>
+          <span className="notice-banner-text">{benchmarkProblem}</span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => onRetryTicker(outsideBenchmark)}
+          >
+            Retry
+          </button>
         </div>
       )}
 
@@ -663,7 +715,10 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
               <React.Fragment key={item.ticker}>
                 {idx > 0 ? ', ' : ''}
                 <span className="mono">{item.ticker}</span> (
-                {formatStressExclusionReason(item.reason)})
+                {item.reason === 'no_data' && stressAwaiting.includes(item.ticker)
+                  ? 'price history still loading'
+                  : formatStressExclusionReason(item.reason)}
+                )
               </React.Fragment>
             ))}
             .
@@ -681,7 +736,7 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
         </div>
       )}
 
-      {isStressRegime && stressQuery.isLoading ? (
+      {isStressRegime && isStressComputing ? (
         <div className="card-state" role="status" aria-live="polite">
           <span className="spinner spinner--lg" aria-hidden="true" />
           <span>Computing stress and calm correlation matrices…</span>
@@ -704,6 +759,11 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
           >
             Retry
           </button>
+        </div>
+      ) : isStressRegime && stressPending.length > 0 ? (
+        <div className="card-state" role="status" aria-live="polite">
+          <span className="spinner spinner--lg" aria-hidden="true" />
+          <span>Price history is still loading for {stressPending.join(', ')}…</span>
         </div>
       ) : isStressRegime && stressData && (!hasStressMatrices || stressData.reason) ? (
         <div className="card-state" role="status">

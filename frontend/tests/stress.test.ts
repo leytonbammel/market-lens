@@ -9,6 +9,10 @@ import {
   formatStressThreshold,
   getStressActiveValues,
   getStressBenchmarkOptions,
+  getStressBenchmarkToLoad,
+  getStressBenchmarkProblem,
+  getStressPending,
+  isHeatmapRegime,
   getStressCsvCorner,
   getStressOrderedTickers,
   getStressRegimeTitle,
@@ -133,6 +137,62 @@ describe('stress correlation utilities', () => {
     )
     expect(hySpreadDef).toContain('rises')
     expect(hySpreadDef).toContain('level change')
+  })
+
+  it('gives the dates the benchmark data really covers', () => {
+    expect(formatStressDefinition(sampleStressResponse())).toContain('data 2024-01-02 to 2025-12-31')
+    expect(
+      formatStressDefinition(sampleStressResponse({ benchmark_first: null, benchmark_last: null }))
+    ).not.toContain('data ')
+  })
+
+  it('loads the benchmark only when a split is shown and the basket does not load it', () => {
+    const basket = ['XLK', 'XLF']
+    expect(getStressBenchmarkToLoad('stress', basket, 'SPY')).toBe('SPY')
+    expect(getStressBenchmarkToLoad('stress_diff', basket, '^VIX')).toBe('^VIX')
+    expect(getStressBenchmarkToLoad('all', basket, 'SPY')).toBeNull()
+    expect(getStressBenchmarkToLoad('stress', ['SPY', 'XLF'], 'SPY')).toBeNull()
+    expect(getStressBenchmarkToLoad('stress', basket, 'CSV:fund')).toBeNull()
+    expect(getStressBenchmarkToLoad('stress', ['XLK'], 'SPY')).toBeNull() // no matrix to split
+  })
+
+  it('knows when an empty split is only waiting for data', () => {
+    const empty = (reason: StressCorrelationsResponse['reason']) =>
+      sampleStressResponse({ reason, stress: null, calm: null, observations: null })
+    expect(getStressPending(empty('benchmark_no_data'), ['SPY', 'GLD'])).toEqual(['SPY'])
+    expect(getStressPending(empty('too_few_stress_days'), ['SPY'])).toEqual(['SPY'])
+    expect(getStressPending(empty('benchmark_no_data'), ['GLD'])).toEqual([])
+    expect(getStressPending(empty('benchmark_low_frequency'), ['SPY'])).toEqual([])
+    expect(getStressPending(sampleStressResponse(), ['SPY'])).toEqual([])
+    const one = sampleStressResponse({ tickers: ['GLD'], excluded: [{ ticker: 'TLT', reason: 'no_data' }] })
+    expect(getStressPending(one, ['TLT'])).toEqual(['TLT'])
+    expect(getStressPending(one, [])).toEqual([])
+  })
+
+  it('reports a benchmark that failed to load, which has no chip of its own', () => {
+    const status = (state: 'ok' | 'error' | 'no_data', detail: string | null) => ({
+      state,
+      detail,
+      jobId: null,
+      startedAt: 0,
+    })
+    expect(getStressBenchmarkProblem('SPY', status('error', 'Yahoo is down.'))).toBe(
+      'SPY failed to load: Yahoo is down.'
+    )
+    expect(getStressBenchmarkProblem('SPY', status('no_data', null))).toMatch(/SPY.*no data/i)
+    expect(getStressBenchmarkProblem('SPY', status('ok', null))).toBeNull()
+    expect(getStressBenchmarkProblem('SPY', undefined)).toBeNull()
+  })
+
+  it('explains a missing benchmark without asking to add it to the basket', () => {
+    expect(formatStressReason('benchmark_no_data', 'SPY', 0)).not.toContain('basket')
+    expect(formatStressReason('benchmark_no_data', 'CSV:fund', 0)).toMatch(/import/i)
+  })
+
+  it('validates stored and shared regimes', () => {
+    expect(['all', 'stress', 'calm', 'stress_diff'].every(isHeatmapRegime)).toBe(true)
+    expect(isHeatmapRegime('panic')).toBe(false)
+    expect(isHeatmapRegime(undefined)).toBe(false)
   })
 
   it('explains every null-matrix reason and exclusion reason without claiming stress inflation', () => {

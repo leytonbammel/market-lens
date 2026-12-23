@@ -28,6 +28,7 @@ import { useResolvedTheme } from '../hooks/useTheme.ts'
 import { useUrlSync } from '../hooks/useUrlSync.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import { matchGlobalShortcut } from '../utils/shortcuts.ts'
+import { getStressBenchmarkToLoad } from '../utils/stress.ts'
 
 export default function Dashboard() {
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
@@ -37,11 +38,14 @@ export default function Dashboard() {
   const setFocusPair = useMarketStore((s) => s.setFocusPair)
   const swapFocusPair = useMarketStore((s) => s.swapFocusPair)
   const dateRange = useResolvedDateRange()
+  const heatmapRegime = useMarketStore((s) => s.heatmapRegime)
+  const stressBenchmark = useMarketStore((s) => s.stressBenchmark)
   const { resolvedTheme, toggleTheme } = useResolvedTheme()
   const queryString = useUrlSync()
   const { statuses, retryTicker, retryAllFailed, isAnyLoading } = useIngestion(
     selectedTickers,
-    dateRange
+    dateRange,
+    getStressBenchmarkToLoad(heatmapRegime, selectedTickers, stressBenchmark)
   )
 
   const appShellRef = useRef<HTMLDivElement>(null)
@@ -211,7 +215,11 @@ export default function Dashboard() {
       return (
         <div className="overview-grid">
           <div className="heatmap-column">
-            <CorrelationHeatmap isAnyLoading={isAnyLoading} />
+            <CorrelationHeatmap
+              isAnyLoading={isAnyLoading}
+              statuses={statuses}
+              onRetryTicker={retryTicker}
+            />
           </div>
           <div className="overview-side-column">
             <InsightsCard />
