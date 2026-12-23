@@ -4,7 +4,7 @@ import { AssetResult, useAssetSearch, useUploadedSeries } from '../api/marketApi
 import { useMarketStore } from '../store/useMarketStore.ts'
 import { findUploads, type UploadedSeries } from '../utils/csvImport.ts'
 import { CSV_SERIES_NAME, FRED_SERIES, MAX_TICKERS } from '../utils/presets.ts'
-import { getHighlightedOptionIndex } from '../utils/search.ts'
+import { getHighlightedOptionIndex, promoteExactMatch } from '../utils/search.ts'
 
 function useDebounce<T>(value: T, delay: number): T {
   const [debounced, setDebounced] = useState(value)
@@ -31,6 +31,8 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(-1)
+  // Enter pressed before the results arrived: the query to add as soon as they do.
+  const [queuedQuery, setQueuedQuery] = useState<string | null>(null)
 
   const trimmedQuery = query.trim()
   const debouncedQuery = useDebounce(trimmedQuery, 250)
@@ -78,7 +80,7 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
         merged.push(item)
       }
     }
-    return merged
+    return promoteExactMatch(merged, trimmedQuery)
   }, [trimmedQuery, isRemoteSettled, remoteResults, uploads])
 
   // Close dropdown on outside click
@@ -123,15 +125,29 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
     setActiveIndex(-1)
   }
 
+  useEffect(() => {
+    if (queuedQuery === null || !isRemoteSettled) return
+    setQueuedQuery(null)
+    if (queuedQuery === trimmedQuery && options[0] && !isAtLimit) selectAsset(options[0])
+    // selectAsset is new on every render and only sets state.
+  }, [queuedQuery, isRemoteSettled, trimmedQuery, options, isAtLimit])
+
   const handleContainerBlur = (event: React.FocusEvent<HTMLDivElement>) => {
     const nextFocused = event.relatedTarget as Node | null
     if (!nextFocused || !containerRef.current?.contains(nextFocused)) {
       setOpen(false)
+      setQueuedQuery(null)
       setActiveIndex(-1)
     }
   }
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    // The shortcut that focuses this field, pressed while already here; no symbol starts with it.
+    if (event.key === '/' && query === '') {
+      event.preventDefault()
+      return
+    }
+
     if (event.key === 'ArrowDown') {
       event.preventDefault()
       if (!open) {
@@ -155,7 +171,12 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
     }
 
     if (event.key === 'Enter') {
-      if (!open || options.length === 0) return
+      if (!open) return
+      if (isWaitingForRemote && activeIndex < 0) {
+        event.preventDefault()
+        setQueuedQuery(trimmedQuery)
+        return
+      }
       if (highlightedIndex >= 0 && options[highlightedIndex]) {
         event.preventDefault()
         selectAsset(options[highlightedIndex])
@@ -167,9 +188,12 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
       event.preventDefault()
       if (open) {
         setOpen(false)
+        setQueuedQuery(null)
         setActiveIndex(-1)
       } else if (query) {
         setQuery('')
+      } else {
+        event.currentTarget.blur() // so that the single-key shortcuts work again
       }
     }
   }
@@ -200,6 +224,7 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
             setQuery(e.target.value)
             setOpen(true)
             setActiveIndex(-1)
+            setQueuedQuery(null)
           }}
           onFocus={() => setOpen(true)}
           onKeyDown={handleKeyDown}
@@ -214,6 +239,7 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
         <div
           id={listboxId}
           role="listbox"
+          tabIndex={-1}
           aria-label="Asset search results"
           className="search-listbox"
         >

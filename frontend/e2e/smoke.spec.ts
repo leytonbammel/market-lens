@@ -435,4 +435,19 @@ test.describe('MarketLens smoke suite', () => {
   test('renders empty state, preset, and all five views at 390px', async ({ page }) => {
     await runSmokeFlow(page, { width: 390, height: 844 })
   })
+
+  test('Enter adds the first match even before the results arrive', async ({ page }) => {
+    await mockAllApiRoutes(page)
+    await page.goto('/')
+    await page.keyboard.press('/')
+    await page.keyboard.type('/spy') // a second "/" is not part of a symbol
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(/[?&]t=SPY&/)
+
+    // Escape leaves the search field, so the single-key shortcuts work again.
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('combobox', { name: /Search ticker/i })).not.toBeFocused()
+    await page.keyboard.press('4')
+    await expect(page.getByRole('tab', { name: /Stats/i })).toHaveAttribute('aria-selected', 'true')
+  })
 })

@@ -22,11 +22,17 @@ export function isCsvTicker(ticker: string): boolean {
   return ticker.startsWith('CSV:')
 }
 
+/** One spelling per asset: Yahoo and FRED symbols ignore case, names of imported series do not. */
+export function canonicalTicker(raw: string): string {
+  const clean = raw.trim()
+  return /^csv:/i.test(clean) ? clean : clean.toUpperCase()
+}
+
 /** Valid, trimmed, unique tickers up to the limit; the API rejects a whole batch otherwise. */
 export function sanitizeTickers(raw: readonly unknown[]): string[] {
   const out: string[] = []
   for (const item of raw) {
-    const clean = typeof item === 'string' ? item.trim() : ''
+    const clean = typeof item === 'string' ? canonicalTicker(item) : ''
     if (!TICKER_RE.test(clean) || out.includes(clean)) continue
     out.push(clean)
     if (out.length >= MAX_TICKERS) break

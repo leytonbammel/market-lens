@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getHighlightedOptionIndex } from '../src/utils/search.ts'
+import { getHighlightedOptionIndex, promoteExactMatch } from '../src/utils/search.ts'
 
 describe('getHighlightedOptionIndex', () => {
   it('returns -1 while typing before remote results settle so local FRED match is not selected on Enter', () => {
@@ -25,5 +25,19 @@ describe('getHighlightedOptionIndex', () => {
   it('falls back safely when activeIndex is out of range', () => {
     expect(getHighlightedOptionIndex(5, 2, true, false)).toBe(-1)
     expect(getHighlightedOptionIndex(5, 2, true, true)).toBe(0)
+  })
+})
+
+describe('promoteExactMatch', () => {
+  it('puts the ticker that was typed first, whatever listed it', () => {
+    const options = [{ ticker: 'CSV:SPY_old' }, { ticker: 'SPYG' }, { ticker: 'SPY' }]
+    expect(promoteExactMatch(options, ' spy ').map((o) => o.ticker)).toEqual([
+      'SPY',
+      'CSV:SPY_old',
+      'SPYG',
+    ])
+    expect(promoteExactMatch(options, 'sp')).toEqual(options)
+    const shares = [{ ticker: 'BRKC' }, { ticker: 'BRK-B' }]
+    expect(promoteExactMatch(shares, 'brk.b')[0].ticker).toBe('BRK-B')
   })
 })

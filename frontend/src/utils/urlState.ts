@@ -11,7 +11,7 @@ import {
   parseUrlWeightsParam,
   resolvePortfolioWeights,
 } from './portfolio.ts'
-import { sanitizeTickers, TICKER_RE } from './presets.ts'
+import { canonicalTicker, sanitizeTickers, TICKER_RE } from './presets.ts'
 import {
   DEFAULT_REGIME,
   DEFAULT_STRESS_BENCHMARK,
@@ -101,7 +101,7 @@ export function parseUrlState(search: string, today: string = todayIso()): Parse
     result.hasParams = true
     const parts = rawPair
       .split(',')
-      .map((p) => p.trim())
+      .map(canonicalTicker)
       .filter(Boolean)
     if (
       parts.length === 2 &&
@@ -163,7 +163,7 @@ export function parseUrlState(search: string, today: string = todayIso()): Parse
     result.heatmapRegime = DEFAULT_REGIME
   }
 
-  const rawBenchmark = params.get('bench')?.trim()
+  const rawBenchmark = canonicalTicker(params.get('bench') ?? '')
   if (rawBenchmark && TICKER_RE.test(rawBenchmark)) {
     result.hasParams = true
     result.stressBenchmark = rawBenchmark

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { FRED_SERIES, sanitizeTickers, THEMED_PRESETS, TICKER_RE } from '../src/utils/presets.ts'
+import { canonicalTicker, FRED_SERIES, sanitizeTickers, THEMED_PRESETS, TICKER_RE } from '../src/utils/presets.ts'
+import { parseUrlState } from '../src/utils/urlState.ts'
 
 describe('presets and FRED catalogue', () => {
   it('matches the 5 required themed presets and exact tickers', () => {
@@ -28,5 +29,22 @@ describe('presets and FRED catalogue', () => {
       sanitizeTickers(['M&M.NS', ' ^GSPC ', 'NIFTY_FIN_SERVICE.NS', 'A B', 'SPY/x', '', 7, 'M&M.NS'])
     ).toEqual(['M&M.NS', '^GSPC', 'NIFTY_FIN_SERVICE.NS'])
     expect(sanitizeTickers(Array.from({ length: 40 }, (_, i) => `T${i}`))).toHaveLength(25)
+  })
+})
+
+describe('ticker spelling', () => {
+  it('treats different cases as one asset, except for imported series', () => {
+    expect(sanitizeTickers(['aapl', 'AAPL', 'fred:dgs10', 'CSV:Fund_a'])).toEqual([
+      'AAPL',
+      'FRED:DGS10',
+      'CSV:Fund_a',
+    ])
+    expect(canonicalTicker(' brk-b ')).toBe('BRK-B')
+  })
+
+  it('applies to the pair and the benchmark in a link too', () => {
+    const parsed = parseUrlState('?t=spy,gld&pair=spy,gld&bench=^vix', '2026-01-01')
+    expect(parsed.focusPair).toEqual({ a: 'SPY', b: 'GLD' })
+    expect(parsed.stressBenchmark).toBe('^VIX')
   })
 })

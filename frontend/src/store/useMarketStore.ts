@@ -10,7 +10,7 @@ import {
 } from '../utils/dates.ts'
 import type { HeatmapViewMode } from '../utils/heatmap.ts'
 import { roundWeight } from '../utils/portfolio.ts'
-import { getKnownTickerName, MAX_TICKERS, PresetAsset, sanitizeTickers, TICKER_RE } from '../utils/presets.ts'
+import { canonicalTicker, getKnownTickerName, MAX_TICKERS, PresetAsset, sanitizeTickers, TICKER_RE } from '../utils/presets.ts'
 import {
   DEFAULT_REGIME,
   DEFAULT_STRESS_BENCHMARK,
@@ -47,6 +47,7 @@ export interface MarketStore extends PersistedSlice {
   addTicker: (ticker: string, name?: string) => void
   removeTicker: (ticker: string) => void
   replaceTickers: (assets: PresetAsset[]) => void
+  setTickerName: (ticker: string, name: string) => void
   clearTickers: () => void
 
   setDatePreset: (preset: DatePreset) => void
@@ -175,7 +176,7 @@ export const useMarketStore = create<MarketStore>()(
 
       addTicker: (ticker, name) =>
         set((state) => {
-          const clean = ticker.trim()
+          const clean = canonicalTicker(ticker)
           if (!TICKER_RE.test(clean) || state.selectedTickers.includes(clean)) return state
           if (state.selectedTickers.length >= MAX_TICKERS) return state
           const resolvedName = name ?? getKnownTickerName(clean)
@@ -207,7 +208,7 @@ export const useMarketStore = create<MarketStore>()(
           const uniqueTickers: string[] = []
           const names: Record<string, string> = {}
           for (const item of assets) {
-            const clean = item.ticker.trim()
+            const clean = canonicalTicker(item.ticker)
             if (!TICKER_RE.test(clean) || uniqueTickers.includes(clean)) continue
             uniqueTickers.push(clean)
             const resolvedName = item.name || getKnownTickerName(clean)
@@ -221,6 +222,13 @@ export const useMarketStore = create<MarketStore>()(
             focusPair: null,
           }
         }),
+
+      setTickerName: (ticker, name) =>
+        set((state) =>
+          state.selectedTickers.includes(ticker)
+            ? { tickerNames: { ...state.tickerNames, [ticker]: name } }
+            : state
+        ),
 
       clearTickers: () =>
         set({
@@ -285,7 +293,7 @@ export const useMarketStore = create<MarketStore>()(
       setHeatmapViewMode: (heatmapViewMode) => set({ heatmapViewMode }),
       setHeatmapRegime: (heatmapRegime) => set({ heatmapRegime }),
       setStressBenchmark: (benchmark) => {
-        const clean = benchmark.trim()
+        const clean = canonicalTicker(benchmark)
         if (!clean || !TICKER_RE.test(clean)) return
         set({ stressBenchmark: clean })
       },
