@@ -92,12 +92,12 @@ FastAPI serves interactive OpenAPI docs at [localhost:8000/docs](http://localhos
 | `GET /health` | Health check |
 | `GET /assets/search?q=spy` | Search Yahoo Finance tickers and FRED series |
 | `POST /assets/load` | Enqueue background ingestion jobs for 1–25 tickers |
-| `GET /assets/jobs?ids=a,b` | Poll Celery ingestion job states (`pending`, `running`, `ok`, `no_data`, `error`) |
+| `GET /assets/jobs?ids=a,b` | Poll Celery ingestion job states (`pending`, `running`, `retrying`, `ok`, `no_data`, `error`) |
 | `GET /assets/stats?tickers=...&start=...&end=...` | Per-asset return, volatility, Sharpe ratio, and max drawdown stats |
 | `GET /assets/series?tickers=...&start=...&end=...` | Per-asset series rebased to 100 with drawdown (raw level for rates) |
 | `GET /assets/coverage?tickers=...` | Stored date range and row count (`first`, `last`, `rows`) per ticker |
-| `GET /correlations/leadlag?tickers=...&start=...&end=...&max_lag=10` | Strongest lagged correlation per pair, with a Bonferroni-corrected significance flag |
-| `GET /correlations/diversification?tickers=...&start=...&end=...&window=90` | Average correlation and effective number of independent bets across price assets |
+| `GET /correlations/leadlag?tickers=...&start=...&end=...&max_lag=10` | Strongest lagged correlation per pair, with a Bonferroni-corrected significance flag and a `significant_total` over all pairs |
+| `GET /correlations/diversification?tickers=...&start=...&end=...&window=90` | Average correlation and effective number of independent bets across investable assets (`reason` explains a null `effective_bets`) |
 | `GET /correlations/matrix?tickers=...&start=...&end=...&window=90` | Rolling correlation matrix, prior-window changes, observation counts, and clustered order |
 | `GET /pairs/chart?a=...&b=...&start=...&end=...` | Aligned pair series (base-100 for prices, raw level for rates) |
 | `GET /pairs/ccf?a=...&b=...&start=...&end=...&max_lag=30` | Cross-correlation function with significance bound and peak lag |
@@ -136,4 +136,5 @@ npm run dev     # Start local Vite dev server
 
 - This is an analysis tool only. Nothing in this application constitutes investment advice or a recommendation regarding any asset.
 - Live market data is sourced from Yahoo Finance (`yfinance`) and the FRED API.
-- Matrix responses are cached in Redis with per-ticker version keys invalidated on ingestion; responses with missing tickers are not cached.
+- Matrix, lead/lag and diversification responses are cached in Redis for an hour with per-ticker version keys invalidated on ingestion; responses with missing tickers are not cached.
+- `FRED:CPIAUCSL` is an index level, not an asset: it is included in correlations but not in Sharpe ratios, performance or diversification. Yields (`FRED:DGS10`, `^TNX`, `^FVX`, `^TYX`, `^IRX`) use first differences.
