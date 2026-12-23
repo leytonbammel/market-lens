@@ -344,7 +344,7 @@ def test_portfolio_endpoint_compares_with_the_benchmark(client, cache, versions)
     assert set(out["benchmark"]) == {
         "ticker", "reason", "dates", "index", "beta", "ann_return", "portfolio_ann_return",
         "tracking_difference", "tracking_error", "observations", "frequency",
-        "stale_in_last_period",
+        "stale_in_last_period", "drawdown", "calendar_returns",
     }
     assert out["benchmark"]["ticker"] == "SPY" and list(out["weights"]) == ["GLD", "TLT"]
     assert ask(benchmark="GLD")["benchmark"]["ticker"] == "GLD"
@@ -362,7 +362,7 @@ def test_preset_endpoint(client, cache):
     out = client.get("/portfolio/preset", params=params).json()
     assert set(out) == {
         "method", "weights", "excluded", "reason", "start", "end", "observations", "frequency",
-        "limited_by", "note", "data_version",
+        "limited_by", "note", "data_version", "holdout",
     }
     assert isinstance(out["data_version"], str) and 8 <= len(out["data_version"]) <= 16
     assert sum(out["weights"].values()) == pytest.approx(1, abs=1e-5) and len(cache) == 1

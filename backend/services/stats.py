@@ -864,6 +864,113 @@ def _annualised(growth: float, days: int) -> float | None:
         return None
 
 
+def _performance(mix: pd.Series, base: pd.Timestamp) -> dict[str, Any]:
+    """Growth, drawdown and unrounded statistics of returns per period, starting from `base`."""
+    growth = pd.concat([pd.Series([1.0], index=[base]), (1 + mix).cumprod()])
+    drawdown = growth / growth.cummax() - 1
+    span_days = (growth.index[-1] - base).days
+    ann_return, ann_vol = _annualised(growth.iloc[-1], span_days), None
+    if len(mix) >= 2:
+        ann_vol = float(mix.std() * math.sqrt(len(mix) / (span_days / 365.25)))
+    measurable = ann_return is not None and ann_vol is not None and mix.std() > _EPS
+    return {
+        "growth": growth,
+        "drawdown": drawdown,
+        "ann_return": ann_return,
+        "ann_vol": ann_vol,
+        "sharpe": ann_return / ann_vol if measurable else None,
+        "max_drawdown": drawdown.min(),
+    }
+
+
+def _measured_days(
+    index: pd.DatetimeIndex, held: dict[str, pd.Series], period: str | None
+) -> pd.DatetimeIndex:
+    """The day each value was measured; low-frequency labels are the first day of a period.
+
+    A week belongs to the month in which it was measured, which can be the one after its
+    first day.
+    """
+    if not period:
+        return index
+    days = pd.concat([pd.Series(h.index, h.index.to_period(period)) for h in held.values()])
+    return pd.DatetimeIndex(days.groupby(level=0).max().reindex(index.to_period(period)))
+
+
+def _calendar_returns(
+    levels: pd.Series, frequency: str | None, end: date | None
+) -> dict[str, list[dict[str, Any]]]:
+    """Returns per calendar month and year of levels indexed by the day they were measured.
+
+    A return runs from the last value of the previous period ("start") to the last value of
+    its own ("end"); the first one runs from the first value. A period after one without
+    values is left out, since its return would cover both. "partial" marks a return that does
+    not cover its whole period, as `end` (the last day data could exist for) may precede it.
+    Months are left out for data slower than monthly.
+    """
+    until = pd.Timestamp(end) if end else levels.index[-1]
+    # Assets that trade at weekends have a value for the last day of every month.
+    all_week = frequency is None and bool((levels.index.dayofweek >= 5).any())
+
+    def missing_days(last: pd.Timestamp, period_end: pd.Timestamp) -> int:
+        if all_week:
+            return max((period_end - last).days, 0)
+        after = [(d + pd.Timedelta(days=1)).date() for d in (last, period_end)]
+        return max(int(np.busday_count(*after)), 0)
+
+    result: dict[str, list[dict[str, Any]]] = {"monthly": [], "yearly": []}
+    for name, freq, label in (("monthly", "M", "%Y-%m"), ("yearly", "Y", "%Y")):
+        if name == "monthly" and frequency in ("Q", "Y"):
+            continue
+        periods = levels.index.to_period(freq)
+        lasts = pd.Series(levels.index, periods).groupby(level=0).max()
+        for i, (period, last) in enumerate(lasts.items()):
+            first_day, last_day = period.start_time, period.end_time.normalize()
+            if i == 0:
+                base, late_start = levels.index[0], True
+                if base == last:
+                    continue
+            elif lasts.index[i - 1] == period - 1:
+                base = lasts.iloc[i - 1]
+                gap = (first_day - _covered(base, frequency)).days
+                late_start = gap > LIMITED_BY_MIN_DAYS
+            else:
+                continue
+            covered = min(_covered(last, frequency), max(until, last))
+            if i == len(lasts) - 1:
+                # One missing trading day can be a holiday, but not when the range ends first.
+                early_end = missing_days(covered, last_day) > (1 if until >= last_day else 0)
+            else:
+                early_end = (last_day - covered).days > LIMITED_BY_MIN_DAYS
+            result[name].append(
+                {
+                    "period": period.strftime(label),
+                    "start": base.strftime("%Y-%m-%d"),
+                    "end": last.strftime("%Y-%m-%d"),
+                    "return": _num(levels[last] / levels[base] - 1, 6),
+                    "partial": late_start or early_end,
+                }
+            )
+    return result
+
+
+def _same_spans(
+    rows: list[dict[str, Any]], reference: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The rows that start and end within a week of the reference row for the same period."""
+
+    def apart(a: str, b: str) -> int:
+        return abs((date.fromisoformat(a) - date.fromisoformat(b)).days)
+
+    known = {row["period"]: row for row in reference}
+    return [
+        row
+        for row in rows
+        if (other := known.get(row["period"]))
+        and max(apart(row[k], other[k]) for k in ("start", "end")) <= LIMITED_BY_MIN_DAYS
+    ]
+
+
 def _compare_with_benchmark(
     growth: pd.Series,
     held: dict[str, pd.Series],
@@ -871,6 +978,7 @@ def _compare_with_benchmark(
     prices: pd.DataFrame,
     kinds: Kinds | None,
     end: date | None,
+    calendar: dict[str, list[dict[str, Any]]],
 ) -> dict[str, Any]:
     """The portfolio's growth against a benchmark, on their common dates.
 
@@ -878,7 +986,9 @@ def _compare_with_benchmark(
     last value of each period; it is not rebalanced differently. "dates" are always dates of
     the portfolio's line, and "index" starts at that line's value on the first of them.
     Tracking difference is the gap between the annualised returns, and tracking error the
-    annualised volatility of the return gap per period. With no result, "reason" says why.
+    annualised volatility of the return gap per period. "drawdown" counts from the first common
+    date. "calendar_returns" keeps only the periods that cover the same days as the portfolio's
+    own (`calendar`). With no result, "reason" says why.
     """
     s, reason = _usable(prices, ticker, kinds)
     result: dict[str, Any] = {
@@ -886,6 +996,8 @@ def _compare_with_benchmark(
         "reason": reason,
         "dates": [],
         "index": [],
+        "drawdown": [],
+        "calendar_returns": {"monthly": [], "yearly": []},
         "beta": None,
         "ann_return": None,
         "portfolio_ann_return": None,
@@ -899,16 +1011,11 @@ def _compare_with_benchmark(
         return result
 
     own, both = _slowest(held), _slowest({**held, ticker: s})
-    line = pd.DataFrame({"portfolio": growth, "day": growth.index})
+    measured = _measured_days(growth.index, held, own[1] if own else None)
+    line = pd.DataFrame({"portfolio": growth, "day": growth.index, "measured": measured})
     if both:
         result["frequency"], period = FREQUENCIES[both[1]], both[1]
-        if own:
-            # Labels are the first day of a period. A week belongs to the month in which
-            # it was measured, which can be the one after its first day.
-            days = pd.concat([pd.Series(h.index, h.index.to_period(own[1])) for h in held.values()])
-            line.index = pd.DatetimeIndex(
-                days.groupby(level=0).max().reindex(growth.index.to_period(own[1]))
-            )
+        line.index = measured
         line, bench = _per_period(line, period), _per_period(s, period)
     else:
         result["frequency"], bench = "daily", s
@@ -930,11 +1037,21 @@ def _compare_with_benchmark(
         result["tracking_error"] = _num((mix - bench).std() * math.sqrt(per_year), 6)
     if None not in (mine, theirs):
         result["tracking_difference"] = _num(mine - theirs, 6)
+    drawdown = levels["benchmark"] / levels["benchmark"].cummax() - 1
+    theirs_by_period = _calendar_returns(
+        pd.Series(levels["benchmark"].to_numpy(), pd.DatetimeIndex(common["measured"])),
+        both[1] if both else None,
+        end,
+    )
     joined = levels["benchmark"] / levels["benchmark"].iloc[0] * levels["portfolio"].iloc[0]
     return {
         **result,
         "dates": _dates(days),
         "index": [_num(v * 100) for v in joined],
+        "drawdown": [_num(v) for v in drawdown],
+        "calendar_returns": {
+            name: _same_spans(rows, calendar[name]) for name, rows in theirs_by_period.items()
+        },
         "ann_return": _num(theirs, 6),
         "portfolio_ann_return": _num(mine, 6),
         "observations": len(returns),
@@ -959,6 +1076,80 @@ def _min_variance(returns: np.ndarray) -> np.ndarray:
     inverse = vol.min() / vol
     y, _ = nnls(np.vstack([scaled, inverse]), np.append(np.zeros(len(returns)), 1.0))
     return y * inverse / (y * inverse).sum()
+
+
+def _fit_weights(returns: pd.DataFrame, method: str) -> np.ndarray:
+    if method == "min_variance":
+        return _min_variance(returns.to_numpy())
+    inverse = 1 / returns.std().to_numpy()
+    return inverse / inverse.sum()
+
+
+def _needed_to_fit(assets: int, method: str) -> int:
+    # With few observations per asset a covariance matrix is mostly sampling noise.
+    return max(MIN_OBSERVATIONS, 2 * assets if method == "min_variance" else 0)
+
+
+def _holdout(series: dict[str, pd.Series], method: str) -> dict[str, Any]:
+    """Weights fitted to the first 70% of the common returns, and their result on the rest.
+
+    Nothing after the split affects the weights: an asset that did not move before it is left
+    out, even if it moved later. "equal_weight" holds the same assets over the same dates.
+    With no result, "reason" is no_assets, no_common_dates, too_few_fit or too_few_test
+    ("needed" is then the least number of returns for that part).
+    """
+    series, excluded = dict(series), []
+    result: dict[str, Any] = {
+        "reason": None,
+        "needed": None,
+        "frequency": None,
+        "fit": None,
+        "test": None,
+        "weights": {},
+        "excluded": excluded,
+        "preset": None,
+        "equal_weight": None,
+    }
+    while series:
+        levels = _align(series)
+        returns = (levels / levels.shift() - 1).iloc[1:]
+        split = len(returns) * 7 // 10
+        fit, test = returns.iloc[:split], returns.iloc[split:]
+        flat = [t for t in series if len(fit) >= MIN_OBSERVATIONS and fit[t].std() < _EPS]
+        if not flat:
+            break
+        for t in flat:
+            del series[t]
+            excluded.append({"ticker": t, "reason": "no_variation"})
+    if not series:
+        return {**result, "reason": "no_assets"}
+    if split < 1:
+        return {**result, "reason": "no_common_dates"}
+
+    slowest = _slowest(series)
+    result["frequency"] = FREQUENCIES[slowest[1]] if slowest else "daily"
+    days = _dates(levels.index)
+    result["fit"] = {"start": days[0], "end": days[split], "observations": len(fit)}
+    result["test"] = {"start": days[split + 1], "end": days[-1], "observations": len(test)}
+    needed = _needed_to_fit(len(series), method)
+    if len(fit) < needed:
+        return {**result, "reason": "too_few_fit", "needed": needed}
+    if len(test) < MIN_OBSERVATIONS:
+        return {**result, "reason": "too_few_test", "needed": MIN_OBSERVATIONS}
+
+    weights = _fit_weights(fit, method)
+    result["weights"] = {t: _num(w, 6) for t, w in zip(series, weights)}
+    equal = np.full(len(series), 1 / len(series))
+    for name, shares in (("preset", weights), ("equal_weight", equal)):
+        out = _performance((test * shares).sum(axis=1), levels.index[split])
+        result[name] = {
+            "total_return": _num(out["growth"].iloc[-1] - 1, 6),
+            "ann_return": _num(out["ann_return"], 6),
+            "ann_vol": _num(out["ann_vol"], 6),
+            "sharpe": _num(out["sharpe"]),
+            "max_drawdown": _num(out["max_drawdown"], 6),
+        }
+    return result
 
 
 def _data_version(
@@ -995,6 +1186,7 @@ def preset_weights(
     Uses simple returns and the frequency of the slowest asset, as `portfolio` does. An asset
     that never moved in that time is left out ("no_variation"): it would take all the weight.
     With no result, "reason" is no_assets, no_common_dates or too_few_observations.
+    "holdout" tests the method on returns it was not fitted to; it is None without weights.
     """
     series, excluded = {}, []
     for t in dict.fromkeys(tickers):
@@ -1003,6 +1195,7 @@ def preset_weights(
             excluded.append({"ticker": t, "reason": reason})
         else:
             series[t] = s
+    usable = dict(series)
     result: dict[str, Any] = {
         "method": method,
         "weights": {},
@@ -1014,6 +1207,7 @@ def preset_weights(
         "frequency": None,
         "limited_by": None,
         "note": PRESET_NOTE,
+        "holdout": None,
         "data_version": _data_version(prices, tickers, kinds),
     }
     while series:
@@ -1038,18 +1232,13 @@ def preset_weights(
     result["start"], result["end"] = _dates(levels.index[[0, -1]])
     result["observations"] = len(returns)
     result["limited_by"] = _start_limited_by(series, levels.index[0])
-    # With few observations per asset a covariance matrix is mostly sampling noise.
-    needed = max(MIN_OBSERVATIONS, 2 * len(series) if method == "min_variance" else 0)
-    if len(returns) < needed:
+    if len(returns) < _needed_to_fit(len(series), method):
         result["reason"] = "too_few_observations"
         return result
 
-    if method == "min_variance":
-        weights = _min_variance(returns.to_numpy())
-    else:
-        inverse = 1 / returns.std().to_numpy()
-        weights = inverse / inverse.sum()
+    weights = _fit_weights(returns, method)
     result["weights"] = {t: _num(w, 6) for t, w in zip(series, weights)}
+    result["holdout"] = _holdout(usable, method)
     return result
 
 
@@ -1072,6 +1261,7 @@ def portfolio(
     (`end` is the last day data could exist for) and that "end_limited_by" does not name.
     With no result, "reason" is no_assets or no_common_dates. "benchmark" compares the result
     with `benchmark`, which never changes the portfolio itself; it is None without a result.
+    "calendar_returns" are the returns per month and year (see `_calendar_returns`).
     """
     series, raw, excluded = {}, {}, []
     for t, weight in zip(tickers, weights, strict=True):
@@ -1086,6 +1276,7 @@ def portfolio(
         "dates": [],
         "index": [],
         "drawdown": [],
+        "calendar_returns": {"monthly": [], "yearly": []},
         "ann_return": None,
         "ann_vol": None,
         "sharpe": None,
@@ -1128,28 +1319,26 @@ def portfolio(
 
     returns = (levels / levels.shift() - 1).iloc[1:]
     mix = returns.mul(pd.Series(held)).sum(axis=1)
-    growth = pd.concat([pd.Series([1.0], index=levels.index[:1]), (1 + mix).cumprod()])
-    drawdown = growth / growth.cummax() - 1
-    span_days = (levels.index[-1] - levels.index[0]).days
-    years = span_days / 365.25
-
-    ann_return, ann_vol, sharpe = _annualised(growth.iloc[-1], span_days), None, None
-    if len(mix) >= 2:
-        ann_vol = float(mix.std() * math.sqrt(len(mix) / years))
-        if mix.std() > _EPS:
-            shares = {t: w * returns[t].cov(mix) / mix.var() for t, w in held.items()}
-            result["risk_contribution"] = {t: _num(shares.get(t, 0.0), 6) for t in raw}
-            if ann_return is not None:
-                sharpe = ann_return / ann_vol
+    out = _performance(mix, levels.index[0])
+    growth = out["growth"]
+    if len(mix) >= 2 and mix.std() > _EPS:
+        shares = {t: w * returns[t].cov(mix) / mix.var() for t, w in held.items()}
+        result["risk_contribution"] = {t: _num(shares.get(t, 0.0), 6) for t in raw}
+    period = slowest[1] if slowest else None
+    measured = _measured_days(growth.index, used, period)
+    calendar = _calendar_returns(pd.Series(growth.to_numpy(), measured), period, end)
     if benchmark:
-        result["benchmark"] = _compare_with_benchmark(growth, used, benchmark, prices, kinds, end)
+        result["benchmark"] = _compare_with_benchmark(
+            growth, used, benchmark, prices, kinds, end, calendar
+        )
     return {
         **result,
         "dates": _dates(levels.index),
         "index": [_num(v * 100) for v in growth],
-        "drawdown": [_num(v) for v in drawdown],
-        "ann_return": _num(ann_return, 6),
-        "ann_vol": _num(ann_vol, 6),
-        "sharpe": _num(sharpe),
-        "max_drawdown": _num(drawdown.min(), 6),
+        "drawdown": [_num(v) for v in out["drawdown"]],
+        "calendar_returns": calendar,
+        "ann_return": _num(out["ann_return"], 6),
+        "ann_vol": _num(out["ann_vol"], 6),
+        "sharpe": _num(out["sharpe"]),
+        "max_drawdown": _num(out["max_drawdown"], 6),
     }

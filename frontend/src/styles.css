@@ -1875,6 +1875,59 @@ button.insight-tile:hover {
   z-index: 1;
 }
 
+/* Portfolio: calendar returns and the holdout check */
+
+.calendar-table-scroll {
+  max-height: 420px;
+}
+
+.calendar-partial {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.holdout-check {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.holdout-title {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.stats-table.compact-table th,
+.stats-table.compact-table td {
+  padding: 5px 6px;
+}
+
+.compact-table tbody th {
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.compact-table thead th {
+  white-space: normal;
+}
+
+.compact-table tbody tr:last-child th {
+  border-bottom: none;
+}
+
+@media (max-width: 699px) {
+  .calendar-table-scroll .stats-table th,
+  .calendar-table-scroll .stats-table td {
+    padding: 7px 4px;
+  }
+
+  .calendar-partial {
+    display: block;
+  }
+}
+
 .scanner-row {
   cursor: pointer;
 }

@@ -59,7 +59,9 @@ import {
   type TickerIngestionStatus,
 } from '../utils/ingestion.ts'
 import { getStressBenchmarkOptions, getStressBenchmarkProblem } from '../utils/stress.ts'
+import CalendarReturnsCard from './CalendarReturnsCard.tsx'
 import Card from './Card.tsx'
+import HoldoutCheck from './HoldoutCheck.tsx'
 import Plot from './Plot.tsx'
 
 const WEIGHT_DEBOUNCE_MS = 350
@@ -395,7 +397,7 @@ export default function PortfolioView({
     }
 
     const isDrawdown = chartMode === 'drawdown'
-    const overlay = !isDrawdown && data.benchmark && !data.benchmark.reason ? data.benchmark : null
+    const overlay = data.benchmark && !data.benchmark.reason ? data.benchmark : null
     const yValues = isDrawdown ? toPortfolioDrawdownPercent(data.drawdown) : data.index
     const hideWeekends = shouldHidePortfolioWeekends(data.dates)
 
@@ -406,23 +408,23 @@ export default function PortfolioView({
       type: 'scatter',
       mode: 'lines',
       line: {
-        color: isDrawdown ? tokens.series[1] : tokens.series[0],
+        color: tokens.series[0],
         width: 2,
       },
       connectgaps: false,
       hovertemplate: isDrawdown
-        ? '%{x}<br>Drawdown: %{y:.2f}%<extra></extra>'
+        ? `%{x}<br>${overlay ? 'Portfolio' : 'Drawdown'}: %{y:.2f}%<extra></extra>`
         : `%{x}<br>${overlay ? 'Portfolio' : 'Value'}: %{y:.2f}<extra></extra>`,
     }
     const benchmarkTrace = overlay && {
       x: overlay.dates,
-      y: overlay.index,
+      y: isDrawdown ? toPortfolioDrawdownPercent(overlay.drawdown) : overlay.index,
       name: overlay.ticker,
       type: 'scatter',
       mode: 'lines',
       line: { color: tokens.series[1], width: 2 },
       connectgaps: false,
-      hovertemplate: `${overlay.ticker}: %{y:.2f}<extra></extra>`,
+      hovertemplate: `${overlay.ticker}: %{y:.2f}${isDrawdown ? '%' : ''}<extra></extra>`,
     }
 
     const xaxis: Record<string, unknown> = {
@@ -438,7 +440,7 @@ export default function PortfolioView({
 
     const yaxis: Record<string, unknown> = isDrawdown
       ? {
-          range: computePortfolioDrawdownYRange(data.drawdown),
+          range: computePortfolioDrawdownYRange(data.drawdown, overlay?.drawdown ?? []),
           ticksuffix: '%',
           title: {
             text: 'Drawdown (%)',
@@ -658,6 +660,10 @@ export default function PortfolioView({
               </span>
               <span className="notice-banner-text">{formatPresetBasis(activePreset)}</span>
             </div>
+          )}
+
+          {activePreset && presetSampleStatus !== 'other_range' && (
+            <HoldoutCheck preset={activePreset} />
           )}
 
           {activePreset && isPresetStale && (
@@ -1054,12 +1060,24 @@ export default function PortfolioView({
                 advice.
                 {presetSampleStatus ? getPresetSampleFootnote(presetSampleStatus) : ''}
                 {hasComparison && comparison
-                  ? ` The ${comparison.ticker} line starts at the portfolio's value on ${formatPortfolioDate(comparison.dates[0], data.frequency)}, their first common date.`
+                  ? chartMode === 'drawdown'
+                    ? ` The ${comparison.ticker} drawdown counts from its highest value since ${formatPortfolioDate(comparison.dates[0], data.frequency)}, the first common date${comparison.frequency !== data.frequency ? `, and uses ${comparison.frequency} values, so falls within a period do not show` : ''}.`
+                    : ` The ${comparison.ticker} line starts at the portfolio's value on ${formatPortfolioDate(comparison.dates[0], data.frequency)}, their first common date.`
                   : ''}
               </p>
             </>
           )}
         </Card>
+
+        <CalendarReturnsCard
+          data={hasSeries ? data : undefined}
+          status={valueCardStatus}
+          loadingMessage={loadingMessage}
+          emptyMessage={valueEmptyMessage}
+          errorMessage={error instanceof Error ? error.message : 'Failed to load portfolio data.'}
+          onRetry={() => void refetch()}
+          updating={isPlaceholderData}
+        />
 
         <Card
           title="Risk Contribution vs. Weight"

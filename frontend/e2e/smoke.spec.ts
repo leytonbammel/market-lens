@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { mockAllApiRoutes, SAMPLE_DATES } from './mockApi.ts'
+import { mockAllApiRoutes, SAMPLE_DATES, SAMPLE_HOLDOUT, sampleCalendarReturns } from './mockApi.ts'
 
 async function runSmokeFlow(page: Page, viewport: { width: number; height: number }) {
   const consoleErrors: string[] = []
@@ -134,6 +134,7 @@ test.describe('MarketLens smoke suite', () => {
           dates: SAMPLE_DATES,
           index: [100, 102, 104, 103, 107, 110],
           drawdown: [0, 0, 0, -0.01, 0, 0],
+          calendar_returns: sampleCalendarReturns([0.02, 0.0196, -0.0096, 0.0388, 0.028]),
           ann_return: 0.1,
           ann_vol: 0.1,
           sharpe: 1,
@@ -239,6 +240,89 @@ test.describe('MarketLens smoke suite', () => {
     await expect(page.getByLabel('Weight for GLD')).toHaveValue('10')
   })
 
+  test('calendar returns and drawdown show the benchmark beside the portfolio', async ({ page }) => {
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=GLD,TLT&view=portfolio')
+    const card = page.getByRole('region', { name: 'Calendar Returns' })
+    await expect(card.getByRole('columnheader')).toHaveText(['Month', 'Portfolio', 'SPY', 'Diff (pp)'])
+    await expect(card.locator('tbody tr')).toHaveCount(5)
+    // The benchmark has no value for the newest month.
+    await expect(card.locator('tbody tr').first().locator('td')).toHaveText([
+      'Dec 2025 partial',
+      '+3.0%',
+      '—',
+      '—',
+    ])
+    await expect(card.locator('tbody tr').nth(4).locator('td')).toHaveText([
+      'Aug 2025',
+      '+2.4%',
+      '+1.0%',
+      '+1.4',
+    ])
+    await expect(card.getByText('A dash means SPY does not cover the same dates.')).toBeVisible()
+    await page.setViewportSize({ width: 390, height: 844 })
+    const hidden = () =>
+      card.locator('.table-scroll').evaluate((el) => el.scrollWidth - el.clientWidth)
+    await expect.poll(hidden).toBe(0) // every column fits on a phone
+    await card.getByRole('button', { name: 'Yearly' }).click()
+    await expect(card.locator('tbody tr')).toHaveCount(1)
+    await expect(card.locator('tbody tr td').first()).toHaveText('2025 partial')
+
+    await page.getByRole('button', { name: 'Drawdown', exact: true }).click()
+    await expect(page.locator('.ml-plot-wrap--portfolio .legendtext')).toHaveText([
+      'Portfolio drawdown',
+      'SPY',
+    ])
+    await expect(page.getByText(/SPY drawdown counts from its highest value since 2025-07-01/)).toBeVisible()
+  })
+
+  test('the holdout check compares a preset with equal weight, or says why it cannot', async ({
+    page,
+  }) => {
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=GLD,TLT&view=portfolio')
+    const holdout = page.getByRole('region', { name: 'Holdout check' })
+    await expect(page.getByLabel('Weight for GLD')).toHaveValue('50')
+    await expect(holdout).toHaveCount(0)
+    await page.getByRole('button', { name: 'Minimum variance' }).click()
+    await expect(holdout).toContainText('Refitted to the first 73 returns (2025-07-01 to 2025-10-10)')
+    await expect(holdout).toContainText('not the weights applied above')
+    await expect(holdout.getByRole('row', { name: /Max drawdown/ })).toHaveText(
+      /-2\.1%\s*-4\.5%/
+    )
+    await page.getByRole('button', { name: '1Y', exact: true }).click()
+    await expect(holdout).toHaveCount(0) // about another range
+
+    await page.route('**/api/portfolio/preset?*', (route) =>
+      route.fulfill({
+        json: {
+          method: 'inverse_volatility',
+          weights: { GLD: 0.4, TLT: 0.6 },
+          excluded: [],
+          reason: null,
+          start: '2025-11-03',
+          end: '2025-12-01',
+          observations: 20,
+          frequency: 'daily',
+          limited_by: null,
+          note: 'In-sample.',
+          data_version: 'mock-v1',
+          holdout: {
+            ...SAMPLE_HOLDOUT,
+            reason: 'too_few_test',
+            needed: 10,
+            test: { start: '2025-11-21', end: '2025-12-01', observations: 6 },
+            preset: null,
+            equal_weight: null,
+          },
+        },
+      })
+    )
+    await page.getByRole('button', { name: 'Inverse volatility' }).click()
+    await expect(holdout).toContainText('the last 30% has 6 returns, and the test needs 10')
+    await expect(holdout.getByRole('table')).toHaveCount(0)
+  })
+
   test('preset labels survive view switches, mark partly in-sample, and flag changed data', async ({
     page,
   }) => {
@@ -261,6 +345,7 @@ test.describe('MarketLens smoke suite', () => {
           limited_by: null,
           note: 'In-sample.',
           data_version: presetVersion,
+          holdout: null,
         },
       })
     })
@@ -270,6 +355,7 @@ test.describe('MarketLens smoke suite', () => {
           dates: portfolioDates,
           index: portfolioDates.map((_, i) => 100 + i * 2),
           drawdown: portfolioDates.map(() => 0),
+          calendar_returns: { monthly: [], yearly: [] },
           ann_return: 0.142,
           ann_vol: 0.118,
           sharpe: 1.2,

@@ -9,6 +9,40 @@ export const SAMPLE_DATES = [
   '2025-12-01',
 ]
 
+export const SAMPLE_HOLDOUT = {
+  reason: null,
+  needed: null,
+  frequency: 'daily',
+  fit: { start: '2025-07-01', end: '2025-10-10', observations: 73 },
+  test: { start: '2025-10-13', end: '2025-12-01', observations: 32 },
+  weights: {},
+  excluded: [],
+  preset: { total_return: 0.013, ann_return: 0.104, ann_vol: 0.071, sharpe: 1.46, max_drawdown: -0.021 },
+  equal_weight: { total_return: 0.017, ann_return: 0.133, ann_vol: 0.112, sharpe: 1.19, max_drawdown: -0.045 },
+}
+
+/** Monthly returns of a line on SAMPLE_DATES, whose first month holds only its base value. */
+export function sampleCalendarReturns(returns: number[]) {
+  return {
+    monthly: returns.map((value, i) => ({
+      period: SAMPLE_DATES[i + 1].slice(0, 7),
+      start: SAMPLE_DATES[i],
+      end: SAMPLE_DATES[i + 1],
+      return: value,
+      partial: i === returns.length - 1,
+    })),
+    yearly: [
+      {
+        period: '2025',
+        start: SAMPLE_DATES[0],
+        end: SAMPLE_DATES[returns.length],
+        return: returns.reduce((level, value) => level * (1 + value), 1) - 1,
+        partial: true,
+      },
+    ],
+  }
+}
+
 function isRateTicker(ticker: string): boolean {
   return ticker === 'FRED:DGS10' || ticker === 'FRED:T10Y2Y' || ticker === 'FRED:BAMLH0A0HYM2'
 }
@@ -299,6 +333,7 @@ export async function mockAllApiRoutes(page: Page) {
         limited_by: null,
         note: 'In-sample.',
         data_version: 'mock-v1',
+        holdout: SAMPLE_HOLDOUT,
       })
     }
 
@@ -319,6 +354,7 @@ export async function mockAllApiRoutes(page: Page) {
         dates: SAMPLE_DATES,
         index: [100, 102.4, 104.1, 103.5, 107.2, 110.4],
         drawdown: [0, 0, 0, -0.006, 0, 0],
+        calendar_returns: sampleCalendarReturns([0.024, 0.0166, -0.0058, 0.0357, 0.0299]),
         ann_return: 0.142,
         ann_vol: 0.118,
         sharpe: 1.2,
@@ -337,6 +373,8 @@ export async function mockAllApiRoutes(page: Page) {
           reason: null,
           dates: SAMPLE_DATES,
           index: [100, 101, 103, 102, 105, 108],
+          drawdown: [0, 0, 0, -0.0097, 0, 0],
+          calendar_returns: sampleCalendarReturns([0.01, 0.0198, -0.0097, 0.0294]),
           beta: 0.62,
           ann_return: 0.121,
           portfolio_ann_return: 0.142,

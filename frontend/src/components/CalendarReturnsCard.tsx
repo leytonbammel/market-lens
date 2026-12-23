@@ -1,0 +1,115 @@
+import { useMemo, useState } from 'react'
+import type { PortfolioResponse } from '../api/marketApi.ts'
+import { formatSignedPercent, getSignedTone } from '../utils/assetStats.ts'
+import { formatSigned } from '../utils/numbers.ts'
+import { buildCalendarReturnRows, type CalendarPeriod } from '../utils/portfolio.ts'
+import Card, { type CardProps } from './Card.tsx'
+
+function numberClass(value: number | null): string {
+  return `is-num mono tone-${getSignedTone(value)}`
+}
+
+type CardState = Pick<
+  CardProps,
+  'status' | 'loadingMessage' | 'emptyMessage' | 'errorMessage' | 'onRetry' | 'updating'
+>
+
+export default function CalendarReturnsCard({
+  data,
+  ...card
+}: CardState & { data: PortfolioResponse | undefined }) {
+  const [period, setPeriod] = useState<CalendarPeriod>('monthly')
+  const hasMonths = (data?.calendar_returns.monthly.length ?? 0) > 0
+  const shown = hasMonths ? period : 'yearly'
+  const rows = useMemo(() => (data ? buildCalendarReturnRows(data, shown) : []), [data, shown])
+  // From the answer, which may still be about the previous benchmark.
+  const benchmark = data?.benchmark && !data.benchmark.reason ? data.benchmark.ticker : null
+  const isReady = card.status === 'ready'
+  const hasGap = benchmark !== null && rows.some((row) => row.benchmark === null)
+
+  return (
+    <Card
+      {...card}
+      title="Calendar Returns"
+      subtitle={
+        benchmark ? `Portfolio and ${benchmark}, newest first` : 'Portfolio, newest first'
+      }
+      status={isReady && rows.length === 0 ? 'empty' : card.status}
+      emptyMessage={
+        isReady ? 'The range is too short for a calendar return.' : card.emptyMessage
+      }
+      actions={
+        isReady && hasMonths ? (
+          <div className="segmented" role="group" aria-label="Calendar return period">
+            {(['monthly', 'yearly'] as const).map((item) => (
+              <button
+                key={item}
+                type="button"
+                className="segmented-btn"
+                aria-pressed={shown === item}
+                onClick={() => setPeriod(item)}
+              >
+                {item === 'monthly' ? 'Monthly' : 'Yearly'}
+              </button>
+            ))}
+          </div>
+        ) : null
+      }
+    >
+      <div
+        className="table-scroll scanner-table-scroll calendar-table-scroll"
+        role="region"
+        aria-label={`${shown === 'monthly' ? 'Monthly' : 'Yearly'} returns`}
+        tabIndex={0}
+      >
+        <table className="stats-table scanner-table">
+          <thead>
+            <tr>
+              <th scope="col">{shown === 'monthly' ? 'Month' : 'Year'}</th>
+              <th scope="col" className="is-num">
+                Portfolio
+              </th>
+              {benchmark && (
+                <>
+                  <th scope="col" className="is-num">
+                    {benchmark}
+                  </th>
+                  <th scope="col" className="is-num" title="Portfolio minus benchmark, in percentage points">
+                    Diff (pp)
+                  </th>
+                </>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.period}>
+                <td className="mono" title={row.span}>
+                  {row.label}
+                  {row.partial && <span className="calendar-partial"> partial</span>}
+                </td>
+                <td className={numberClass(row.portfolio)}>{formatSignedPercent(row.portfolio)}</td>
+                {benchmark && (
+                  <>
+                    <td className={numberClass(row.benchmark)}>
+                      {formatSignedPercent(row.benchmark)}
+                    </td>
+                    <td className={numberClass(row.difference)}>
+                      {row.difference === null ? '—' : formatSigned(row.difference * 100, 1)}
+                    </td>
+                  </>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="table-footnote">
+        Each return runs from the last value of the previous {shown === 'monthly' ? 'month' : 'year'}{' '}
+        to the last value of this one. Partial: the data covers only part of it.
+        {data?.frequency === 'weekly' ? ' With weekly data, a period ends with its last week.' : ''}
+        {hasGap ? ` A dash means ${benchmark} does not cover the same dates.` : ''}
+      </p>
+    </Card>
+  )
+}

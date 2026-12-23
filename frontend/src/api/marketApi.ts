@@ -182,6 +182,23 @@ export type PortfolioBenchmarkReason =
   | 'no_common_dates'
   | null
 
+export interface CalendarReturn {
+  /** "2025-08" or "2025". */
+  period: string
+  /** The return runs from the value on the first date to the value on the second. */
+  start: string
+  end: string
+  return: number | null
+  /** The dates do not cover the whole month or year. */
+  partial: boolean
+}
+
+export interface CalendarReturns {
+  /** Empty for data slower than monthly. */
+  monthly: CalendarReturn[]
+  yearly: CalendarReturn[]
+}
+
 /** The portfolio against a benchmark on their common dates. */
 export interface PortfolioBenchmark {
   ticker: string
@@ -189,6 +206,10 @@ export interface PortfolioBenchmark {
   /** Dates of the portfolio's line; the benchmark starts at its value on the first one. */
   dates: string[]
   index: (number | null)[]
+  /** Counted from the first common date. */
+  drawdown: (number | null)[]
+  /** Only periods that cover the same days as the portfolio's. */
+  calendar_returns: CalendarReturns
   beta: number | null
   ann_return: number | null
   portfolio_ann_return: number | null
@@ -201,6 +222,35 @@ export interface PortfolioBenchmark {
 }
 
 export type WeightPresetMethod = 'inverse_volatility' | 'min_variance'
+
+export interface HoldoutResult {
+  total_return: number | null
+  ann_return: number | null
+  ann_vol: number | null
+  sharpe: number | null
+  max_drawdown: number | null
+}
+
+export interface HoldoutPart {
+  start: string
+  end: string
+  observations: number
+}
+
+/** The method fitted to the first 70% of the returns and tested on the rest. */
+export interface PresetHoldout {
+  reason: 'no_assets' | 'no_common_dates' | 'too_few_fit' | 'too_few_test' | null
+  /** The least number of returns for the part that `reason` names. */
+  needed: number | null
+  frequency: PortfolioFrequency | null
+  fit: HoldoutPart | null
+  test: HoldoutPart | null
+  weights: Record<string, number>
+  /** Left out of the test only, because they did not move before the split. */
+  excluded: PortfolioExcludedAsset[]
+  preset: HoldoutResult | null
+  equal_weight: HoldoutResult | null
+}
 
 export interface WeightPresetResponse {
   method: WeightPresetMethod
@@ -215,12 +265,15 @@ export interface WeightPresetResponse {
   limited_by: string | null
   note: string
   data_version: string
+  /** Null without weights. */
+  holdout: PresetHoldout | null
 }
 
 export interface PortfolioResponse {
   dates: string[]
   index: (number | null)[]
   drawdown: (number | null)[]
+  calendar_returns: CalendarReturns
   ann_return: number | null
   ann_vol: number | null
   sharpe: number | null

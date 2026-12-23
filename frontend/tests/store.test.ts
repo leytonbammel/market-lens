@@ -107,6 +107,7 @@ describe('useMarketStore view & pair state', () => {
         limited_by: null,
         note: 'In-sample.',
         data_version: 'abc123def456',
+        holdout: null,
       },
       weights: { SPY: 70, GLD: 30, TLT: 0 },
       tickersKey: 'SPY\u0000GLD\u0000TLT',

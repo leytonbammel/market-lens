@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { WeightPresetResponse } from '../src/api/marketApi.ts'
+import type { CalendarReturn, PortfolioBenchmark, PresetHoldout, WeightPresetResponse } from '../src/api/marketApi.ts'
 import {
+  buildCalendarReturnRows,
   buildRiskContributionRows,
   buildWeightDrafts,
   computeNormalizedShares,
@@ -9,6 +10,8 @@ import {
   equalWeightValue,
   formatBenchmarkPeriod,
   formatBenchmarkReason,
+  formatHoldoutBasis,
+  formatHoldoutReason,
   formatPresetBasis,
   formatPresetReason,
   getPortfolioBenchmarkToLoad,
@@ -286,6 +289,7 @@ describe('weight presets', () => {
     limited_by: 'TLT',
     note: '',
     data_version: 'abc123def456',
+    holdout: null,
   }
 
   it('turns fractions into input weights, with 0 for what was left out', () => {
@@ -379,5 +383,76 @@ describe('weight presets', () => {
     expect(isPresetDataStale({ data_version: '' }, { data_version: 'aaa111' }, same, same)).toBe(
       false
     )
+  })
+})
+
+describe('calendar returns', () => {
+  const row = (period: string, value: number | null, partial = false): CalendarReturn => ({
+    period,
+    start: `${period}-01`,
+    end: `${period}-28`,
+    return: value,
+    partial,
+  })
+
+  it('joins the benchmark by period, newest first', () => {
+    const benchmark = {
+      calendar_returns: { monthly: [row('2025-02', 0.01)], yearly: [] },
+    } as unknown as PortfolioBenchmark
+    const data = {
+      calendar_returns: {
+        monthly: [row('2025-01', -0.02, true), row('2025-02', 0.03)],
+        yearly: [row('2025', 0.0094)],
+      },
+      benchmark,
+    }
+    const [feb, jan] = buildCalendarReturnRows(data, 'monthly')
+    expect(feb).toMatchObject({ label: 'Feb 2025', portfolio: 0.03, benchmark: 0.01 })
+    expect(feb.difference).toBeCloseTo(0.02)
+    expect(jan).toMatchObject({
+      label: 'Jan 2025',
+      benchmark: null,
+      difference: null,
+      partial: true,
+      span: '2025-01-01 to 2025-01-28',
+    })
+    expect(buildCalendarReturnRows({ ...data, benchmark: null }, 'yearly')[0].label).toBe('2025')
+  })
+
+  it('fits the drawdown axis to the deeper of both lines', () => {
+    expect(computePortfolioDrawdownYRange([0, -0.1], [0, -0.3])).toEqual(
+      computePortfolioDrawdownYRange([0, -0.3])
+    )
+  })
+})
+
+describe('holdout check', () => {
+  const holdout: PresetHoldout = {
+    reason: null,
+    needed: null,
+    frequency: 'monthly',
+    fit: { start: '2020-01-01', end: '2023-07-01', observations: 42 },
+    test: { start: '2023-08-01', end: '2025-01-01', observations: 18 },
+    weights: { SPY: 1 },
+    excluded: [{ ticker: 'NEW', reason: 'no_variation' }],
+    preset: null,
+    equal_weight: null,
+  }
+
+  it('names both spans and the assets left out', () => {
+    expect(formatHoldoutBasis(holdout)).toBe(
+      'Refitted to the first 42 returns (Jan 2020 to Jul 2023), then held for the next 18 (Aug 2023 to Jan 2025).' +
+        ' Left out of both mixes, no price change before the split: NEW.'
+    )
+  })
+
+  it('says which part is too short', () => {
+    expect(formatHoldoutReason({ ...holdout, reason: 'too_few_fit', needed: 50 })).toContain(
+      'first 70% has 42 returns, and fitting needs 50'
+    )
+    expect(formatHoldoutReason({ ...holdout, reason: 'too_few_test', needed: 10 })).toContain(
+      'last 30% has 18 returns, and the test needs 10'
+    )
+    expect(formatHoldoutReason({ ...holdout, reason: 'no_assets' })).toContain('no asset has price')
   })
 })

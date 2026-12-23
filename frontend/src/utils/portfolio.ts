@@ -1,10 +1,12 @@
 import type {
+  CalendarReturns,
   PortfolioBenchmark,
   PortfolioExcludedAsset,
   PortfolioExclusionReason,
   PortfolioFrequency,
   PortfolioReason,
   PortfolioResponse,
+  PresetHoldout,
   WeightPresetMethod,
   WeightPresetResponse,
 } from '../api/marketApi.ts'
@@ -390,10 +392,10 @@ export function toPortfolioDrawdownPercent(
 }
 
 export function computePortfolioDrawdownYRange(
-  values: readonly (number | null)[]
+  ...series: readonly (readonly (number | null)[])[]
 ): [number, number] {
   let minPct = 0
-  for (const v of values) {
+  for (const v of series.flat()) {
     if (v !== null && Number.isFinite(v)) {
       const pct = v * 100
       if (pct < minPct) minPct = pct
@@ -561,4 +563,66 @@ export function isPresetDataStale(
   if (presetRangeKey !== currentRangeKey) return false
   if (!preset?.data_version || !portfolio?.data_version) return false
   return preset.data_version !== portfolio.data_version
+}
+
+export type CalendarPeriod = keyof CalendarReturns
+
+export interface CalendarReturnRow {
+  period: string
+  label: string
+  portfolio: number | null
+  benchmark: number | null
+  difference: number | null
+  partial: boolean
+  /** The dates between which the portfolio's return is measured. */
+  span: string
+}
+
+/** Newest first; a period the benchmark does not cover has no benchmark value. */
+export function buildCalendarReturnRows(
+  data: Pick<PortfolioResponse, 'calendar_returns' | 'benchmark'>,
+  period: CalendarPeriod
+): CalendarReturnRow[] {
+  const theirs = new Map(
+    (data.benchmark?.calendar_returns[period] ?? []).map((row) => [row.period, row.return])
+  )
+  return data.calendar_returns[period]
+    .map((row) => {
+      const benchmark = theirs.get(row.period) ?? null
+      return {
+        period: row.period,
+        label: period === 'monthly' ? formatPortfolioDate(row.period, 'monthly') : row.period,
+        portfolio: row.return,
+        benchmark,
+        difference: row.return === null || benchmark === null ? null : row.return - benchmark,
+        partial: row.partial,
+        span: `${row.start} to ${row.end}`,
+      }
+    })
+    .reverse()
+}
+
+/** Why there is no holdout result, with the numbers that were too small. */
+export function formatHoldoutReason(holdout: PresetHoldout): string {
+  switch (holdout.reason) {
+    case 'too_few_fit':
+      return `Not enough data for a holdout check: the first 70% has ${holdout.fit?.observations ?? 0} returns, and fitting needs ${holdout.needed}. Choose a longer range or fewer assets.`
+    case 'too_few_test':
+      return `Not enough data for a holdout check: the last 30% has ${holdout.test?.observations ?? 0} returns, and the test needs ${holdout.needed}. Choose a longer range.`
+    default:
+      return 'Not enough data for a holdout check: no asset has price changes in the first 70% of the range.'
+  }
+}
+
+/** Which returns the weights were refitted to, and which they were tested on. */
+export function formatHoldoutBasis(holdout: PresetHoldout): string {
+  const { fit, test, excluded, frequency } = holdout
+  if (!fit || !test) return ''
+  const span = (part: { start: string; end: string }) =>
+    `${formatPortfolioDate(part.start, frequency)} to ${formatPortfolioDate(part.end, frequency)}`
+  const left = excluded.map((item) => item.ticker).join(', ')
+  return (
+    `Refitted to the first ${fit.observations} returns (${span(fit)}), then held for the next ${test.observations} (${span(test)}).` +
+    (left ? ` Left out of both mixes, no price change before the split: ${left}.` : '')
+  )
 }

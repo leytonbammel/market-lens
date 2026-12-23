@@ -354,7 +354,7 @@ def test_portfolio_endpoint(client, cache):
         "dates", "index", "drawdown", "ann_return", "ann_vol", "sharpe", "max_drawdown",
         "risk_contribution", "excluded", "weights", "reason", "limited_by",
         "end_limited_by", "stale_in_last_period", "frequency", "frequency_limited_by", "benchmark",
-        "data_version",
+        "data_version", "calendar_returns",
     }
     assert isinstance(out["data_version"], str) and 8 <= len(out["data_version"]) <= 16
     assert out["weights"] == {"SPY": 0.6, "GLD": 0.4}

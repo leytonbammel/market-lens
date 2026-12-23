@@ -109,6 +109,7 @@ describe('ticker spelling in stored state', () => {
         limited_by: null,
         note: '',
         data_version: 'abc123def456',
+        holdout: null,
       },
       weights: { SPY: 60, GLD: 40 },
       tickersKey: 'SPY\u0000GLD',
