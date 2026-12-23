@@ -6,6 +6,7 @@ from datetime import date, timedelta
 import httpx
 import pandas as pd
 import yfinance as yf
+from yfinance.data import YfData
 from yfinance.exceptions import YFPricesMissingError, YFTickerMissingError
 
 # Suppress httpx/httpcore INFO logs so FRED request URLs (containing api_key) are never logged.
@@ -16,6 +17,10 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 yf.config.debug.hide_exceptions = False
 
 FRED_BASE_URL = "https://api.stlouisfed.org/fred/series/observations"
+
+# Yahoo's explanations for a symbol or range it has no prices for. Any other reason
+# (server error, throttling, ...) is treated as transient.
+_MISSING_DATA_RE = re.compile(r"no data found|data doesn.?t exist|delisted", re.IGNORECASE)
 
 _URL_WITH_KEY_RE = re.compile(r"https?://[^\s'\"]*api_key=[^\s'\"]*", re.IGNORECASE)
 _API_KEY_PARAM_RE = re.compile(r"(api_key=)[^\s&'\"\)]+", re.IGNORECASE)
@@ -50,6 +55,9 @@ def _normalize_exchange_dates(series: pd.Series) -> pd.Series:
 def fetch_prices(ticker: str, start: date, end: date) -> pd.DataFrame:
     # Ensure yfinance raises provider/network errors rather than silently returning empty frames.
     yf.config.debug.hide_exceptions = False
+    # yfinance memoises raw responses, errors included, so without this a Celery retry in
+    # the same process would replay the failure instead of asking Yahoo again.
+    YfData.cache_get.cache_clear()
 
     # yfinance `end` is exclusive; add 1 day so the requested end date is included.
     try:
@@ -60,11 +68,13 @@ def fetch_prices(ticker: str, start: date, end: date) -> pd.DataFrame:
         )
     except YFTickerMissingError as exc:
         # Unknown/delisted tickers or ranges with no price data map to no_data (no retry).
-        # Propagate if Yahoo reported a 5xx status code inside a missing-prices payload.
-        if isinstance(exc, YFPricesMissingError) and "Yahoo status_code = 5" in (
-            exc.debug_info or ""
-        ):
-            raise
+        # Propagate if Yahoo reported a 5xx status code inside a missing-prices payload, or
+        # gave a reason that is not about missing data.
+        if isinstance(exc, YFPricesMissingError):
+            if "Yahoo status_code = 5" in (exc.debug_info or ""):
+                raise
+            if exc.yahoo_reason and not _MISSING_DATA_RE.search(exc.yahoo_reason):
+                raise
         return _empty_price_df()
     except Exception as exc:
         # When /v8/finance/chart reports an unknown/delisted symbol, yfinance falls back to

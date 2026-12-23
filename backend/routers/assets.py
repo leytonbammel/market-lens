@@ -1,12 +1,11 @@
-import re
-from datetime import date
+from datetime import date, timedelta
 
 from celery.result import AsyncResult
 from fastapi import APIRouter, HTTPException, Query
 import httpx
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from routers.params import MAX_TICKERS, parse_tickers
+from routers.params import MAX_TICKERS, check_ticker, is_valid_ticker, parse_tickers
 from services.cache import cache_get, cache_set
 from services.correlation import asset_coverage, asset_series, asset_stats
 from services.data_fetch import sanitize_error_detail
@@ -14,7 +13,7 @@ from workers.celery_app import celery_app
 
 router = APIRouter()
 
-TICKER_RE = re.compile(r"^(FRED:)?[A-Za-z0-9.\-=^]{1,20}$")
+EARLIEST_START = date(1900, 1, 1)
 MAX_JOB_IDS = 50
 
 FRED_TICKERS = [
@@ -29,7 +28,7 @@ FRED_TICKERS = [
 
 @router.get("/search")
 async def search_assets(q: str = Query(..., min_length=1)):
-    cache_key = f"search:{q.lower().strip()}"
+    cache_key = f"search:v2:{q.lower().strip()}"
     cached = cache_get(cache_key)
     if cached is not None:
         return cached
@@ -52,7 +51,7 @@ async def search_assets(q: str = Query(..., min_length=1)):
             quotes = resp.json().get("quotes", [])
         for quote in quotes:
             symbol = quote.get("symbol", "")
-            if not symbol:
+            if not is_valid_ticker(symbol):  # it could not be loaded
                 continue
             name = quote.get("longname") or quote.get("shortname") or symbol
             raw_type = (quote.get("quoteType") or "stock").lower()
@@ -110,15 +109,17 @@ class LoadRequest(BaseModel):
             raise ValueError(f"Between 1 and {MAX_TICKERS} tickers are required.")
         cleaned: list[str] = []
         for raw in v:
-            t = raw.strip()
-            if not TICKER_RE.match(t):
-                raise ValueError(f"Invalid ticker symbol: {raw!r}")
+            t = check_ticker(raw)
             if t not in cleaned:
                 cleaned.append(t)
         return cleaned
 
     @model_validator(mode="after")
     def validate_date_order(self) -> "LoadRequest":
+        # Clients east of UTC can already be on tomorrow's date; anything later has no
+        # data and overflows date arithmetic.
+        self.end = min(self.end, date.today() + timedelta(days=1))
+        self.start = max(self.start, EARLIEST_START)
         if self.start > self.end:
             raise ValueError("start must be on or before end.")
         return self
@@ -157,8 +158,12 @@ def _job_status(job_id: str) -> dict:
     if celery_state in ("PENDING", "RECEIVED"):
         return {"job_id": job_id, "state": "pending", "detail": None}
 
-    if celery_state in ("STARTED", "RETRY"):
+    if celery_state == "STARTED":
         return {"job_id": job_id, "state": "running", "detail": None}
+
+    if celery_state == "RETRY":  # result is the exception that caused the retry
+        detail = sanitize_error_detail(str(result)) if result is not None else None
+        return {"job_id": job_id, "state": "retrying", "detail": detail}
 
     if celery_state == "SUCCESS":
         if isinstance(result, dict):

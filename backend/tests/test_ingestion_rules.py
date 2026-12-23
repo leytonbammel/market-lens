@@ -1,0 +1,167 @@
+"""Yahoo retry behaviour, the ticker rule, load range limits and job states."""
+from datetime import date, timedelta
+from types import SimpleNamespace
+
+import pandas as pd
+import pytest
+from fastapi.testclient import TestClient
+from yfinance.data import YfData
+from yfinance.exceptions import YFPricesMissingError
+
+import routers.assets as assets_router
+import routers.correlations as correlations_router
+import services.data_fetch as data_fetch_mod
+import workers.tasks as tasks_mod
+from conftest import walk
+from main import app
+
+RANGE = {"start": "2022-01-01", "end": "2023-12-31"}
+DAYS = pd.bdate_range("2022-01-03", periods=400, tz="UTC")
+
+
+# --- yfinance -------------------------------------------------------------
+
+
+def test_fetch_prices_does_not_replay_a_cached_yahoo_failure(monkeypatch):
+    calls = []
+
+    def fake_get(self, url, params=None, timeout=None):
+        calls.append(url)
+        return SimpleNamespace(status_code=503)
+
+    class FakeTicker:
+        def __init__(self, ticker):
+            pass
+
+        def history(self, **kwargs):
+            YfData().cache_get(url="https://example.test/tz", params={"range": "1d"})
+            raise ConnectionError("503")
+
+    monkeypatch.setattr(YfData, "get", fake_get)
+    monkeypatch.setattr(data_fetch_mod.yf, "Ticker", FakeTicker)
+    YfData.cache_get.cache_clear()
+    for _ in range(2):
+        with pytest.raises(ConnectionError):
+            data_fetch_mod.fetch_prices("SPY", date(2024, 1, 1), date(2024, 1, 10))
+    assert len(calls) == 2
+    YfData.cache_get.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "reason, missing",
+    [
+        ("No data found, symbol may be delisted", True),
+        ("Data doesn't exist for startDate = 1, endDate = 2", True),
+        ("Internal Server Error", False),
+        ("Too Many Requests", False),
+    ],
+)
+def test_only_known_yahoo_reasons_mean_no_data(monkeypatch, reason, missing):
+    class FakeTicker:
+        def __init__(self, ticker):
+            pass
+
+        def history(self, **kwargs):
+            raise YFPricesMissingError("SPY", " (1d)", yahoo_reason=reason)
+
+    monkeypatch.setattr(data_fetch_mod.yf, "Ticker", FakeTicker)
+    fetch = lambda: data_fetch_mod.fetch_prices("SPY", date(2024, 1, 1), date(2024, 1, 10))
+    if missing:
+        assert fetch().empty
+    else:
+        with pytest.raises(YFPricesMissingError):
+            fetch()
+
+
+# --- ticker rule and load range -------------------------------------------
+
+
+@pytest.fixture
+def queued(monkeypatch):
+    jobs = []
+    task = SimpleNamespace(delay=lambda *args: jobs.append(args) or SimpleNamespace(id="job"))
+    monkeypatch.setattr(tasks_mod, "ingest_ticker", task)
+    monkeypatch.setattr(tasks_mod, "ingest_fred", task)
+    return jobs
+
+
+@pytest.fixture
+def cache(monkeypatch):
+    store = {}
+    for router in (correlations_router, assets_router):
+        monkeypatch.setattr(router, "cache_get", store.get)
+        monkeypatch.setattr(router, "cache_set", lambda k, v, ttl: store.update({k: v}))
+    return store
+
+
+@pytest.fixture
+def client(use_prices, cache):
+    use_prices({"SPY": walk(DAYS, 1), "GLD": walk(DAYS, 2), "M&M.NS": walk(DAYS, 3)})
+    return TestClient(app)
+
+
+def test_load_accepts_every_character_yahoo_uses(client, queued):
+    tickers = ["M&M.NS", "NIFTY_FIN_SERVICE.NS", "^GSPC", "CL=F", "BRK-B"]
+    assert client.post("/assets/load", json={"tickers": tickers}).status_code == 200
+    assert [job[0] for job in queued] == tickers
+
+
+def test_load_caps_the_end_date(client, queued):
+    latest = date.today() + timedelta(days=1)
+    body = {"tickers": ["SPY"], "start": "2024-01-01", "end": "9999-12-31"}
+    assert client.post("/assets/load", json=body).status_code == 200
+    assert queued == [("SPY", "2024-01-01", latest.isoformat())]
+    assert client.post("/assets/load", json={**body, "start": "9999-01-01"}).status_code == 422
+
+
+def test_ampersand_ticker_reads_back(client):
+    out = client.get("/correlations/matrix", params={"tickers": "SPY,M&M.NS", **RANGE}).json()
+    assert out["tickers"] == ["SPY", "M&M.NS"]
+
+
+@pytest.mark.parametrize("bad", ["SPY\x00", "A B", "SPY/../x", "X" * 21, "SPY\nX", ""])
+def test_malformed_ticker_is_422_on_read_endpoints(client, bad):
+    for path in ("matrix", "leadlag", "diversification"):
+        if bad:
+            assert client.get(f"/correlations/{path}", params={"tickers": f"GLD,{bad}", **RANGE}).status_code == 422
+    for path in ("stats", "series", "coverage"):
+        if bad:
+            assert client.get(f"/assets/{path}", params={"tickers": bad, **RANGE}).status_code == 422
+    for path in ("chart", "ccf", "rolling", "cointegration", "scatter"):
+        assert client.get(f"/pairs/{path}", params={"a": bad, "b": "GLD", **RANGE}).status_code == 422
+        assert client.get(f"/pairs/{path}", params={"a": "GLD", "b": bad, **RANGE}).status_code == 422
+    assert client.get("/macro/series", params={"series_id": bad, **RANGE}).status_code == 422
+
+
+def test_search_only_offers_tickers_that_can_be_loaded(client, cache, monkeypatch):
+    quotes = [{"symbol": s} for s in ("M&M.NS", "BAD SYMBOL", "WAY-TOO-LONG-TO-BE-A-TICKER")]
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, *args, **kwargs):
+            return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"quotes": quotes})
+
+    monkeypatch.setattr(assets_router.httpx, "AsyncClient", FakeClient)
+    out = client.get("/assets/search", params={"q": "zzz"}).json()
+    assert [r["ticker"] for r in out] == ["M&M.NS"]
+
+
+# --- job states ------------------------------------------------------------
+
+
+def test_retry_is_reported_as_retrying_without_the_api_key(client, monkeypatch):
+    monkeypatch.setattr(
+        assets_router,
+        "AsyncResult",
+        lambda job_id, app: SimpleNamespace(state="RETRY", result=RuntimeError("503 for ?api_key=abc123")),
+    )
+    (job,) = client.get("/assets/jobs", params={"ids": "x"}).json()
+    assert job["state"] == "retrying" and "503" in job["detail"] and "abc123" not in job["detail"]

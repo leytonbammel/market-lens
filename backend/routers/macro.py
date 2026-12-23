@@ -2,6 +2,7 @@ from datetime import date
 
 from fastapi import APIRouter, HTTPException, Query
 
+from routers.params import Ticker
 from services.data_fetch import (
     FredNonRetryableError,
     fetch_fred_series,
@@ -22,7 +23,7 @@ FRED_SERIES_NAMES = {
 
 @router.get("/series")
 async def get_macro_series(
-    series_id: str = Query(...),
+    series_id: Ticker,
     start: date = Query(...),
     end: date = Query(...),
 ):

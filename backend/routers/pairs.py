@@ -2,6 +2,7 @@ from datetime import date
 
 from fastapi import APIRouter, Query
 
+from routers.params import Ticker
 from services import correlation
 
 router = APIRouter()
@@ -9,8 +10,8 @@ router = APIRouter()
 
 @router.get("/chart")
 async def get_pair_chart(
-    a: str = Query(...),
-    b: str = Query(...),
+    a: Ticker,
+    b: Ticker,
     start: date = Query(...),
     end: date = Query(...),
 ):
@@ -19,8 +20,8 @@ async def get_pair_chart(
 
 @router.get("/ccf")
 async def get_ccf(
-    a: str = Query(...),
-    b: str = Query(...),
+    a: Ticker,
+    b: Ticker,
     start: date = Query(...),
     end: date = Query(...),
     max_lag: int = Query(30, ge=1, le=90),
@@ -30,8 +31,8 @@ async def get_ccf(
 
 @router.get("/rolling")
 async def get_rolling(
-    a: str = Query(...),
-    b: str = Query(...),
+    a: Ticker,
+    b: Ticker,
     start: date = Query(...),
     end: date = Query(...),
     window: int = Query(90, ge=10, le=365),
@@ -41,8 +42,8 @@ async def get_rolling(
 
 @router.get("/cointegration")
 async def get_cointegration(
-    a: str = Query(...),
-    b: str = Query(...),
+    a: Ticker,
+    b: Ticker,
     start: date = Query(...),
     end: date = Query(...),
 ):
@@ -51,8 +52,8 @@ async def get_cointegration(
 
 @router.get("/scatter")
 async def get_scatter(
-    a: str = Query(...),
-    b: str = Query(...),
+    a: Ticker,
+    b: Ticker,
     start: date = Query(...),
     end: date = Query(...),
 ):

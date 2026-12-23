@@ -79,7 +79,7 @@ def test_get_jobs_maps_celery_states_and_sanitizes_detail(monkeypatch):
     assert by_id["j-pending"] == {"job_id": "j-pending", "state": "pending", "detail": None}
     assert by_id["j-received"] == {"job_id": "j-received", "state": "pending", "detail": None}
     assert by_id["j-started"] == {"job_id": "j-started", "state": "running", "detail": None}
-    assert by_id["j-retry"] == {"job_id": "j-retry", "state": "running", "detail": None}
+    assert by_id["j-retry"] == {"job_id": "j-retry", "state": "retrying", "detail": None}
     assert by_id["j-ok"] == {"job_id": "j-ok", "state": "ok", "detail": None}
     assert by_id["j-nodata"] == {"job_id": "j-nodata", "state": "no_data", "detail": None}
     assert by_id["j-fail"]["state"] == "error"
