@@ -22,23 +22,29 @@ NOT_FETCHED = {"status": "error", "detail": "Imported series are not fetched."}
 def _upsert_rows(rows: list[dict]) -> None:
     """Synchronous upsert using psycopg2 — safe in Celery forked workers."""
     import psycopg2
-    from psycopg2.extras import execute_batch
+    from psycopg2.extras import execute_values
+
+    # One statement may not update the same row twice, so the last value of a date wins.
+    unique = {
+        (row["ticker"], row["ts"]): (row["ticker"], row["ts"], row["close"], row["volume"])
+        for row in rows
+    }
 
     conn = psycopg2.connect(DATABASE_URL_SYNC)
     try:
         with conn:
             with conn.cursor() as cur:
-                execute_batch(
+                execute_values(
                     cur,
                     """
                     INSERT INTO price_data (ticker, ts, close, volume)
-                    VALUES (%(ticker)s, %(ts)s, %(close)s, %(volume)s)
+                    VALUES %s
                     ON CONFLICT (ticker, ts) DO UPDATE
                       SET close = EXCLUDED.close,
                           volume = EXCLUDED.volume
                     """,
-                    rows,
-                    page_size=500,
+                    list(unique.values()),
+                    page_size=5000,
                 )
     finally:
         conn.close()

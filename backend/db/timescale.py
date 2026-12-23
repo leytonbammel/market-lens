@@ -19,6 +19,14 @@ async def get_db():
 
 INIT_DB_LOCK_KEY = 619420183
 
+# The default of one week makes the first load of five years create 262 chunks, which takes
+# seconds, and every later write and read visit them all. An existing table keeps its chunks.
+CREATE_HYPERTABLE_SQL = (
+    "SELECT create_hypertable('price_data', 'ts', "
+    "chunk_time_interval => INTERVAL '1 year', "
+    "if_not_exists => TRUE, migrate_data => TRUE);"
+)
+
 
 async def init_db():
     async with engine.begin() as conn:
@@ -35,12 +43,7 @@ async def init_db():
     try:
         async with engine.begin() as conn:
             await conn.execute(text(f"SELECT pg_advisory_xact_lock({INIT_DB_LOCK_KEY})"))
-            await conn.execute(
-                text(
-                    "SELECT create_hypertable('price_data', 'ts', "
-                    "if_not_exists => TRUE, migrate_data => TRUE);"
-                )
-            )
+            await conn.execute(text(CREATE_HYPERTABLE_SQL))
     except Exception:
         # TimescaleDB extension not available or already a hypertable
         pass

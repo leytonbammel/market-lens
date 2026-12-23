@@ -44,7 +44,8 @@ This starts:
 - **TimescaleDB** on port `5432` — time-series price storage
 - **Redis** on port `6379` — response cache and Celery broker
 - **Backend** on [localhost:8000](http://localhost:8000) — FastAPI service
-- **Worker** — Celery worker for async data ingestion
+- **Worker** — Celery worker for Yahoo downloads, four at a time (`YAHOO_CONCURRENCY` in `.env` changes this; lower it if Yahoo answers 429)
+- **Worker-fred** — Celery worker for FRED series, so they never wait for Yahoo
 - **Beat** — Celery Beat scheduler for daily full-range refresh of tickers requested in the last 30 days (staggered per ticker)
 - **Frontend** on [localhost:5173](http://localhost:5173) — React + Vite app
 

@@ -2,6 +2,7 @@ import logging
 import os
 import re
 import tempfile
+import time
 from datetime import date, timedelta
 
 import httpx
@@ -46,6 +47,27 @@ def _ensure_yf_cache_location() -> None:
         yf.set_tz_cache_location(tempfile.mkdtemp(prefix="marketlens-yf-cache-"))
     except Exception as exc:
         logger.warning("Could not set up the yfinance cache: %s", exc)
+
+
+# yfinance asks for a cookie and crumb before each request until it has them. Where DNS blocks
+# fc.yahoo.com (many ad blockers do) that never succeeds, and cost 0.7 s per request. The
+# chart API works without them, so after a failure go without for a while.
+CRUMB_RETRY_SECONDS = 600
+_no_crumb_until = 0.0
+_fetch_cookie_and_crumb = YfData._get_cookie_and_crumb
+
+
+def _get_cookie_and_crumb(self, timeout):
+    global _no_crumb_until
+    if self._crumb is None and time.monotonic() < _no_crumb_until:
+        return None, self._cookie_strategy
+    crumb, strategy = _fetch_cookie_and_crumb(self, timeout)
+    if crumb is None:
+        _no_crumb_until = time.monotonic() + CRUMB_RETRY_SECONDS
+    return crumb, strategy
+
+
+YfData._get_cookie_and_crumb = _get_cookie_and_crumb
 
 
 class FredNonRetryableError(Exception):

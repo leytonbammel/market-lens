@@ -52,7 +52,23 @@ services:
 
   worker:
     build: ./backend
-    command: celery -A workers.celery_app worker --loglevel=info --concurrency=2
+    # --concurrency is the only limit on parallel Yahoo requests (see docs/NOTES.md, Task 18).
+    command: celery -A workers.celery_app worker --loglevel=info -Q celery --concurrency=${YAHOO_CONCURRENCY:-4}
+    volumes:
+      - ./backend:/app
+    env_file: .env
+    environment:
+      - PYTHONPATH=/app
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker-fred:
+    build: ./backend
+    command: celery -A workers.celery_app worker --loglevel=info -Q fred --concurrency=2
     volumes:
       - ./backend:/app
     env_file: .env
