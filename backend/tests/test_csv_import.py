@@ -341,9 +341,8 @@ def test_extreme_values_stay_json_safe(use_prices, monkeypatch, kind):
         "CSV:wild": pd.Series(wild, index=days), "CSV:flat": pd.Series(1.0, index=days),
         "CSV:neg": pd.Series(-wild, index=days), "SPY": pd.Series(np.linspace(1, 2, 300), index=days),
     }, {t: kind for t in ("CSV:wild", "CSV:flat", "CSV:neg")})
-    for router in ("correlations", "portfolio"):
-        monkeypatch.setattr(f"routers.{router}.cache_get", lambda key: None)
-        monkeypatch.setattr(f"routers.{router}.cache_set", lambda *a, **k: None)
+    monkeypatch.setattr("routers.correlations.cache_get", lambda key: None)
+    monkeypatch.setattr("routers.correlations.cache_set", lambda *a, **k: None)
     window = {"start": "2022-01-01", "end": "2023-12-31"}
     basket = {"tickers": "CSV:wild,CSV:flat,CSV:neg,SPY", **window}
     calls = [(f"/correlations/{p}", basket) for p in ("matrix", "leadlag", "diversification")]
@@ -367,9 +366,8 @@ def test_an_imported_rate_is_treated_like_a_built_in_one(use_prices, monkeypatch
     twins = {t: pd.Series(level, index=days) for t in ("FRED:T10Y2Y", "CSV:spread", "CSV:price")}
     use_prices({**twins, "SPY": walk(days, 1), "GLD": walk(days, 2)},
                {"CSV:spread": "rate", "CSV:price": "price"})
-    for router in ("correlations", "portfolio"):
-        monkeypatch.setattr(f"routers.{router}.cache_get", lambda key: None)
-        monkeypatch.setattr(f"routers.{router}.cache_set", lambda *a, **k: None)
+    monkeypatch.setattr("routers.correlations.cache_get", lambda key: None)
+    monkeypatch.setattr("routers.correlations.cache_set", lambda *a, **k: None)
 
     def answers(ticker, start="2022-01-01"):
         window = {"start": start, "end": "2023-12-31"}
@@ -399,8 +397,7 @@ def test_an_imported_rate_is_treated_like_a_built_in_one(use_prices, monkeypatch
 def test_an_imported_rate_without_data_in_range_keeps_its_kind(use_prices, monkeypatch):
     days = pd.bdate_range("2022-01-03", periods=60, tz="UTC")
     use_prices({"SPY": walk(days, 1)}, {"CSV:spread": "rate"})
-    for router in ("correlations", "portfolio"):
-        monkeypatch.setattr(f"routers.{router}.cache_get", lambda key: None)
+    monkeypatch.setattr("routers.correlations.cache_get", lambda key: None)
     window = {"start": "2022-01-01", "end": "2022-12-31"}
     get = lambda path, **params: client.get(path, params={**params, **window}).json()
     assert get("/pairs/chart", a="CSV:spread", b="SPY")["a_kind"] == "rate"

@@ -6,7 +6,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 import routers.correlations as correlations_router
-import routers.portfolio as portfolio_router
 from conftest import walk
 from main import app
 from services import stats
@@ -279,9 +278,8 @@ def test_unchanged_days_are_never_stress(ticker, sign):
 @pytest.fixture
 def cache(monkeypatch):
     store = {}
-    for router in (correlations_router, portfolio_router):
-        monkeypatch.setattr(router, "cache_get", store.get)
-        monkeypatch.setattr(router, "cache_set", lambda k, v, ttl: store.update({k: v}))
+    monkeypatch.setattr(correlations_router, "cache_get", store.get)
+    monkeypatch.setattr(correlations_router, "cache_set", lambda k, v, ttl: store.update({k: v}))
     return store
 
 

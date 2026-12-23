@@ -3,10 +3,9 @@ from datetime import date
 
 from fastapi import APIRouter, HTTPException, Query
 
-from routers.correlations import version_key
+from routers.correlations import cached, version_key
 from routers.params import parse_tickers
 from services import correlation
-from services.cache import cache_get, cache_set
 
 router = APIRouter()
 
@@ -43,11 +42,6 @@ async def get_portfolio(
     ticker_list, shares = _parse_weights(weights, tickers)
     share_key = ",".join(f"{w:.10g}" for w in shares)
     cache_key = f"portfolio:v5:{version_key(ticker_list)}:{share_key}:{start}:{end}"
-    cached = cache_get(cache_key)
-    if cached is not None:
-        return cached
-
-    result, complete = await correlation.portfolio(ticker_list, shares, start, end)
-    if complete:  # a missing ticker may still be loading
-        cache_set(cache_key, result, ttl=3600)
-    return result
+    return await cached(
+        cache_key, lambda: correlation.portfolio(ticker_list, shares, start, end)
+    )

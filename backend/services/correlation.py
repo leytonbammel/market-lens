@@ -9,7 +9,9 @@ from sqlalchemy import text
 
 from db.timescale import AsyncSessionLocal
 from services import stats
+from services.cache import get_ticker_versions
 from services.csv_import import is_csv_ticker
+from services.single_flight import share
 
 
 async def _load_prices(
@@ -57,20 +59,29 @@ async def _load_prices(
     return pivot, kinds
 
 
+async def _shared_prices(
+    tickers: list[str], start: date, end: date
+) -> tuple[pd.DataFrame, dict[str, str]]:
+    """_load_prices, run once for the cards of a view that ask for the same prices together."""
+    versions = get_ticker_versions(tickers)
+    key = ("prices", tuple((t, versions.get(t, 0)) for t in tickers), start, end)
+    return await share(key, lambda: _load_prices(tickers, start, end))
+
+
 async def rolling_correlation_matrix(
     tickers: list[str], start: date, end: date, window: int
 ) -> dict[str, Any]:
-    prices, kinds = await _load_prices(tickers, start, end)
+    prices, kinds = await _shared_prices(tickers, start, end)
     return await asyncio.to_thread(stats.correlation_matrix, prices, tickers, window, kinds)
 
 
 async def asset_stats(tickers: list[str], start: date, end: date) -> list[dict[str, Any]]:
-    prices, kinds = await _load_prices(tickers, start, end)
+    prices, kinds = await _shared_prices(tickers, start, end)
     return await asyncio.to_thread(stats.asset_stats, prices, tickers, kinds)
 
 
 async def asset_series(tickers: list[str], start: date, end: date) -> JSONResponse:
-    prices, kinds = await _load_prices(tickers, start, end)
+    prices, kinds = await _shared_prices(tickers, start, end)
     # The payload is large, so it is serialised in the worker thread as well.
     return await asyncio.to_thread(
         lambda: JSONResponse(stats.asset_series(prices, tickers, kinds))
@@ -115,7 +126,7 @@ async def lead_lag(
     tickers: list[str], start: date, end: date, max_lag: int
 ) -> tuple[dict[str, Any], bool]:
     """The scan, and whether every ticker had data (so it is safe to cache)."""
-    prices, kinds = await _load_prices(tickers, start, end)
+    prices, kinds = await _shared_prices(tickers, start, end)
     complete = all(t in prices.columns for t in tickers)
     return await asyncio.to_thread(stats.lead_lag, prices, tickers, max_lag, kinds), complete
 
@@ -124,7 +135,7 @@ async def diversification(
     tickers: list[str], start: date, end: date, window: int
 ) -> tuple[dict[str, Any], bool]:
     """The summary, and whether every ticker had data (so it is safe to cache)."""
-    prices, kinds = await _load_prices(tickers, start, end)
+    prices, kinds = await _shared_prices(tickers, start, end)
     complete = all(t in prices.columns for t in tickers)
     result = await asyncio.to_thread(stats.diversification, prices, tickers, window, kinds)
     return result, complete
@@ -135,7 +146,7 @@ async def stress_correlations(
 ) -> tuple[dict[str, Any], bool]:
     """The split matrices, and whether every ticker had data (so it is safe to cache)."""
     wanted = list(dict.fromkeys([*tickers, benchmark]))
-    prices, kinds = await _load_prices(wanted, start, end)
+    prices, kinds = await _shared_prices(wanted, start, end)
     complete = all(t in prices.columns for t in wanted)
     result = await asyncio.to_thread(
         stats.stress_correlations, prices, tickers, benchmark, kinds
@@ -147,14 +158,14 @@ async def portfolio(
     tickers: list[str], weights: list[float], start: date, end: date
 ) -> tuple[dict[str, Any], bool]:
     """The portfolio, and whether every ticker had data (so it is safe to cache)."""
-    prices, kinds = await _load_prices(tickers, start, end)
+    prices, kinds = await _shared_prices(tickers, start, end)
     complete = all(t in prices.columns for t in tickers)
     result = await asyncio.to_thread(stats.portfolio, prices, tickers, weights, kinds)
     return result, complete
 
 
 async def _run_pair(func, a: str, b: str, start: date, end: date, *args) -> dict[str, Any]:
-    prices, kinds = await _load_prices([a, b], start, end)
+    prices, kinds = await _shared_prices([a, b], start, end)
     series = [
         prices[t] if t in prices.columns else pd.Series(dtype=float, index=pd.DatetimeIndex([]))
         for t in (a, b)
