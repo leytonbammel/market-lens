@@ -162,8 +162,8 @@ export function getHeatmapLabelSpec(
 ): HeatmapLabelSpec {
   const compact = containerWidth > 0 && containerWidth < 480
   const margins = compact
-    ? { l: 64, r: 42, t: 8, b: 64 }
-    : { l: 96, r: 56, t: 12, b: 84 }
+    ? { l: 64, r: 48, t: 8, b: 64 }
+    : { l: 96, r: 64, t: 12, b: 84 }
 
   if (tickerCount <= 0) {
     return { showLabels: false, fontSize: 0, margins }

@@ -701,9 +701,22 @@ button {
   margin: 0 auto;
 }
 
+.workspace-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
 .workspace-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: stretch;
+}
+
+.workspace-pair-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-4);
   align-items: start;
 }
@@ -713,6 +726,18 @@ button {
   flex-direction: column;
   gap: var(--space-4);
   min-width: 0;
+}
+
+.heatmap-column > .card {
+  height: 100%;
+}
+
+.heatmap-column > .card .card-body {
+  flex: 1 1 auto;
+}
+
+.heatmap-column .heatmap-footer {
+  margin-top: auto;
 }
 
 .pair-column {
@@ -812,27 +837,27 @@ button {
 }
 
 .ml-plot-wrap--heatmap {
-  height: 520px;
+  height: 600px;
 }
 
 .ml-plot-wrap--pair {
-  height: 300px;
+  height: 260px;
 }
 
 .ml-plot-wrap--pair-stacked {
-  height: 360px;
+  height: 320px;
 }
 
 .ml-plot-wrap--ccf {
-  height: 240px;
+  height: 280px;
 }
 
 .ml-plot-wrap--rolling-corr {
-  height: 200px;
+  height: 185px;
 }
 
 .ml-plot-wrap--rolling-beta {
-  height: 155px;
+  height: 145px;
 }
 
 .ml-plot-wrap--spread {
@@ -848,7 +873,7 @@ button {
 
 .notice-banner {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-control);
@@ -858,10 +883,23 @@ button {
   color: var(--text-primary);
 }
 
+.notice-banner--error {
+  border-color: var(--status-critical);
+}
+
 .notice-banner-tag {
   color: var(--status-warning);
   font-weight: 600;
   flex-shrink: 0;
+}
+
+.notice-banner-tag--critical {
+  color: var(--status-critical);
+}
+
+.notice-banner-text {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .heatmap-interactive {
@@ -1174,6 +1212,10 @@ button.insight-tile:hover {
   background-color: var(--bg-raised);
 }
 
+.stats-table tbody tr.stats-group-break td {
+  border-top: 2px solid var(--chart-axis);
+}
+
 .table-sort-btn {
   display: inline-flex;
   align-items: center;
@@ -1296,6 +1338,10 @@ button.insight-tile:hover {
   font-size: 11px;
   color: var(--status-good);
   font-weight: 500;
+}
+
+.watchlist-feedback--error {
+  color: var(--status-critical);
 }
 
 .watchlist-divider {
@@ -1472,7 +1518,8 @@ button.insight-tile:hover {
 /* ── Responsive Breakpoints ──────────────────────────────────────────── */
 
 @media (max-width: 1099px) {
-  .workspace-grid {
+  .workspace-grid,
+  .workspace-pair-row {
     grid-template-columns: minmax(0, 1fr);
   }
 

@@ -39,6 +39,7 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
   const [clustered, setClustered] = useState(true)
   const [viewMode, setViewMode] = useState<HeatmapViewMode>('corr')
   const [isExportingPng, setIsExportingPng] = useState(false)
+  const [pngError, setPngError] = useState<string | null>(null)
   const [cursor, setCursor] = useState<HeatmapCellCoord | null>(null)
   const [hasKeyboardFocus, setHasKeyboardFocus] = useState(false)
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 })
@@ -139,7 +140,7 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
 
     const tickText =
       viewMode === 'change'
-        ? ['-1.0', '-0.5', '0', '+0.5', '+1.0']
+        ? ['≤−1', '−0.5', '0', '+0.5', '≥+1']
         : ['-1', '-0.5', '0', '0.5', '1']
 
     return [
@@ -283,7 +284,12 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
   }
 
   const handleExportPng = async () => {
-    if (!graphDivRef.current || isExportingPng) return
+    if (isExportingPng) return
+    if (!graphDivRef.current) {
+      setPngError('Heatmap chart is not ready to export yet.')
+      return
+    }
+    setPngError(null)
     setIsExportingPng(true)
     try {
       const modeSlug = viewMode === 'change' ? 'changes' : 'correlations'
@@ -291,6 +297,9 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
         graphDivRef.current,
         `marketlens-${modeSlug}-${windowDays}d-${dateRange.start}-to-${dateRange.end}`
       )
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? err.message : 'Unable to generate PNG image.'
+      setPngError(detail)
     } finally {
       setIsExportingPng(false)
     }
@@ -432,6 +441,21 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
       errorMessage={error instanceof Error ? error.message : 'Failed to load correlation matrix.'}
       onRetry={() => void refetch()}
     >
+      {pngError && (
+        <div className="notice-banner notice-banner--error" role="alert">
+          <span className="notice-banner-tag notice-banner-tag--critical">Export failed</span>
+          <span className="notice-banner-text">{pngError}</span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => setPngError(null)}
+            aria-label="Dismiss PNG export error"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {missingTickers.length > 0 && (
         <div className="notice-banner" role="status">
           <span className="notice-banner-tag">Missing</span>

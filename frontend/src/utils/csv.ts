@@ -1,9 +1,25 @@
 import type { AssetStatRow } from '../api/marketApi.ts'
 import type { HeatmapViewMode } from './heatmap.ts'
 
+const NUMERIC_STRING_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/
+const FORMULA_TRIGGER_RE = /^[\t\r ]*[=+\-@]|^[\t\r]/
+
+export function isNumericString(value: string): boolean {
+  const trimmed = value.trim()
+  return trimmed.length > 0 && NUMERIC_STRING_RE.test(trimmed)
+}
+
 export function escapeCsvCell(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return ''
-  const str = String(value)
+  let str: string
+  if (typeof value === 'number') {
+    str = Number.isFinite(value) ? String(value) : ''
+  } else {
+    str = String(value)
+    if (!isNumericString(str) && FORMULA_TRIGGER_RE.test(str)) {
+      str = `'${str}`
+    }
+  }
   if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`
   }

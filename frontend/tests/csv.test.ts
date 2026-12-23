@@ -1,14 +1,42 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildAssetStatsCsv, buildMatrixCsv, escapeCsvCell } from '../src/utils/csv.ts'
+import {
+  buildAssetStatsCsv,
+  buildMatrixCsv,
+  escapeCsvCell,
+  isNumericString,
+} from '../src/utils/csv.ts'
 
 describe('CSV export utilities', () => {
   it('escapes commas, quotes, and newlines per RFC 4180', () => {
     assert.equal(escapeCsvCell('SPY'), 'SPY')
+    assert.equal(escapeCsvCell('CL=F'), 'CL=F')
+    assert.equal(escapeCsvCell('^GSPC'), '^GSPC')
     assert.equal(escapeCsvCell(null), '')
     assert.equal(escapeCsvCell('A,B'), '"A,B"')
     assert.equal(escapeCsvCell('Say "hi"'), '"Say ""hi"""')
     assert.equal(escapeCsvCell('line1\nline2'), '"line1\nline2"')
+  })
+
+  it('guards formula-injection payloads in text/ticker cells without altering numbers or numeric strings', () => {
+    assert.equal(isNumericString('-0.2500'), true)
+    assert.equal(isNumericString('+0.1800'), true)
+    assert.equal(isNumericString('-1.2e-5'), true)
+    assert.equal(isNumericString('=1+1'), false)
+    assert.equal(isNumericString('-A1'), false)
+
+    // Numbers and numeric strings are never prefixed
+    assert.equal(escapeCsvCell(-0.25), '-0.25')
+    assert.equal(escapeCsvCell('-0.2500'), '-0.2500')
+    assert.equal(escapeCsvCell('+0.1800'), '+0.1800')
+
+    // Formula payloads in text/ticker cells are neutralized with a leading apostrophe
+    assert.equal(escapeCsvCell('=CMD|calc'), "'=CMD|calc")
+    assert.equal(escapeCsvCell('+HYPERLINK("http://x")'), "\"'+HYPERLINK(\"\"http://x\"\")\"")
+    assert.equal(escapeCsvCell('-2+3+cmd'), "'-2+3+cmd")
+    assert.equal(escapeCsvCell('@SUM(1,2)'), "\"'@SUM(1,2)\"")
+    assert.equal(escapeCsvCell('\t=1+1'), "'\t=1+1")
+    assert.equal(escapeCsvCell(' =1+1'), "' =1+1")
   })
 
   it('serializes correlation and change matrices in exact ticker order', () => {

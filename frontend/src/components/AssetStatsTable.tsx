@@ -8,7 +8,9 @@ import {
   formatSignedChange,
   formatSignedPercent,
   formatSignedRatio,
+  getMissingStatTickers,
   getSignedTone,
+  isUnitDependentSortKey,
   sortAssetStats,
   SortDirection,
 } from '../utils/assetStats.ts'
@@ -60,6 +62,11 @@ export default function AssetStatsTable() {
     [data, sortKey, sortDir]
   )
 
+  const missingTickers = useMemo(
+    () => (data ? getMissingStatTickers(selectedTickers, data) : []),
+    [selectedTickers, data]
+  )
+
   const handleSort = (col: ColumnDef) => {
     if (sortKey === col.key) {
       setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'))
@@ -87,13 +94,15 @@ export default function AssetStatsTable() {
   }
 
   const hasRateSeries = sortedRows.some((r) => r.kind === 'rate')
+  const hasPriceSeries = sortedRows.some((r) => r.kind === 'price')
+  const isGroupedByKind = hasRateSeries && hasPriceSeries && isUnitDependentSortKey(sortKey)
 
   return (
     <Card
       title="Asset Summary Statistics"
       subtitle={
         sortedRows.length > 0
-          ? `${sortedRows.length} assets · ${dateRange.start} to ${dateRange.end} · Sharpe assumes rf = 0`
+          ? `${sortedRows.length} of ${selectedTickers.length} assets · ${dateRange.start} to ${dateRange.end} · Sharpe assumes rf = 0`
           : undefined
       }
       actions={
@@ -114,6 +123,15 @@ export default function AssetStatsTable() {
       errorMessage={error instanceof Error ? error.message : 'Failed to load asset statistics.'}
       onRetry={() => void refetch()}
     >
+      {missingTickers.length > 0 && (
+        <div className="notice-banner" role="status">
+          <span className="notice-banner-tag">No data</span>
+          <span>
+            No observations in range for <span className="mono">{missingTickers.join(', ')}</span>.
+          </span>
+        </div>
+      )}
+
       <div className="table-scroll">
         <table className="stats-table">
           <thead>
@@ -153,10 +171,12 @@ export default function AssetStatsTable() {
             </tr>
           </thead>
           <tbody>
-            {sortedRows.map((row) => {
+            {sortedRows.map((row, idx) => {
               const name = tickerNames[row.ticker]
+              const prevRow = idx > 0 ? sortedRows[idx - 1] : null
+              const startsKindGroup = isGroupedByKind && prevRow && prevRow.kind !== row.kind
               return (
-                <tr key={row.ticker}>
+                <tr key={row.ticker} className={startsKindGroup ? 'stats-group-break' : undefined}>
                   <td className="stats-ticker-cell" title={name ?? row.ticker}>
                     <span className="mono stats-ticker">{row.ticker}</span>
                     {row.kind === 'rate' ? <span className="kind-badge">rate</span> : null}
@@ -190,6 +210,9 @@ export default function AssetStatsTable() {
         <p className="table-footnote">
           Rate/spread series (tagged <span className="kind-badge">rate</span>) report level changes
           and annualized difference volatility instead of percentage returns.
+          {isGroupedByKind
+            ? ' Price and rate series are grouped separately when sorting by Last, Change, or Ann. Vol.'
+            : ''}
         </p>
       ) : null}
     </Card>

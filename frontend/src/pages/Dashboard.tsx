@@ -108,15 +108,21 @@ export default function Dashboard() {
         {selectedTickers.length < 2 ? (
           <EmptyState />
         ) : (
-          <div className="workspace-grid">
-            <div className="heatmap-column">
-              <CorrelationHeatmap isAnyLoading={isAnyLoading} />
-              <InsightsCard />
-              <AssetStatsTable />
+          <div className="workspace-stack">
+            <div className="workspace-grid">
+              <div className="heatmap-column">
+                <CorrelationHeatmap isAnyLoading={isAnyLoading} />
+              </div>
+              <div className="pair-column">
+                <PairChart />
+                <RollingPairCard />
+              </div>
             </div>
-            <div className="pair-column">
-              <PairChart />
-              <RollingPairCard />
+
+            <InsightsCard />
+            <AssetStatsTable />
+
+            <div className="workspace-pair-row">
               <CCFChart />
               <CointegrationCard />
             </div>

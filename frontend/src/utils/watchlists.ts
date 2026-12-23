@@ -4,12 +4,23 @@ import type { PresetAsset } from './presets.ts'
 export const WATCHLISTS_STORAGE_KEY = 'marketlens-watchlists-v1'
 export const MAX_WATCHLIST_NAME_LENGTH = 48
 
+export interface StorageLike {
+  getItem: (key: string) => string | null
+  setItem: (key: string, value: string) => void
+}
+
 export interface SavedWatchlist {
   id: string
   name: string
   tickers: string[]
   tickerNames: Record<string, string>
   savedAt: string
+}
+
+export interface WatchlistMutationResult {
+  ok: boolean
+  watchlists: SavedWatchlist[]
+  error: string | null
 }
 
 export function normalizeWatchlistName(raw: string): string {
@@ -118,20 +129,75 @@ export function watchlistToPresetAssets(watchlist: SavedWatchlist): PresetAsset[
   }))
 }
 
-export function loadWatchlistsFromStorage(): SavedWatchlist[] {
-  if (typeof window === 'undefined') return []
+function getDefaultStorage(): StorageLike | null {
+  if (typeof window === 'undefined') return null
   try {
-    return parseWatchlists(window.localStorage.getItem(WATCHLISTS_STORAGE_KEY))
+    return window.localStorage
+  } catch {
+    return null
+  }
+}
+
+export function loadWatchlistsFromStorage(storage: StorageLike | null = getDefaultStorage()): SavedWatchlist[] {
+  if (!storage) return []
+  try {
+    return parseWatchlists(storage.getItem(WATCHLISTS_STORAGE_KEY))
   } catch {
     return []
   }
 }
 
-export function saveWatchlistsToStorage(watchlists: SavedWatchlist[]): void {
-  if (typeof window === 'undefined') return
+export function saveWatchlistsToStorage(
+  watchlists: SavedWatchlist[],
+  storage: StorageLike | null = getDefaultStorage()
+): boolean {
+  if (!storage) return false
   try {
-    window.localStorage.setItem(WATCHLISTS_STORAGE_KEY, JSON.stringify(watchlists))
+    storage.setItem(WATCHLISTS_STORAGE_KEY, JSON.stringify(watchlists))
+    return true
   } catch {
-    // Ignore quota / storage-disabled errors
+    return false
   }
+}
+
+export function persistUpsertWatchlist(
+  rawName: string,
+  tickers: string[],
+  tickerNames: Record<string, string>,
+  storage: StorageLike | null = getDefaultStorage(),
+  nowIso = new Date().toISOString()
+): WatchlistMutationResult {
+  const latest = loadWatchlistsFromStorage(storage)
+  const next = upsertWatchlist(latest, rawName, tickers, tickerNames, nowIso)
+  if (next === latest) {
+    return {
+      ok: false,
+      watchlists: latest,
+      error: 'Enter a watchlist name and select at least one ticker.',
+    }
+  }
+  if (!saveWatchlistsToStorage(next, storage)) {
+    return {
+      ok: false,
+      watchlists: latest,
+      error: 'Failed to save watchlist — browser storage is full or unavailable.',
+    }
+  }
+  return { ok: true, watchlists: next, error: null }
+}
+
+export function persistDeleteWatchlist(
+  id: string,
+  storage: StorageLike | null = getDefaultStorage()
+): WatchlistMutationResult {
+  const latest = loadWatchlistsFromStorage(storage)
+  const next = deleteWatchlist(latest, id)
+  if (!saveWatchlistsToStorage(next, storage)) {
+    return {
+      ok: false,
+      watchlists: latest,
+      error: 'Failed to update saved watchlists — browser storage is unavailable.',
+    }
+  }
+  return { ok: true, watchlists: next, error: null }
 }

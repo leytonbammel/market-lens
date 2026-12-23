@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react'
+import React, { useEffect, useMemo, useRef } from 'react'
 // @ts-ignore react-plotly.js factory has no bundled TS declarations
 import createPlotlyComponent from 'react-plotly.js/factory'
 // @ts-ignore plotly.js-dist-min has no bundled TS declarations
@@ -72,6 +72,12 @@ export default function Plot({
   revision,
 }: PlotProps) {
   const tokens = useChartTokens()
+  const dataRevisionRef = useRef(0)
+
+  const dataRevision = useMemo(() => {
+    dataRevisionRef.current += 1
+    return dataRevisionRef.current
+  }, [data, layout, tokens, revision])
 
   useEffect(() => {
     return () => {
@@ -93,6 +99,7 @@ export default function Plot({
       autosize: true,
       paper_bgcolor: tokens.surface,
       plot_bgcolor: tokens.surface,
+      uirevision: revision !== undefined ? String(revision) : 'preserve',
       ...layout,
       font: {
         family: tokens.fontSans,
@@ -110,7 +117,7 @@ export default function Plot({
         },
         ...baseHoverlabel,
       },
-      datarevision: `${tokens.theme}-${revision ?? ''}`,
+      datarevision: dataRevision,
     }
 
     if (layout.xaxis && typeof layout.xaxis === 'object') {
@@ -124,7 +131,7 @@ export default function Plot({
     }
 
     return nextLayout
-  }, [layout, tokens, revision])
+  }, [layout, tokens, dataRevision, revision])
 
   const mergedConfig = useMemo(
     () => (config ? { ...DEFAULT_PLOT_CONFIG, ...config } : DEFAULT_PLOT_CONFIG),

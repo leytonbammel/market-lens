@@ -4,9 +4,28 @@ import {
   deleteWatchlist,
   normalizeWatchlistName,
   parseWatchlists,
+  persistDeleteWatchlist,
+  persistUpsertWatchlist,
   upsertWatchlist,
+  WATCHLISTS_STORAGE_KEY,
   watchlistToPresetAssets,
 } from '../src/utils/watchlists.ts'
+import type { StorageLike } from '../src/utils/watchlists.ts'
+
+function createMemoryStorage(failWrites = false): StorageLike {
+  const map = new Map<string, string>()
+  return {
+    getItem(key: string) {
+      return map.has(key) ? map.get(key)! : null
+    },
+    setItem(key: string, value: string) {
+      if (failWrites) {
+        throw new Error('QuotaExceededError')
+      }
+      map.set(key, value)
+    },
+  }
+}
 
 describe('watchlists utilities', () => {
   it('creates, updates by case-insensitive name, and deletes watchlists', () => {
@@ -35,6 +54,49 @@ describe('watchlists utilities', () => {
 
     const afterDelete = deleteWatchlist(updated, updated[0].id)
     assert.deepEqual(afterDelete, [])
+  })
+
+  it('re-reads storage before each mutation and reports failed storage writes', () => {
+    const storage = createMemoryStorage(false)
+    // Simulate another tab writing a watchlist first
+    storage.setItem(
+      WATCHLISTS_STORAGE_KEY,
+      JSON.stringify([
+        {
+          id: 'tab-b',
+          name: 'Other Tab',
+          tickers: ['QQQ'],
+          tickerNames: {},
+          savedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ])
+    )
+
+    const saved = persistUpsertWatchlist('Local', ['SPY', 'GLD'], {}, storage)
+    assert.equal(saved.ok, true)
+    assert.equal(saved.error, null)
+    assert.deepEqual(
+      saved.watchlists.map((w) => w.name),
+      ['Local', 'Other Tab']
+    )
+
+    const removed = persistDeleteWatchlist('tab-b', storage)
+    assert.equal(removed.ok, true)
+    assert.deepEqual(
+      removed.watchlists.map((w) => w.name),
+      ['Local']
+    )
+
+    // Failing storage write must report ok: false with an error message
+    const failing = createMemoryStorage(true)
+    const failedSave = persistUpsertWatchlist('Blocked', ['SPY'], {}, failing)
+    assert.equal(failedSave.ok, false)
+    assert.ok(failedSave.error && failedSave.error.includes('Failed to save'))
+    assert.deepEqual(failedSave.watchlists, [])
+
+    const failedDelete = persistDeleteWatchlist('missing', failing)
+    assert.equal(failedDelete.ok, false)
+    assert.ok(failedDelete.error && failedDelete.error.includes('Failed to update'))
   })
 
   it('ignores blank names or empty ticker lists and safely parses malformed JSON', () => {

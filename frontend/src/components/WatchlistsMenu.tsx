@@ -8,10 +8,15 @@ import {
   watchlistToPresetAssets,
 } from '../utils/watchlists.ts'
 
+interface WatchlistFeedback {
+  tone: 'good' | 'error'
+  message: string
+}
+
 export default function WatchlistsMenu() {
   const [open, setOpen] = useState(false)
   const [nameInput, setNameInput] = useState('')
-  const [feedback, setFeedback] = useState<string | null>(null)
+  const [feedback, setFeedback] = useState<WatchlistFeedback | null>(null)
 
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
   const tickerNames = useMarketStore((s) => s.tickerNames)
@@ -20,6 +25,7 @@ export default function WatchlistsMenu() {
   const watchlists = useWatchlistsStore((s) => s.watchlists)
   const saveWatchlist = useWatchlistsStore((s) => s.saveWatchlist)
   const removeWatchlist = useWatchlistsStore((s) => s.removeWatchlist)
+  const reloadFromStorage = useWatchlistsStore((s) => s.reloadFromStorage)
 
   const wrapRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -29,6 +35,7 @@ export default function WatchlistsMenu() {
 
   useEffect(() => {
     if (!open) return
+    reloadFromStorage()
     const onMouseDown = (event: MouseEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
         setOpen(false)
@@ -47,10 +54,10 @@ export default function WatchlistsMenu() {
       document.removeEventListener('mousedown', onMouseDown)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [open])
+  }, [open, reloadFromStorage])
 
   useEffect(() => {
-    if (!feedback) return
+    if (!feedback || feedback.tone === 'error') return
     const timer = window.setTimeout(() => setFeedback(null), 2200)
     return () => window.clearTimeout(timer)
   }, [feedback])
@@ -61,10 +68,27 @@ export default function WatchlistsMenu() {
   const handleSave = (event: React.FormEvent) => {
     event.preventDefault()
     if (!canSave) return
-    const saved = saveWatchlist(normalizedName, selectedTickers, tickerNames)
-    if (saved) {
-      setFeedback(`Saved "${normalizedName}"`)
+    const result = saveWatchlist(normalizedName, selectedTickers, tickerNames)
+    if (result.ok) {
+      setFeedback({ tone: 'good', message: `Saved "${normalizedName}"` })
       setNameInput('')
+    } else {
+      setFeedback({
+        tone: 'error',
+        message: result.error ?? 'Failed to save watchlist.',
+      })
+    }
+  }
+
+  const handleDelete = (wl: SavedWatchlist) => {
+    const result = removeWatchlist(wl.id)
+    if (!result.ok) {
+      setFeedback({
+        tone: 'error',
+        message: result.error ?? 'Failed to delete watchlist.',
+      })
+    } else if (feedback?.tone === 'error') {
+      setFeedback(null)
     }
   }
 
@@ -126,8 +150,16 @@ export default function WatchlistsMenu() {
               </button>
             </div>
             {feedback ? (
-              <div className="watchlist-feedback" role="status">
-                {feedback}
+              <div
+                className={
+                  feedback.tone === 'error'
+                    ? 'watchlist-feedback watchlist-feedback--error'
+                    : 'watchlist-feedback'
+                }
+                role={feedback.tone === 'error' ? 'alert' : 'status'}
+              >
+                {feedback.tone === 'error' ? 'Error: ' : ''}
+                {feedback.message}
               </div>
             ) : null}
           </form>
@@ -154,7 +186,7 @@ export default function WatchlistsMenu() {
                     type="button"
                     className="watchlist-delete-btn"
                     aria-label={`Delete watchlist ${wl.name}`}
-                    onClick={() => removeWatchlist(wl.id)}
+                    onClick={() => handleDelete(wl)}
                   >
                     ×
                   </button>
