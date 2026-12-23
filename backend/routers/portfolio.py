@@ -1,4 +1,3 @@
-import hashlib
 import math
 from datetime import date
 from typing import Literal
@@ -10,11 +9,6 @@ from routers.params import Ticker, parse_tickers
 from services import correlation
 
 router = APIRouter()
-
-
-def _data_version(tickers_version_key: str) -> str:
-    """Short opaque hash of the basket's ticker version keys."""
-    return hashlib.sha256(tickers_version_key.encode()).hexdigest()[:12]
 
 
 def _parse_weights(raw: str, tickers: str) -> tuple[list[str], list[float]]:
@@ -50,15 +44,10 @@ async def get_portfolio(
     ticker_list, shares = _parse_weights(weights, tickers)
     share_key = ",".join(f"{w:.10g}" for w in shares)
     versions = version_key([*ticker_list, benchmark])  # the last ticker is the benchmark
-    basket_versions = versions.rsplit("|", 1)[0]
-    dv = _data_version(basket_versions)
-    cache_key = f"portfolio:v8:{versions}:{share_key}:{start}:{end}"
-
-    async def compute():
-        result, complete = await correlation.portfolio(ticker_list, shares, start, end, benchmark)
-        return {**result, "data_version": dv}, complete
-
-    return await cached(cache_key, compute)
+    cache_key = f"portfolio:v9:{versions}:{share_key}:{start}:{end}"
+    return await cached(
+        cache_key, lambda: correlation.portfolio(ticker_list, shares, start, end, benchmark)
+    )
 
 
 @router.get("/preset")
@@ -71,12 +60,7 @@ async def get_preset_weights(
     ticker_list = parse_tickers(tickers)
     if not ticker_list:
         raise HTTPException(status_code=422, detail="Enter at least one ticker.")
-    versions = version_key(ticker_list)
-    dv = _data_version(versions)
-    cache_key = f"preset:v2:{method}:{versions}:{start}:{end}"
-
-    async def compute():
-        result, complete = await correlation.preset_weights(ticker_list, method, start, end)
-        return {**result, "data_version": dv}, complete
-
-    return await cached(cache_key, compute)
+    cache_key = f"preset:v3:{method}:{version_key(ticker_list)}:{start}:{end}"
+    return await cached(
+        cache_key, lambda: correlation.preset_weights(ticker_list, method, start, end)
+    )

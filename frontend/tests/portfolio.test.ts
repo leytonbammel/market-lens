@@ -362,11 +362,22 @@ describe('weight presets', () => {
     expect(getPresetSampleFootnote('other_range')).toBe('')
   })
 
-  it('detects when portfolio data_version changed since the preset was fitted', () => {
-    expect(isPresetDataStale({ data_version: 'aaa111' }, { data_version: 'aaa111' })).toBe(false)
-    expect(isPresetDataStale({ data_version: 'aaa111' }, { data_version: 'bbb222' })).toBe(true)
-    expect(isPresetDataStale(null, { data_version: 'aaa111' })).toBe(false)
-    expect(isPresetDataStale({ data_version: 'aaa111' }, null)).toBe(false)
-    expect(isPresetDataStale({ data_version: '' }, { data_version: 'aaa111' })).toBe(false)
+  it('detects when portfolio data_version changed since the preset was fitted, only on the same range', () => {
+    const same = '2024-01-01 2025-12-31'
+    const other = '2025-01-01 2025-12-31'
+    expect(isPresetDataStale({ data_version: 'aaa111' }, { data_version: 'aaa111' }, same, same)).toBe(
+      false
+    )
+    expect(isPresetDataStale({ data_version: 'aaa111' }, { data_version: 'bbb222' }, same, same)).toBe(
+      true
+    )
+    expect(
+      isPresetDataStale({ data_version: 'aaa111' }, { data_version: 'bbb222' }, same, other)
+    ).toBe(false)
+    expect(isPresetDataStale(null, { data_version: 'aaa111' }, same, same)).toBe(false)
+    expect(isPresetDataStale({ data_version: 'aaa111' }, null, same, same)).toBe(false)
+    expect(isPresetDataStale({ data_version: '' }, { data_version: 'aaa111' }, same, same)).toBe(
+      false
+    )
   })
 })

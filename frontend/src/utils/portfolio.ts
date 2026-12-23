@@ -554,8 +554,11 @@ export function getPresetSampleFootnote(status: PresetSampleStatus): string {
 
 export function isPresetDataStale(
   preset: Pick<WeightPresetResponse, 'data_version'> | null | undefined,
-  portfolio: Pick<PortfolioResponse, 'data_version'> | null | undefined
+  portfolio: Pick<PortfolioResponse, 'data_version'> | null | undefined,
+  presetRangeKey: string,
+  currentRangeKey: string
 ): boolean {
+  if (presetRangeKey !== currentRangeKey) return false
   if (!preset?.data_version || !portfolio?.data_version) return false
   return preset.data_version !== portfolio.data_version
 }

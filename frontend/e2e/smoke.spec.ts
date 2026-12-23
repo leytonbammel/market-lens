@@ -304,15 +304,27 @@ test.describe('MarketLens smoke suite', () => {
     await expect(page.locator('.notice-banner-tag', { hasText: 'Partly in-sample' })).toBeVisible()
     await expect(page.getByText(/Minimum variance, fitted to 105 daily returns/)).toBeVisible()
 
-    // (3) When portfolio data_version changes (e.g. on next portfolio fetch), show stale-weights banner; Reapply clears it
+    // (3) Switching to another date range with a different data_version does NOT show stale-weights banner
+    portfolioVersion = 'ver-other-range'
+    await page.getByRole('button', { name: '1Y', exact: true }).click()
+    await expect(page.locator('.notice-banner-tag', { hasText: 'Other range' })).toBeVisible()
+    await expect(
+      page.getByText('Data changed since these weights were fitted - reapply.')
+    ).toHaveCount(0)
+
+    // Back to original range (2Y) where a fresh portfolio fetch has a new data_version -> shows stale-weights banner
     portfolioVersion = 'ver-bbb222'
     portfolioDates = SAMPLE_DATES
+    await page.getByRole('button', { name: '2Y', exact: true }).click()
     await page.getByLabel('Benchmark').selectOption('QQQ')
     await expect(
       page.getByText('Data changed since these weights were fitted - reapply.')
     ).toBeVisible()
 
-    presetVersion = 'ver-bbb222'
+    // Reapply when preset returns a newer data_version (ver-ccc333) with the SAME weights:
+    // PortfolioView must refetch /portfolio so the banner clears.
+    presetVersion = 'ver-ccc333'
+    portfolioVersion = 'ver-ccc333'
     await page.getByRole('button', { name: 'Reapply' }).click()
     await expect(
       page.getByText('Data changed since these weights were fitted - reapply.')

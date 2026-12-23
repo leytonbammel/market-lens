@@ -6,6 +6,7 @@ Conventions
   differences because they can sit near or cross zero.
 - Non-finite results are returned as None.
 """
+import hashlib
 import logging
 import math
 from collections.abc import Callable, Iterable, Mapping
@@ -932,6 +933,29 @@ def _min_variance(returns: np.ndarray) -> np.ndarray:
     return y * inverse / (y * inverse).sum()
 
 
+def _data_version(
+    prices: pd.DataFrame, tickers: list[str], kinds: Kinds | None = None
+) -> str:
+    """Stable short hash of the basket's in-range (dates, values, kind), excluding any benchmark."""
+    h = hashlib.sha256()
+    for t in sorted(set(tickers)):
+        h.update(f"{t}\0{kind_of(t, kinds)}\0".encode())
+        if t in prices.columns:
+            s = prices[t].dropna()
+            if not s.empty:
+                if not s.index.is_monotonic_increasing:
+                    s = s.sort_index()
+                dates_bytes = "\n".join(_dates(s.index)).encode()
+                vals = np.array(s.to_numpy(dtype=np.float64), dtype="<f8", copy=True)
+                vals[vals == 0.0] = 0.0
+                h.update(f"{len(s)}:".encode())
+                h.update(dates_bytes)
+                h.update(b"\0")
+                h.update(vals.tobytes())
+        h.update(b"\xff")
+    return h.hexdigest()[:12]
+
+
 def preset_weights(
     prices: pd.DataFrame, tickers: list[str], method: str, kinds: Kinds | None = None
 ) -> dict[str, Any]:
@@ -959,6 +983,7 @@ def preset_weights(
         "frequency": None,
         "limited_by": None,
         "note": PRESET_NOTE,
+        "data_version": _data_version(prices, tickers, kinds),
     }
     while series:
         levels = _align(series)
@@ -1044,6 +1069,7 @@ def portfolio(
         "frequency": None,
         "frequency_limited_by": None,
         "benchmark": None,
+        "data_version": _data_version(prices, tickers, kinds),
     }
     if total <= 0:
         result["reason"] = "no_assets"

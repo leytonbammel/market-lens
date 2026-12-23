@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   fetchWeightPreset,
   usePortfolio,
+  type PortfolioResponse,
   type WeightPresetMethod,
 } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
@@ -105,6 +107,7 @@ export default function PortfolioView({
   const setAppliedPreset = useMarketStore((s) => s.setAppliedWeightPreset)
   const dateRange = useResolvedDateRange()
   const tokens = useChartTokens()
+  const queryClient = useQueryClient()
 
   const baseId = useId()
   const [chartMode, setChartMode] = useState<PortfolioChartMode>('index')
@@ -247,6 +250,21 @@ export default function PortfolioView({
       setPortfolioWeights(weights)
       setDrafts(buildWeightDrafts(selectedTickers, weights))
       setAppliedPreset({ response, weights, tickersKey, rangeKey: `${start} ${end}` })
+      const nextWeights = resolvePortfolioWeights(selectedTickers, weights)
+      const nextCached = queryClient.getQueryData<PortfolioResponse>([
+        'portfolio',
+        selectedTickers,
+        nextWeights,
+        start,
+        end,
+        benchmark,
+      ])
+      if (
+        (data && data.data_version !== response.data_version) ||
+        (nextCached && nextCached.data_version !== response.data_version)
+      ) {
+        void queryClient.invalidateQueries({ queryKey: ['portfolio'] })
+      }
     } catch (err) {
       if (request.signal.aborted) return
       setPresetProblem(err instanceof Error ? err.message : 'Failed to compute the weights.')
@@ -321,16 +339,22 @@ export default function PortfolioView({
 
   const periodLabels = getPortfolioPeriodLabels(data?.frequency)
   const hasSeries = Boolean(data && !data.reason && data.dates.length >= 2)
+  const currentRangeKey = `${dateRange.start} ${dateRange.end}`
   const presetSampleStatus =
     activePreset && appliedPreset
       ? getPresetSampleStatus(
           activePreset,
           appliedPreset.rangeKey,
-          `${dateRange.start} ${dateRange.end}`,
+          currentRangeKey,
           isPlaceholderData ? null : data
         )
       : null
-  const isPresetStale = !isPlaceholderData && isPresetDataStale(activePreset, data)
+  const isPresetStale =
+    !isPlaceholderData &&
+    Boolean(
+      appliedPreset &&
+        isPresetDataStale(activePreset, data, appliedPreset.rangeKey, currentRangeKey)
+    )
   const actualStart = hasSeries && data ? formatPortfolioDate(data.dates[0], data.frequency) : null
   const actualEnd =
     hasSeries && data

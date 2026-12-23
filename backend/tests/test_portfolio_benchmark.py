@@ -375,7 +375,14 @@ def test_preset_endpoint(client, cache):
     assert client.get("/portfolio/preset", params={**params, "tickers": ""}).status_code == 422
 
 
-def test_portfolio_and_preset_share_data_version_for_basket_tickers(client, cache, versions):
+def test_portfolio_and_preset_share_data_version_for_basket_tickers(
+    use_prices, cache, versions, monkeypatch
+):
+    days = DAYS.tz_localize("UTC")
+    gld, tlt, spy = walk(days, 2), walk(days, 3), walk(days, 1)
+    use_prices({"SPY": spy, "GLD": gld, "TLT": tlt})
+    client = TestClient(app)
+
     preset = client.get(
         "/portfolio/preset", params={"tickers": "GLD,TLT", "method": "min_variance", **RANGE}
     ).json()
@@ -384,20 +391,67 @@ def test_portfolio_and_preset_share_data_version_for_basket_tickers(client, cach
     ).json()
     assert port["data_version"] == preset["data_version"]
 
-    # An external benchmark update invalidates the portfolio cache but not the basket's data_version.
-    versions["SPY"] = 2
-    port_after_bench = client.get(
+    # Bumping Redis ticker versions when in-range data is unchanged keeps the same data_version.
+    versions["GLD"] = 2
+    versions["SPY"] = 3
+    port_same = client.get(
         "/portfolio", params={"tickers": "GLD,TLT", "weights": "1,1", "benchmark": "SPY", **RANGE}
     ).json()
-    assert port_after_bench["data_version"] == preset["data_version"]
-
-    # A basket ticker update changes data_version on both endpoints.
-    versions["GLD"] = 1
-    port_after_gld = client.get(
-        "/portfolio", params={"tickers": "GLD,TLT", "weights": "1,1", "benchmark": "SPY", **RANGE}
-    ).json()
-    preset_after_gld = client.get(
+    preset_same = client.get(
         "/portfolio/preset", params={"tickers": "GLD,TLT", "method": "min_variance", **RANGE}
     ).json()
-    assert port_after_gld["data_version"] != preset["data_version"]
-    assert port_after_gld["data_version"] == preset_after_gld["data_version"]
+    assert port_same["data_version"] == preset["data_version"]
+    assert preset_same["data_version"] == preset["data_version"]
+
+    # A Redis failure must not change data_version.
+    def redis_down(*_a, **_k):
+        raise RuntimeError("redis down")
+
+    monkeypatch.setattr("services.cache.get_redis", redis_down)
+    monkeypatch.setattr(correlations_router, "get_ticker_versions", lambda tickers: {t: 0 for t in tickers})
+    cache.clear()
+    port_no_redis = client.get(
+        "/portfolio", params={"tickers": "GLD,TLT", "weights": "1,1", "benchmark": "SPY", **RANGE}
+    ).json()
+    assert port_no_redis["data_version"] == preset["data_version"]
+
+    # An external benchmark with different dates (e.g. weekend crypto) does not change data_version.
+    every_day = pd.date_range("2020-01-01", periods=560, tz="UTC")
+    use_prices({"SPY": spy, "GLD": gld, "TLT": tlt, "BTC-USD": walk(every_day, 4)})
+    cache.clear()
+    port_crypto_bench = client.get(
+        "/portfolio",
+        params={"tickers": "GLD,TLT", "weights": "1,1", "benchmark": "BTC-USD", **RANGE},
+    ).json()
+    assert port_crypto_bench["data_version"] == preset["data_version"]
+
+    # Changing actual in-range prices changes data_version on both endpoints.
+    gld_changed = gld.copy()
+    gld_changed.iloc[-1] = gld_changed.iloc[-1] * 1.05
+    use_prices({"SPY": spy, "GLD": gld_changed, "TLT": tlt})
+    versions["GLD"] = 3
+    port_after = client.get(
+        "/portfolio", params={"tickers": "GLD,TLT", "weights": "1,1", "benchmark": "SPY", **RANGE}
+    ).json()
+    preset_after = client.get(
+        "/portfolio/preset", params={"tickers": "GLD,TLT", "method": "min_variance", **RANGE}
+    ).json()
+    assert port_after["data_version"] != preset["data_version"]
+    assert port_after["data_version"] == preset_after["data_version"]
+
+    # Changing a ticker's kind changes data_version.
+    use_prices({"SPY": spy, "GLD": gld_changed, "CSV:x": tlt}, {"CSV:x": "price"})
+    cache.clear()
+    as_price = client.get(
+        "/portfolio", params={"tickers": "GLD,CSV:x", "weights": "1,1", **RANGE}
+    ).json()
+    use_prices({"SPY": spy, "GLD": gld_changed, "CSV:x": tlt}, {"CSV:x": "rate"})
+    cache.clear()
+    as_rate = client.get(
+        "/portfolio", params={"tickers": "GLD,CSV:x", "weights": "1,1", **RANGE}
+    ).json()
+    assert as_price["data_version"] != as_rate["data_version"]
+
+    # Cached bodies keep their own data_version.
+    cached_key = next(iter(cache))
+    assert cache[cached_key]["data_version"] == as_rate["data_version"]
