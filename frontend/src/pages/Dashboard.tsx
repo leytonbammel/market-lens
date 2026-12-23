@@ -303,7 +303,7 @@ export default function Dashboard() {
     if (activeView === 'portfolio') {
       return (
         <div className="workspace-stack">
-          <PortfolioView />
+          <PortfolioView statuses={statuses} isAnyLoading={isAnyLoading} />
         </div>
       )
     }

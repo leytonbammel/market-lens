@@ -8,6 +8,11 @@ import {
   equalWeightValue,
   formatPortfolioExclusionReason,
   formatPortfolioReason,
+  getPortfolioPeriodLabels,
+  getPortfolioPending,
+  getWeightInputHint,
+  previewPortfolioWeights,
+  revertPendingWeight,
   formatWeightForInput,
   formatWeightForUrl,
   hasCustomWeights,
@@ -72,11 +77,74 @@ describe('portfolio utilities', () => {
     expect(parseUrlWeightsParam(null)).toBeNull()
 
     expect(formatWeightForUrl(33.333333)).toBe('33.3333')
-    expect(formatWeightForInput(33.3333)).toBe('33.33')
+    expect(formatWeightForInput(33.3333)).toBe('33.3333')
     expect(buildWeightDrafts(['SPY', 'GLD'], {})).toEqual({ SPY: '50', GLD: '50' })
     expect(hasPositiveWeight([0, 0])).toBe(false)
     expect(hasPositiveWeight([0, 10])).toBe(true)
     expect(hasPositiveWeight([-1, 10])).toBe(false)
+  })
+
+  it('rejects a comma that could be a thousands separator, and says why', () => {
+    for (const raw of ['1,234', '12,500', ' 999,000 ']) {
+      expect(parseWeightInput(raw)).toBeNull()
+    }
+    expect(getWeightInputHint('1,234')).toMatch(/1234.*1\.234/)
+    expect(parseWeightInput('12,5')).toBe(12.5)
+    expect(parseWeightInput('0,125')).toBe(0.125)
+    expect(parseWeightInput('1,2345')).toBe(1.2345)
+    expect(parseWeightInput('1234,567')).toBe(1234.567)
+    expect(parseWeightInput('1.234')).toBe(1.234)
+    expect(getWeightInputHint('abc')).toBeNull()
+    expect(getWeightInputHint('12,5')).toBeNull()
+  })
+
+  it('drops the pending edit of an input that became invalid, but not the others', () => {
+    // Typing 1,234 passes through the valid 1,23.
+    const pending = { SPY: 1.23, GLD: 40 }
+    const stored = { SPY: 60, GLD: 40 }
+    expect(revertPendingWeight(['SPY', 'GLD'], stored, pending, 'SPY')).toBeNull()
+    expect(revertPendingWeight(['SPY', 'GLD'], stored, { SPY: 1.23, GLD: 30 }, 'SPY')).toEqual({
+      SPY: 60,
+      GLD: 30,
+    })
+    expect(revertPendingWeight(['SPY', 'GLD'], {}, { SPY: 1.23, GLD: 50 }, 'SPY')).toBeNull()
+    expect(revertPendingWeight(['SPY', 'GLD'], stored, null, 'SPY')).toBeNull()
+  })
+
+  it('previews exactly the weights that are or will be stored', () => {
+    const tickers = ['SPY', 'GLD', 'TLT']
+    const stored = [33.3333, 40, 10]
+    expect(
+      previewPortfolioWeights(tickers, { SPY: '33.3333', GLD: '1,234', TLT: '0.123456' }, stored)
+    ).toEqual([33.3333, 40, 0.1235])
+    expect(previewPortfolioWeights(tickers, {}, stored)).toEqual(stored)
+    expect(buildWeightDrafts(tickers, { SPY: 33.3333, GLD: 40, TLT: 10 }).SPY).toBe('33.3333')
+  })
+
+  it('names the rebalancing period and falls back to neutral words', () => {
+    expect(getPortfolioPeriodLabels('daily')).toEqual({ adverb: 'Daily', dates: 'common days' })
+    expect(getPortfolioPeriodLabels('monthly')).toEqual({ adverb: 'Monthly', dates: 'common months' })
+    expect(getPortfolioPeriodLabels('quarterly').dates).toBe('common quarters')
+    expect(getPortfolioPeriodLabels(null)).toEqual({ adverb: 'Periodically', dates: 'common dates' })
+  })
+
+  it('knows when an empty portfolio is only waiting for data', () => {
+    const noData = [{ ticker: 'SPY', reason: 'no_data' as const }]
+    const pending = (reason: 'no_assets' | 'no_common_dates' | null, excluded = noData) =>
+      getPortfolioPending({ reason, excluded }, { SPY: 60, GLD: 40 }, ['SPY'])
+    expect(pending('no_assets')).toEqual(['SPY'])
+    expect(pending('no_common_dates', [])).toEqual(['SPY'])
+    expect(pending(null)).toEqual([]) // there is something to show
+    expect(getPortfolioPending({ reason: 'no_assets', excluded: noData }, { SPY: 60 }, [])).toEqual([])
+    // Neither a rate nor an asset without weight will fill the portfolio.
+    expect(
+      getPortfolioPending(
+        { reason: 'no_assets', excluded: [{ ticker: 'FRED:DGS10', reason: 'not_investable' }] },
+        { 'FRED:DGS10': 100 },
+        ['FRED:DGS10']
+      )
+    ).toEqual([])
+    expect(getPortfolioPending({ reason: 'no_common_dates', excluded: [] }, { SPY: 0 }, ['SPY'])).toEqual([])
   })
 
   it('computes normalized shares while omitting excluded tickers', () => {

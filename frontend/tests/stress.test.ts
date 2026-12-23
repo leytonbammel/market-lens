@@ -20,6 +20,8 @@ function sampleStressResponse(
   return {
     benchmark: 'SPY',
     benchmark_kind: 'price',
+    benchmark_first: '2024-01-02',
+    benchmark_last: '2025-12-31',
     stress_direction: 'fall',
     threshold: -0.0125,
     n_stress: 50,

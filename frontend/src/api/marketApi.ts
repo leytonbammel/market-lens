@@ -156,6 +156,7 @@ export interface DiversificationResponse {
 }
 
 export type PortfolioExclusionReason = 'not_investable' | 'no_data' | 'non_positive_price'
+export type PortfolioFrequency = 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly'
 export type PortfolioReason = 'no_assets' | 'no_common_dates' | null
 
 export interface PortfolioExcludedAsset {
@@ -175,7 +176,13 @@ export interface PortfolioResponse {
   excluded: PortfolioExcludedAsset[]
   weights: Record<string, number>
   reason: PortfolioReason
+  /** The asset whose start, over a week later than others, cuts the history. */
   limited_by: string | null
+  /** The same for the end. */
+  end_limited_by: string | null
+  frequency: PortfolioFrequency | null
+  /** The slowest held asset, when others have more frequent data. */
+  frequency_limited_by: string | null
 }
 
 export type StressExclusionReason = 'no_data' | 'low_frequency'
@@ -194,6 +201,9 @@ export interface StressExcludedAsset {
 export interface StressCorrelationsResponse {
   benchmark: string
   benchmark_kind: 'price' | 'rate'
+  /** The dates the benchmark's data covers within the requested range. */
+  benchmark_first: string | null
+  benchmark_last: string | null
   stress_direction: 'rise' | 'fall'
   threshold: number | null
   n_stress: number

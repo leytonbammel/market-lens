@@ -10,6 +10,7 @@ import {
   JOB_TIMEOUT_MS,
   mergeRequestedRange,
   summarizeIngestionErrors,
+  tickersAwaitingData,
 } from '../src/utils/ingestion.ts'
 
 describe('ingestion utilities', () => {
@@ -89,6 +90,22 @@ describe('ingestion utilities', () => {
     expect(isJobTimedOut(1000, 1000 + JOB_TIMEOUT_MS)).toBe(true)
     // Three FRED retries 60s apart, each allowed a 30s request.
     expect(JOB_TIMEOUT_MS).toBeGreaterThanOrEqual(300_000)
+  })
+
+  it('tells tickers whose data is still coming from those that are done', () => {
+    const status = (state: JobState) => ({ state, detail: null, jobId: null, startedAt: 0 })
+    const statuses = {
+      RUN: status('running'),
+      RETRY: status('retrying'),
+      OK: status('ok'),
+      NONE: status('no_data'),
+      BAD: status('error'),
+    }
+    const tickers = ['RUN', 'RETRY', 'OK', 'NONE', 'BAD', 'CSV:x']
+    expect(tickersAwaitingData(tickers, statuses, false)).toEqual(['RUN', 'RETRY'])
+    // A stored series shows up only after the refetch.
+    expect(tickersAwaitingData(tickers, statuses, true)).toEqual(['RUN', 'RETRY', 'OK'])
+    expect(tickersAwaitingData(['OK'], statuses, false)).toEqual([])
   })
 
   it('does not count a range as loaded when the job stored nothing', () => {

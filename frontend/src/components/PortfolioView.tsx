@@ -17,14 +17,20 @@ import {
   formatPortfolioExclusionReason,
   formatPortfolioReason,
   formatWeightForInput,
+  getPortfolioPending,
+  getPortfolioPeriodLabels,
+  getWeightInputHint,
   hasPositiveWeight,
   materializeWeightsOnEdit,
   parseWeightInput,
   PortfolioChartMode,
+  previewPortfolioWeights,
   resolvePortfolioWeights,
+  revertPendingWeight,
   shouldHidePortfolioWeekends,
   toPortfolioDrawdownPercent,
 } from '../utils/portfolio.ts'
+import { tickersAwaitingData, type TickerIngestionStatus } from '../utils/ingestion.ts'
 import Card from './Card.tsx'
 import Plot from './Plot.tsx'
 
@@ -51,7 +57,12 @@ function toneClass(value: number | null | undefined): string {
   return 'tone-neutral'
 }
 
-export default function PortfolioView() {
+export interface PortfolioViewProps {
+  statuses: Record<string, TickerIngestionStatus>
+  isAnyLoading: boolean
+}
+
+export default function PortfolioView({ statuses, isAnyLoading }: PortfolioViewProps) {
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
   const tickerNames = useMarketStore((s) => s.tickerNames)
   const portfolioWeights = useMarketStore((s) => s.portfolioWeights)
@@ -112,6 +123,12 @@ export default function PortfolioView() {
     const parsed = parseWeightInput(raw)
     if (parsed === null) {
       setInvalidTickers((prev) => ({ ...prev, [ticker]: true }))
+      pendingWeightsRef.current = revertPendingWeight(
+        selectedTickers,
+        portfolioWeights,
+        pendingWeightsRef.current,
+        ticker
+      )
       return
     }
 
@@ -167,25 +184,30 @@ export default function PortfolioView() {
   )
 
   // Live preview weights reflect immediate keystrokes for share % display.
-  const previewWeights = useMemo(() => {
-    return selectedTickers.map((ticker, idx) => {
-      const parsed = parseWeightInput(drafts[ticker] ?? '')
-      return parsed !== null ? parsed : committedWeights[idx] ?? 0
-    })
-  }, [selectedTickers, drafts, committedWeights])
+  const previewWeights = useMemo(
+    () => previewPortfolioWeights(selectedTickers, drafts, committedWeights),
+    [selectedTickers, drafts, committedWeights]
+  )
 
   const previewTotal = useMemo(
     () => previewWeights.reduce((acc, w) => acc + w, 0),
     [previewWeights]
   )
   const hasAnyInvalidDraft = Object.keys(invalidTickers).length > 0
+  const invalidHint = Object.keys(invalidTickers)
+    .map((ticker) => getWeightInputHint(drafts[ticker] ?? ''))
+    .find((hint) => hint !== null)
 
-  const { data, isLoading, isPlaceholderData, isError, error, refetch } = usePortfolio(
+  const { data, isLoading, isFetching, isPlaceholderData, isError, error, refetch } = usePortfolio(
     selectedTickers,
     committedWeights,
     dateRange.start,
     dateRange.end
   )
+
+  const awaitingTickers = tickersAwaitingData(selectedTickers, statuses, isAnyLoading || isFetching)
+  const isAwaited = (item: { ticker: string; reason: string }) =>
+    item.reason === 'no_data' && awaitingTickers.includes(item.ticker)
 
   // Kept while new weights load, so the rows and shares do not flicker.
   const excludedList = useMemo(
@@ -205,6 +227,7 @@ export default function PortfolioView() {
     [selectedTickers, previewWeights, excludedMap]
   )
 
+  const periodLabels = getPortfolioPeriodLabels(data?.frequency)
   const hasSeries = Boolean(data && !data.reason && data.dates.length >= 2)
   const actualStart = hasSeries && data ? data.dates[0] : null
   const actualEnd = hasSeries && data ? data.dates[data.dates.length - 1] : null
@@ -374,6 +397,7 @@ export default function PortfolioView() {
   }, [hasSeries, hasRiskData, riskRows, tokens])
 
   let valueCardStatus: 'ready' | 'loading' | 'empty' | 'error' = 'ready'
+  let loadingMessage = 'Computing portfolio history…'
   let valueEmptyMessage = 'Add assets and assign positive weights to view portfolio history.'
   if (selectedTickers.length === 0) {
     valueCardStatus = 'empty'
@@ -386,8 +410,17 @@ export default function PortfolioView() {
   } else if (isError) {
     valueCardStatus = 'error'
   } else if (data?.reason) {
-    valueCardStatus = 'empty'
-    valueEmptyMessage = formatPortfolioReason(data.reason, data.excluded)
+    const heldWeights = Object.fromEntries(
+      selectedTickers.map((ticker, idx) => [ticker, committedWeights[idx] ?? 0])
+    )
+    const pending = getPortfolioPending(data, heldWeights, awaitingTickers)
+    if (pending.length > 0) {
+      valueCardStatus = 'loading'
+      loadingMessage = `Price history is still loading for ${pending.join(', ')}…`
+    } else {
+      valueCardStatus = 'empty'
+      valueEmptyMessage = formatPortfolioReason(data.reason, data.excluded)
+    }
   } else if (!hasSeries) {
     valueCardStatus = 'empty'
     valueEmptyMessage = 'Not enough overlapping price history in the selected date range.'
@@ -403,7 +436,7 @@ export default function PortfolioView() {
 
   const valueSubtitle =
     hasSeries && actualStart && actualEnd && data
-      ? `Actual period: ${actualStart} to ${actualEnd} (${data.dates.length} common days)${data.limited_by ? ` · limited by ${data.limited_by}` : ''}`
+      ? `Actual period: ${actualStart} to ${actualEnd} (${data.dates.length} ${periodLabels.dates})`
       : `Requested: ${dateRange.start} to ${dateRange.end}`
 
   return (
@@ -411,7 +444,7 @@ export default function PortfolioView() {
       <div className="portfolio-weights-column">
         <Card
           title="Portfolio Weights"
-          subtitle="Daily-rebalanced · renormalised across usable assets"
+          subtitle={`${periodLabels.adverb} rebalanced · renormalised across usable assets`}
           actions={
             <button
               type="button"
@@ -436,6 +469,7 @@ export default function PortfolioView() {
               const inputId = `${baseId}-w-${ticker}`
               const excludedReason = excludedMap.get(ticker)
               const isExcluded = Boolean(excludedReason)
+              const isLoadingData = awaitingTickers.includes(ticker)
               const isInvalid = Boolean(invalidTickers[ticker])
               const effectiveShare = isExcluded
                 ? null
@@ -452,8 +486,11 @@ export default function PortfolioView() {
                       {ticker}
                     </label>
                     {isExcluded ? (
-                      <span className="weight-excluded-pill" title={excludedReason}>
-                        Excluded
+                      <span
+                        className="weight-excluded-pill"
+                        title={isLoadingData ? 'Price history is still loading' : excludedReason}
+                      >
+                        {isLoadingData ? 'Loading' : 'Excluded'}
                       </span>
                     ) : name ? (
                       <span className="weight-asset-name" title={name}>
@@ -487,7 +524,7 @@ export default function PortfolioView() {
           {hasAnyInvalidDraft && (
             <div className="notice-banner notice-banner--error" role="alert">
               <span className="notice-banner-tag notice-banner-tag--critical">Invalid</span>
-              <span>Weights must be non-negative numbers.</span>
+              <span>{invalidHint ?? 'Weights must be non-negative numbers.'}</span>
             </div>
           )}
 
@@ -522,10 +559,25 @@ export default function PortfolioView() {
                 <React.Fragment key={item.ticker}>
                   {idx > 0 ? ', ' : ''}
                   <span className="mono">{item.ticker}</span> (
-                  {formatPortfolioExclusionReason(item.reason)})
+                  {isAwaited(item)
+                    ? 'price history still loading'
+                    : formatPortfolioExclusionReason(item.reason)}
+                  )
                 </React.Fragment>
               ))}
               . Remaining weights are renormalised.
+            </span>
+          </div>
+        )}
+
+        {hasSeries && data?.frequency_limited_by && !isPlaceholderData && (
+          <div className="notice-banner" role="status">
+            <span className="notice-banner-tag">{periodLabels.adverb} values</span>
+            <span className="notice-banner-text">
+              Every asset is reduced to one value per period, because{' '}
+              <span className="mono">{data.frequency_limited_by}</span> only has {data.frequency}{' '}
+              data. Moves and drawdowns within a period do not show. Set its weight to 0 to use more
+              frequent data.
             </span>
           </div>
         )}
@@ -536,7 +588,19 @@ export default function PortfolioView() {
             <span className="notice-banner-text">
               Actual start is <span className="mono">{actualStart}</span> (requested{' '}
               <span className="mono">{dateRange.start}</span>) — limited by{' '}
-              <span className="mono">{data.limited_by}</span>, the shortest held series.
+              <span className="mono">{data.limited_by}</span>, whose data starts latest.
+            </span>
+          </div>
+        )}
+
+        {hasSeries && data?.end_limited_by && actualEnd && !isPlaceholderData && (
+          <div className="notice-banner" role="status">
+            <span className="notice-banner-tag">End Cut</span>
+            <span className="notice-banner-text">
+              The last value is from <span className="mono">{actualEnd}</span> (requested{' '}
+              <span className="mono">{dateRange.end}</span>) — limited by{' '}
+              <span className="mono">{data.end_limited_by}</span>, whose data stops earliest. Newer
+              data of the other assets is not used.
             </span>
           </div>
         )}
@@ -569,7 +633,7 @@ export default function PortfolioView() {
             ) : null
           }
           status={valueCardStatus}
-          loadingMessage="Computing portfolio history…"
+          loadingMessage={loadingMessage}
           emptyMessage={valueEmptyMessage}
           errorMessage={
             error instanceof Error ? error.message : 'Failed to load portfolio data.'
@@ -612,11 +676,17 @@ export default function PortfolioView() {
                   End: <strong className="mono">{actualEnd}</strong>
                 </span>
                 <span>
-                  Common dates: <strong className="mono">{data.dates.length}</strong>
+                  {periodLabels.dates[0].toUpperCase() + periodLabels.dates.slice(1)}:{' '}
+                  <strong className="mono">{data.dates.length}</strong>
                 </span>
                 {data.limited_by ? (
                   <span>
-                    Limited by: <strong className="mono">{data.limited_by}</strong>
+                    Start limited by: <strong className="mono">{data.limited_by}</strong>
+                  </span>
+                ) : null}
+                {data.end_limited_by ? (
+                  <span>
+                    End limited by: <strong className="mono">{data.end_limited_by}</strong>
                   </span>
                 ) : null}
               </div>
@@ -629,7 +699,7 @@ export default function PortfolioView() {
               />
 
               <p className="descriptive-note">
-                Daily-rebalanced historical simulation on common dates, before trading costs,
+                {periodLabels.adverb} rebalanced historical simulation on common dates, before trading costs,
                 financing, or cash; Sharpe uses rf = 0. Analytical summary only, not investment
                 advice.
               </p>
@@ -641,7 +711,7 @@ export default function PortfolioView() {
           title="Risk Contribution vs. Weight"
           subtitle="Share of portfolio return variance compared with asset weight"
           status={riskCardStatus}
-          loadingMessage="Computing risk contributions…"
+          loadingMessage={isLoading ? 'Computing risk contributions…' : loadingMessage}
           emptyMessage={riskEmptyMessage}
           errorMessage={
             error instanceof Error ? error.message : 'Failed to load risk contributions.'

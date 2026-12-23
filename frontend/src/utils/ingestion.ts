@@ -33,6 +33,19 @@ export function isJobTerminal(state: JobState): boolean {
   return state === 'ok' || state === 'no_data' || state === 'error'
 }
 
+/** Tickers with an unfinished job, plus finished ones while results are still being refetched. */
+export function tickersAwaitingData(
+  tickers: readonly string[],
+  statuses: Readonly<Record<string, TickerIngestionStatus>>,
+  refetching: boolean
+): string[] {
+  return tickers.filter((ticker) => {
+    const state = statuses[ticker]?.state
+    if (!state) return false
+    return state === 'ok' ? refetching : !isJobTerminal(state)
+  })
+}
+
 /** The job stored nothing, so its range must not count as loaded. */
 export function isJobUnsatisfied(state: JobState): boolean {
   return state === 'no_data' || state === 'error'

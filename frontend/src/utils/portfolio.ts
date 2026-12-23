@@ -1,6 +1,7 @@
 import type {
   PortfolioExcludedAsset,
   PortfolioExclusionReason,
+  PortfolioFrequency,
   PortfolioReason,
   PortfolioResponse,
 } from '../api/marketApi.ts'
@@ -28,19 +29,29 @@ export function formatWeightForUrl(value: number): string {
 
 /** Format a weight for display inside a numeric input field. */
 export function formatWeightForInput(value: number): string {
-  const clean = roundWeight(value, 2)
+  const clean = roundWeight(value, 4)
   return String(clean)
 }
 
+const AMBIGUOUS_COMMA_RE = /^[1-9]\d{0,2},\d{3}$/
+
 /** Parse a user-typed weight string into a finite non-negative number, or null if invalid.
- * A comma is a decimal separator, never a thousands separator. */
+ * A comma is a decimal separator; "1,234" could mean either number, so it is refused. */
 export function parseWeightInput(raw: string): number | null {
   const trimmed = raw.trim()
   if (trimmed === '') return 0
+  if (AMBIGUOUS_COMMA_RE.test(trimmed)) return null
   if (!/^(?:\d+[.,]?\d*|[.,]\d+)$/.test(trimmed)) return null
   const num = Number(trimmed.replace(',', '.'))
   if (!Number.isFinite(num) || num < 0) return null
   return num
+}
+
+/** How to retype a refused weight, or null when the general rule says enough. */
+export function getWeightInputHint(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!AMBIGUOUS_COMMA_RE.test(trimmed)) return null
+  return `"${trimmed}" is ambiguous. Enter ${trimmed.replace(',', '')} or ${trimmed.replace(',', '.')}.`
 }
 
 /** Parse a positional `w_p=` query parameter string into finite non-negative numbers. */
@@ -132,6 +143,35 @@ export function materializeWeightsOnEdit(
   return next
 }
 
+/**
+ * Pending edits without the one for `ticker`, whose input became invalid; null when nothing
+ * else changed. Otherwise the last valid prefix ("1,23" of "1,234") would still be saved.
+ */
+export function revertPendingWeight(
+  tickers: readonly string[],
+  storedWeights: Readonly<Record<string, number>>,
+  pending: Readonly<Record<string, number>> | null,
+  ticker: string
+): Record<string, number> | null {
+  if (!pending) return null
+  const stored = resolvePortfolioWeights(tickers, storedWeights)
+  const next = { ...pending, [ticker]: stored[tickers.indexOf(ticker)] ?? 0 }
+  return tickers.some((t, i) => next[t] !== stored[i]) ? next : null
+}
+
+/** Weights as they are stored, or will be once the current edits are saved. */
+export function previewPortfolioWeights(
+  tickers: readonly string[],
+  drafts: Readonly<Record<string, string>>,
+  storedWeights: readonly number[]
+): number[] {
+  return tickers.map((ticker, i) => {
+    const draft = drafts[ticker]
+    const parsed = draft === undefined ? null : parseWeightInput(draft)
+    return parsed === null ? (storedWeights[i] ?? 0) : roundWeight(parsed, 4)
+  })
+}
+
 /** Whether a positional weight array has at least one strictly positive finite weight. */
 export function hasPositiveWeight(weights: readonly number[]): boolean {
   let sum = 0
@@ -193,6 +233,37 @@ export function formatPortfolioReason(
     return 'Held assets share fewer than 2 overlapping trading dates in this date range. Try a wider range or set zero weight on shorter series.'
   }
   return 'Portfolio history is unavailable for the current selection.'
+}
+
+/** Held tickers an empty portfolio is still waiting for; none when waiting will not help. */
+export function getPortfolioPending(
+  data: Pick<PortfolioResponse, 'reason' | 'excluded'>,
+  weights: Readonly<Record<string, number>>,
+  awaiting: readonly string[]
+): string[] {
+  if (!data.reason) return []
+  const held = awaiting.filter((ticker) => (weights[ticker] ?? 0) > 0)
+  if (data.reason === 'no_common_dates') return held
+  const noData = data.excluded.filter((item) => item.reason === 'no_data').map((item) => item.ticker)
+  return held.filter((ticker) => noData.includes(ticker))
+}
+
+const PERIOD_NOUNS: Record<PortfolioFrequency, string> = {
+  daily: 'days',
+  weekly: 'weeks',
+  monthly: 'months',
+  quarterly: 'quarters',
+  yearly: 'years',
+}
+
+export function getPortfolioPeriodLabels(
+  frequency: PortfolioFrequency | null | undefined
+): { adverb: string; dates: string } {
+  if (!frequency) return { adverb: 'Periodically', dates: 'common dates' }
+  return {
+    adverb: frequency[0].toUpperCase() + frequency.slice(1),
+    dates: `common ${PERIOD_NOUNS[frequency]}`,
+  }
 }
 
 export function buildRiskContributionRows(
