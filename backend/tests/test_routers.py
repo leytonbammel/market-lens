@@ -131,3 +131,36 @@ def test_new_endpoints_with_no_data(client):
     assert get(client, "/correlations/diversification", tickers="NOPE", **RANGE) == {
         "avg_corr": None, "effective_bets": None, "n_assets": 0,
     }
+
+
+def test_lead_lag_is_cached_by_version_and_params(client, cache, monkeypatch):
+    versions = {"SPY": 1, "GLD": 1}
+    monkeypatch.setattr(correlations_router, "get_ticker_versions", lambda tickers: dict(versions))
+    first = get(client, "/correlations/leadlag", tickers="SPY,GLD", **RANGE)
+    assert list(cache.values()) == [first]
+    key = next(iter(cache))
+    cache[key] = {"pairs": [], "tested": 99}
+    assert get(client, "/correlations/leadlag", tickers="SPY,GLD", **RANGE)["tested"] == 99
+    get(client, "/correlations/leadlag", tickers="SPY,GLD", max_lag=5, **RANGE)
+    assert len(cache) == 2
+    versions["GLD"] = 2
+    assert get(client, "/correlations/leadlag", tickers="SPY,GLD", **RANGE) == first
+
+
+def test_lead_lag_with_missing_ticker_is_not_cached(client, cache):
+    get(client, "/correlations/leadlag", tickers="SPY,GLD,NOPE", **RANGE)
+    assert cache == {}
+
+
+def test_asset_series_is_serialised_off_the_event_loop(client, monkeypatch):
+    import asyncio
+    import services.correlation as service
+
+    class Response(service.JSONResponse):
+        def render(self, content):
+            with pytest.raises(RuntimeError):
+                asyncio.get_running_loop()
+            return super().render(content)
+
+    monkeypatch.setattr(service, "JSONResponse", Response)
+    assert list(get(client, "/assets/series", tickers="GLD", **RANGE)) == ["GLD"]

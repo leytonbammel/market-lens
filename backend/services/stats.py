@@ -194,6 +194,26 @@ def pair_chart(a: pd.Series, b: pd.Series, kind_a: str, kind_b: str) -> dict[str
     }
 
 
+def _overlap(x: np.ndarray, y: np.ndarray, lag: int) -> tuple[np.ndarray, np.ndarray]:
+    """x[t] and y[t+lag] wherever both are defined."""
+    size = max(len(x) - abs(lag), 0)
+    xs, ys = x[max(-lag, 0) :][:size], y[max(lag, 0) :][:size]
+    ok = ~(np.isnan(xs) | np.isnan(ys))
+    return xs[ok], ys[ok]
+
+
+def _robust_z(joint: pd.DataFrame, lag: int) -> float:
+    """|z| for zero lagged covariance, allowing for changing volatility.
+
+    1/sqrt(n) assumes constant variance and is too tight when both series share
+    volatile spells; here each product is weighed by its own size.
+    """
+    x, y = _overlap(joint["a"].to_numpy(), joint["b"].to_numpy(), lag)
+    products = (x - x.mean()) * (y - y.mean())
+    scale = math.sqrt((products**2).sum())
+    return abs(float(products.sum())) / scale if scale > 0 else 0.0
+
+
 def _lagged_correlations(
     joint: pd.DataFrame, lags: Iterable[int]
 ) -> tuple[int, dict[int, float | None]]:
@@ -203,20 +223,16 @@ def _lagged_correlations(
     true number of periods. Empty if there are too few observations.
     """
     x, y = joint["a"].to_numpy(), joint["b"].to_numpy()
-    size = len(x)
-    n = int((~(np.isnan(x) | np.isnan(y))).sum())
+    n = len(_overlap(x, y, 0)[0])
     if n < MIN_OBSERVATIONS:
         return n, {}
     out: dict[int, float | None] = {}
     for lag in lags:
-        overlap = max(size - abs(lag), 0)
-        xs = x[max(-lag, 0) :][:overlap]
-        ys = y[max(lag, 0) :][:overlap]
-        ok = ~(np.isnan(xs) | np.isnan(ys))
-        corr = _corr(xs[ok], ys[ok])
+        xs, ys = _overlap(x, y, lag)
+        corr = _corr(xs, ys)
         if corr is not None:
             # Biased estimator: shrink by overlap so noisy edge lags cannot dominate.
-            corr *= min(int(ok.sum()) / n, 1)
+            corr *= min(len(xs) / n, 1)
         out[lag] = corr
     return n, out
 
@@ -245,18 +261,19 @@ def lead_lag(prices: pd.DataFrame, tickers: list[str], max_lag: int) -> dict[str
     lags = [lag for size in range(1, max_lag + 1) for lag in (size, -size)]
     found = []
     for x, y in combinations(present, 2):
-        n, corrs = _lagged_correlations(
-            pair_changes(prices[x], prices[y], kind_of(x), kind_of(y)), lags
-        )
+        joint = pair_changes(prices[x], prices[y], kind_of(x), kind_of(y))
+        n, corrs = _lagged_correlations(joint, lags)
         defined = {lag: corr for lag, corr in corrs.items() if corr is not None}
         if defined:
             lag = max(defined, key=lambda k: abs(defined[k]))  # ties go to the shorter lag
             leader, follower = (x, y) if lag > 0 else (y, x)
-            found.append((abs(defined[lag]) * math.sqrt(n), leader, follower, lag, defined[lag], n))
+            strength, robust = abs(defined[lag]) * math.sqrt(n), _robust_z(joint, lag)
+            found.append((strength, robust, leader, follower, lag, defined[lag], n))
     if not found:
         return {"pairs": [], "tested": 0}
 
     # Two-sided 5%, Bonferroni-corrected for every pair, direction and lag tried.
+    # Both the white-noise bound and the volatility-robust statistic must pass.
     tests = len(found) * 2 * max_lag
     z = NormalDist().inv_cdf(1 - 0.05 / (2 * tests))
     found.sort(key=lambda row: -row[0])
@@ -268,9 +285,9 @@ def lead_lag(prices: pd.DataFrame, tickers: list[str], max_lag: int) -> dict[str
                 "lag": abs(lag),
                 "corr": _num(corr),
                 "n": n,
-                "significant": strength > z,
+                "significant": min(strength, robust) > z,
             }
-            for strength, leader, follower, lag, corr, n in found[:MAX_LEAD_LAG_ROWS]
+            for strength, robust, leader, follower, lag, corr, n in found[:MAX_LEAD_LAG_ROWS]
         ],
         "tested": len(found),
     }
@@ -505,7 +522,8 @@ def diversification(prices: pd.DataFrame, tickers: list[str], window: int) -> di
     as the matrix. Effective bets = exp(entropy of the eigenvalue shares).
     """
     priced = [t for t in tickers if kind_of(t) == "price"]
-    matrix = correlation_matrix(prices, priced, window)["matrix"]
+    out = correlation_matrix(prices, priced, window)
+    matrix, observations = out["matrix"], out["observations"]
     names = [t for t in matrix if matrix[t][t] is not None]
     result: dict[str, Any] = {"avg_corr": None, "effective_bets": None, "n_assets": len(names)}
     pairs = [matrix[x][y] for x, y in combinations(names, 2)]
@@ -513,7 +531,9 @@ def diversification(prices: pd.DataFrame, tickers: list[str], window: int) -> di
     if known:
         result["avg_corr"] = _num(float(np.mean(known)))
     # An unknown pair cannot be assumed uncorrelated: that would overstate the count.
-    if pairs and len(known) == len(pairs):
+    # With few observations per asset the eigenvalues are mostly sampling noise.
+    fewest = min((observations[x][y] for x, y in combinations(names, 2)), default=0)
+    if pairs and len(known) == len(pairs) and fewest >= 2 * len(names):
         values = np.linalg.eigvalsh([[matrix[x][y] for y in names] for x in names])
         # Pairwise samples can leave slightly negative eigenvalues.
         shares = values[values > _EPS]

@@ -10,6 +10,12 @@ from services.correlation import rolling_correlation_matrix
 router = APIRouter()
 
 
+def _version_key(tickers: list[str]) -> str:
+    """Changes whenever any of the tickers is re-ingested."""
+    versions = get_ticker_versions(tickers)
+    return "|".join(f"{t}@{versions.get(t, 0)}" for t in tickers)
+
+
 @router.get("/matrix")
 async def get_correlation_matrix(
     tickers: str = Query(..., description="Comma-separated list of tickers"),
@@ -18,10 +24,8 @@ async def get_correlation_matrix(
     window: int = Query(90, ge=10, le=365),
 ):
     ticker_list = parse_tickers(tickers)
-    versions = get_ticker_versions(ticker_list)
-    ver_part = "|".join(f"{t}@{versions.get(t, 0)}" for t in ticker_list)
     # v2: response shape changed, and it now follows the requested order.
-    cache_key = f"corr:v2:{ver_part}:{start}:{end}:{window}"
+    cache_key = f"corr:v2:{_version_key(ticker_list)}:{start}:{end}:{window}"
     cached = cache_get(cache_key)
     if cached is not None:
         return cached
@@ -39,7 +43,16 @@ async def get_lead_lag(
     end: date = Query(...),
     max_lag: int = Query(10, ge=1, le=60),
 ):
-    return await correlation.lead_lag(parse_tickers(tickers), start, end, max_lag)
+    ticker_list = parse_tickers(tickers)
+    cache_key = f"leadlag:v1:{_version_key(ticker_list)}:{start}:{end}:{max_lag}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    result, complete = await correlation.lead_lag(ticker_list, start, end, max_lag)
+    if complete:  # a missing ticker may still be loading
+        cache_set(cache_key, result, ttl=3600)
+    return result
 
 
 @router.get("/diversification")

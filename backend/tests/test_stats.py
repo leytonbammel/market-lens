@@ -265,6 +265,33 @@ def test_lead_lag_bonferroni_controls_false_positives():
     assert hits <= 6  # family-wise 5% of 40 runs is 2
 
 
+def shared_volatility(seed, n=750, assets=5):
+    """Independent shocks scaled by one common GARCH(1,1) volatility path."""
+    rng = np.random.default_rng(seed)
+    driver, shocks = rng.normal(size=n), rng.normal(size=(n, assets))
+    variance = np.ones(n)
+    for t in range(1, n):
+        variance[t] = 0.02 + variance[t - 1] * (0.15 * driver[t - 1] ** 2 + 0.83)
+    return 0.01 * np.sqrt(variance)[:, None] * shocks
+
+
+def test_lead_lag_is_not_fooled_by_shared_volatility():
+    names, days = list("ABCDE"), pd.bdate_range("2020-01-01", periods=750)
+    hits = 0
+    for seed in range(100):
+        frame = pd.DataFrame(100 * np.exp(np.cumsum(shared_volatility(seed), axis=0)), days, names)
+        hits += any(r["significant"] for r in stats.lead_lag(frame, names, 10)["pairs"])
+    assert hits <= 9  # nominal family-wise rate is 5 of 100
+
+
+def test_lead_lag_still_finds_a_real_lead_under_shared_volatility():
+    days, shocks = pd.bdate_range("2020-01-01", periods=750), shared_volatility(1)
+    follower = 0.5 * np.roll(shocks[:, 0], 2) + shocks[:, 1]
+    frame = pd.DataFrame({"L": levels(shocks[:, 0], days), "F": levels(follower, days)})
+    row = stats.lead_lag(frame, ["F", "L"], 10)["pairs"][0]
+    assert (row["leader"], row["lag"], row["significant"]) == ("L", 2, True)
+
+
 def test_lead_lag_is_sorted_and_capped_but_counts_every_pair():
     names = [f"T{i}" for i in range(8)]
     frame = pd.DataFrame({t: walk(DAYS, i) for i, t in enumerate(names)})
@@ -340,3 +367,12 @@ def test_diversification_does_not_assume_unknown_pairs_are_uncorrelated():
     frame = pd.DataFrame({"A": walk(DAYS[:150], 1), "B": walk(DAYS[200:], 2), "C": walk(DAYS, 3)})
     out = stats.diversification(frame, list("ABC"), 90)
     assert out["effective_bets"] is None and out["avg_corr"] is not None and out["n_assets"] == 3
+
+
+@pytest.mark.parametrize("window, known", [(11, False), (12, True)])
+def test_effective_bets_need_two_observations_per_asset(window, known):
+    names = list("ABCDEF")
+    frame = pd.DataFrame({t: walk(DAYS, i) for i, t in enumerate(names)})
+    out = stats.diversification(frame, names, window)
+    assert (out["effective_bets"] is not None) is known
+    assert out["avg_corr"] is not None and out["n_assets"] == 6

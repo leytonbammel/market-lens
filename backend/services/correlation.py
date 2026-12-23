@@ -4,6 +4,7 @@ from datetime import date
 from typing import Any
 
 import pandas as pd
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from db.timescale import AsyncSessionLocal
@@ -46,14 +47,19 @@ async def asset_stats(tickers: list[str], start: date, end: date) -> list[dict[s
     return await asyncio.to_thread(stats.asset_stats, prices, tickers)
 
 
-async def asset_series(tickers: list[str], start: date, end: date) -> dict[str, Any]:
+async def asset_series(tickers: list[str], start: date, end: date) -> JSONResponse:
     prices = await _load_prices(tickers, start, end)
-    return await asyncio.to_thread(stats.asset_series, prices, tickers)
+    # The payload is large, so it is serialised in the worker thread as well.
+    return await asyncio.to_thread(lambda: JSONResponse(stats.asset_series(prices, tickers)))
 
 
-async def lead_lag(tickers: list[str], start: date, end: date, max_lag: int) -> dict[str, Any]:
+async def lead_lag(
+    tickers: list[str], start: date, end: date, max_lag: int
+) -> tuple[dict[str, Any], bool]:
+    """The scan, and whether every ticker had data (so it is safe to cache)."""
     prices = await _load_prices(tickers, start, end)
-    return await asyncio.to_thread(stats.lead_lag, prices, tickers, max_lag)
+    complete = all(t in prices.columns for t in tickers)
+    return await asyncio.to_thread(stats.lead_lag, prices, tickers, max_lag), complete
 
 
 async def diversification(
