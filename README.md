@@ -155,7 +155,7 @@ cd frontend
 npm ci
 npm test        # Run Vitest unit tests once
 npm run build   # Type-check and build production bundle
-npm run test:e2e # Run Playwright browser smoke tests against vite preview (mocked /api)
+npm run test:e2e # Run Playwright browser tests against vite preview and the dev server (mocked /api)
 npm run dev     # Start local Vite dev server
 ```
 

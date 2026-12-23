@@ -2,7 +2,7 @@
 
 ## Status
 Branch `improvements` (local, never pushed, not merged). Tasks 1-17 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23: 356 backend tests, 182 frontend tests, 9 Playwright E2E tests, build.
+Verified 2026-12-23: 360 backend tests, 186 frontend tests, 14 Playwright E2E tests, build.
 
 - [x] Task 1 statistics
 - [x] Task 2 ingestion/backend
@@ -57,6 +57,6 @@ Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 - [x] Exploratory QA: faster all-pairs statistics, search, outages, false "no data" messages while loading
 
 - [x] Task 16 review fixes
-- [x] Task 17 small UX items
+- [x] Task 17 small UX items, with review fixes
 - [ ] Task 18 first-load speed
 - [ ] Task 19 portfolio benchmark and presets
