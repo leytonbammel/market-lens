@@ -7,6 +7,12 @@ import pandas as pd
 import pytest
 from celery.schedules import crontab
 from fastapi.testclient import TestClient
+from yfinance.exceptions import (
+    YFDataException,
+    YFPricesMissingError,
+    YFRateLimitError,
+    YFTzMissingError,
+)
 
 import main as main_mod
 import services.correlation as correlation_mod
@@ -99,6 +105,7 @@ def test_celery_beat_schedule_is_once_daily():
     assert isinstance(entry["schedule"], crontab)
     assert len(entry["schedule"].hour) == 1
     assert len(entry["schedule"].minute) == 1
+    assert celery_app_mod.celery_app.conf.broker_transport_options["visibility_timeout"] >= 86400
 
 
 def test_refresh_all_tickers_refetches_full_range_staggered_and_routes_fred(monkeypatch, caplog):
@@ -136,41 +143,88 @@ def test_refresh_all_tickers_refetches_full_range_staggered_and_routes_fred(monk
         "tickers": ["BTC-USD", "FRED:DGS10", "SPY"],
     }
     assert dispatched == [
-        ("ingest_ticker", ("BTC-USD", "2020-01-01", today_iso), {"expect_data": True}, 0),
+        ("ingest_ticker", ("BTC-USD", "2020-01-01", today_iso), {}, 0),
         ("ingest_fred", ("FRED:DGS10", "2019-06-01", today_iso), {}, 15),
-        ("ingest_ticker", ("SPY", "2021-03-15", today_iso), {"expect_data": True}, 30),
+        ("ingest_ticker", ("SPY", "2021-03-15", today_iso), {}, 30),
     ]
     assert secret not in caplog.text
 
 
-# --- Yahoo Finance empty-response retry ---
+# --- Yahoo Finance source-level error classification & timezone preservation ---
 
 
-def test_ingest_ticker_retries_empty_response_when_expect_data(monkeypatch):
-    monkeypatch.setattr(data_fetch_mod, "fetch_prices", lambda t, s, e: pd.DataFrame())
-    retry_calls = []
+@pytest.mark.parametrize(
+    "exc",
+    [
+        YFTzMissingError("UNKNOWNXYZ"),
+        YFPricesMissingError("SPY", " (1d 2025-01-01 -> 2025-01-02)"),
+    ],
+)
+def test_fetch_prices_maps_missing_ticker_or_prices_to_no_data_without_retry(monkeypatch, exc):
+    class FakeTicker:
+        def __init__(self, ticker):
+            pass
 
-    def fake_retry(self, exc=None, countdown=None):
-        retry_calls.append((str(exc), countdown))
-        raise RuntimeError("retry_triggered")
+        def history(self, start=None, end=None, auto_adjust=True):
+            raise exc
+
+    monkeypatch.setattr(data_fetch_mod.yf, "Ticker", FakeTicker)
+
+    retry_called = False
+
+    def fake_retry(self, *args, **kwargs):
+        nonlocal retry_called
+        retry_called = True
+        raise RuntimeError("retried")
 
     monkeypatch.setattr(tasks_mod.ingest_ticker, "retry", fake_retry.__get__(tasks_mod.ingest_ticker))
 
-    with pytest.raises(RuntimeError, match="retry_triggered"):
-        tasks_mod.ingest_ticker.run("SPY", "2020-01-01", "2025-01-10", expect_data=True)
-
-    assert len(retry_calls) == 1
-    assert "SPY" in retry_calls[0][0]
-    assert retry_calls[0][1] == 60
+    out = tasks_mod.ingest_ticker.run("UNKNOWNXYZ", "2020-01-01", "2025-01-10")
+    assert out == {"status": "no_data", "ticker": "UNKNOWNXYZ"}
+    assert not retry_called
 
 
-def test_ingest_ticker_retries_empty_response_when_stored_rows_exist(monkeypatch):
-    monkeypatch.setattr(data_fetch_mod, "fetch_prices", lambda t, s, e: pd.DataFrame())
-    monkeypatch.setattr(tasks_mod, "_ticker_has_stored_rows", lambda t: True)
+def test_fetch_prices_maps_v7_quote_fallback_401_to_no_data_without_retry(monkeypatch):
+    class FakeHttpError(Exception):
+        def __init__(self, status_code, url):
+            self.response = SimpleNamespace(status_code=status_code, url=url)
+
+    class FakeTicker:
+        def __init__(self, ticker):
+            pass
+
+        def history(self, start=None, end=None, auto_adjust=True):
+            raise FakeHttpError(
+                401, "https://query1.finance.yahoo.com/v7/finance/quote?symbols=UNKNOWNXYZ"
+            )
+
+    monkeypatch.setattr(data_fetch_mod.yf, "Ticker", FakeTicker)
+    assert data_fetch_mod.fetch_prices("UNKNOWNXYZ", date(2024, 1, 1), date(2024, 1, 10)).empty
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        YFRateLimitError(),
+        YFDataException("*** YAHOO! FINANCE IS CURRENTLY DOWN! ***"),
+        YFPricesMissingError("SPY", " (Yahoo status_code = 503)"),
+        ConnectionError("connection reset by peer"),
+    ],
+)
+def test_fetch_prices_propagates_rate_limit_and_network_errors_to_retry(monkeypatch, exc):
+    class FakeTicker:
+        def __init__(self, ticker):
+            pass
+
+        def history(self, start=None, end=None, auto_adjust=True):
+            raise exc
+
+    monkeypatch.setattr(data_fetch_mod.yf, "Ticker", FakeTicker)
+
     retry_calls = []
 
     def fake_retry(self, exc=None, countdown=None):
-        retry_calls.append((str(exc), countdown))
+        retry_calls.append((type(exc), countdown))
         raise RuntimeError("retry_triggered")
 
     monkeypatch.setattr(tasks_mod.ingest_ticker, "retry", fake_retry.__get__(tasks_mod.ingest_ticker))
@@ -178,12 +232,54 @@ def test_ingest_ticker_retries_empty_response_when_stored_rows_exist(monkeypatch
     with pytest.raises(RuntimeError, match="retry_triggered"):
         tasks_mod.ingest_ticker.run("SPY", "2020-01-01", "2025-01-10")
 
-    assert len(retry_calls) == 1
+    assert retry_calls == [(type(exc), 30)]
 
 
-def test_ingest_ticker_returns_no_data_for_new_ticker_without_stored_rows(monkeypatch):
-    monkeypatch.setattr(data_fetch_mod, "fetch_prices", lambda t, s, e: pd.DataFrame())
-    monkeypatch.setattr(tasks_mod, "_ticker_has_stored_rows", lambda t: False)
+@pytest.mark.parametrize(
+    "tz_name, raw_dates, expected_dates",
+    [
+        (
+            "America/New_York",
+            ["2024-03-08 00:00:00", "2024-03-11 00:00:00"],  # spans US DST change
+            ["2024-03-08", "2024-03-11"],
+        ),
+        (
+            "Asia/Tokyo",
+            ["2024-06-03 00:00:00", "2024-06-04 00:00:00"],  # +09:00 must not shift to prior UTC day
+            ["2024-06-03", "2024-06-04"],
+        ),
+        (
+            "UTC",
+            ["2024-06-03 00:00:00", "2024-06-04 00:00:00"],
+            ["2024-06-03", "2024-06-04"],
+        ),
+    ],
+)
+def test_fetch_prices_preserves_exchange_calendar_date_at_midnight_utc(
+    monkeypatch, tz_name, raw_dates, expected_dates
+):
+    idx = pd.DatetimeIndex([pd.Timestamp(d, tz=tz_name) for d in raw_dates], name="Date")
 
-    out = tasks_mod.ingest_ticker.run("UNKNOWNXYZ", "2020-01-01", "2025-01-10")
-    assert out == {"status": "no_data", "ticker": "UNKNOWNXYZ"}
+    class FakeTicker:
+        def __init__(self, ticker):
+            pass
+
+        def history(self, start=None, end=None, auto_adjust=True):
+            return pd.DataFrame(
+                {
+                    "Open": [100.0, 101.0],
+                    "High": [102.0, 103.0],
+                    "Low": [99.0, 100.0],
+                    "Close": [101.5, 102.5],
+                    "Volume": [1000, 2000],
+                    "Dividends": [0.0, 0.0],
+                    "Stock Splits": [0.0, 0.0],
+                },
+                index=idx,
+            )
+
+    monkeypatch.setattr(data_fetch_mod.yf, "Ticker", FakeTicker)
+
+    df = data_fetch_mod.fetch_prices("TEST", date(2024, 1, 1), date(2024, 12, 31))
+    assert list(df.columns) == ["ticker", "ts", "close", "volume"]
+    assert [ts.isoformat() for ts in df["ts"]] == [f"{d}T00:00:00+00:00" for d in expected_dates]

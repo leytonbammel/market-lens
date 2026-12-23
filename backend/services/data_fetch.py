@@ -6,10 +6,14 @@ from datetime import date, timedelta
 import httpx
 import pandas as pd
 import yfinance as yf
+from yfinance.exceptions import YFPricesMissingError, YFTickerMissingError
 
 # Suppress httpx/httpcore INFO logs so FRED request URLs (containing api_key) are never logged.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+# Let yfinance propagate rate-limit and network exceptions instead of swallowing them into empty frames.
+yf.config.debug.hide_exceptions = False
 
 FRED_BASE_URL = "https://api.stlouisfed.org/fred/series/observations"
 
@@ -31,25 +35,66 @@ def sanitize_error_detail(message: str) -> str:
     return cleaned
 
 
-def fetch_prices(ticker: str, start: date, end: date) -> pd.DataFrame:
-    # yfinance `end` is exclusive; add 1 day so the requested end date is included.
-    df = yf.download(
-        ticker,
-        start=start,
-        end=end + timedelta(days=1),
-        auto_adjust=True,
-        progress=False,
-    )
-    if df.empty:
-        return pd.DataFrame(columns=["ticker", "ts", "close", "volume"])
+def _empty_price_df() -> pd.DataFrame:
+    return pd.DataFrame(columns=["ticker", "ts", "close", "volume"])
 
-    # Newer yfinance returns MultiIndex columns even for single ticker
+
+def _normalize_exchange_dates(series: pd.Series) -> pd.Series:
+    """Keep the exchange calendar date at midnight UTC without shifting across timezones."""
+    ts = pd.to_datetime(series)
+    if getattr(ts.dt, "tz", None) is not None:
+        ts = ts.dt.tz_localize(None)
+    return ts.dt.normalize().dt.tz_localize("UTC")
+
+
+def fetch_prices(ticker: str, start: date, end: date) -> pd.DataFrame:
+    # Ensure yfinance raises provider/network errors rather than silently returning empty frames.
+    yf.config.debug.hide_exceptions = False
+
+    # yfinance `end` is exclusive; add 1 day so the requested end date is included.
+    try:
+        df = yf.Ticker(ticker).history(
+            start=start,
+            end=end + timedelta(days=1),
+            auto_adjust=True,
+        )
+    except YFTickerMissingError as exc:
+        # Unknown/delisted tickers or ranges with no price data map to no_data (no retry).
+        # Propagate if Yahoo reported a 5xx status code inside a missing-prices payload.
+        if isinstance(exc, YFPricesMissingError) and "Yahoo status_code = 5" in (
+            exc.debug_info or ""
+        ):
+            raise
+        return _empty_price_df()
+    except Exception as exc:
+        # When /v8/finance/chart reports an unknown/delisted symbol, yfinance falls back to
+        # /v7/finance/quote (up to twice per process), which raises HTTPError 401/404 with
+        # hide_exceptions=False. Treat only that fallback failure as missing ticker (no_data);
+        # let all rate-limit, 5xx, and network errors propagate for retry.
+        resp = getattr(exc, "response", None)
+        status_code = getattr(resp, "status_code", None)
+        url = str(getattr(resp, "url", ""))
+        if status_code in (401, 404) and "/v7/finance/quote" in url:
+            return _empty_price_df()
+        raise
+
+    if df.empty:
+        return _empty_price_df()
+
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.droplevel(1)
 
+    if isinstance(df.index, pd.DatetimeIndex):
+        idx = df.index
+        if idx.tz is not None:
+            # Strip exchange timezone without converting to UTC so the exchange date never shifts.
+            idx = idx.tz_localize(None)
+        df = df.copy()
+        df.index = idx.normalize().tz_localize("UTC")
+        df.index.name = "Date"
+
     df = df.reset_index()
 
-    # Column names vary by yfinance version
     date_col = "Date" if "Date" in df.columns else df.columns[0]
     close_col = "Close" if "Close" in df.columns else "Adj Close"
     vol_col = "Volume" if "Volume" in df.columns else None
@@ -60,12 +105,14 @@ def fetch_prices(ticker: str, start: date, end: date) -> pd.DataFrame:
     else:
         df["volume"] = 0
 
+    df["ts"] = _normalize_exchange_dates(df["ts"])
     df["ticker"] = ticker
     df = df[["ticker", "ts", "close", "volume"]].copy()
 
     df["close"] = pd.to_numeric(df["close"], errors="coerce").ffill(limit=5)
     df["volume"] = pd.to_numeric(df["volume"], errors="coerce").fillna(0).astype(int)
     df = df.dropna(subset=["close"])
+    df = df.drop_duplicates(subset=["ts"], keep="last")
 
     return df
 

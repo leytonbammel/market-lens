@@ -20,6 +20,7 @@ celery_app.conf.update(
     task_track_started=True,
     redis_socket_timeout=5,
     redis_socket_connect_timeout=5,
+    broker_transport_options={"visibility_timeout": 86400},
     beat_schedule={
         "daily-refresh-stored-tickers": {
             "task": "refresh_all_tickers",

@@ -38,19 +38,6 @@ def _upsert_rows(rows: list[dict]) -> None:
         conn.close()
 
 
-def _ticker_has_stored_rows(ticker: str) -> bool:
-    """Return True if price_data already has at least one row for ticker."""
-    import psycopg2
-
-    conn = psycopg2.connect(DATABASE_URL_SYNC)
-    try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT 1 FROM price_data WHERE ticker = %s LIMIT 1", (ticker,))
-            return cur.fetchone() is not None
-    finally:
-        conn.close()
-
-
 def _get_stored_ticker_ranges() -> list[tuple[str, date, date]]:
     """Return (ticker, first_date, last_date) for every ticker stored in price_data."""
     import psycopg2
@@ -73,7 +60,7 @@ def _get_stored_ticker_ranges() -> list[tuple[str, date, date]]:
 
 
 @celery_app.task(name="ingest_ticker", bind=True, max_retries=3)
-def ingest_ticker(self, ticker: str, start: str, end: str, expect_data: bool = False):
+def ingest_ticker(self, ticker: str, start: str, end: str):
     from services.data_fetch import fetch_prices
 
     start_date = date.fromisoformat(start)
@@ -85,22 +72,6 @@ def ingest_ticker(self, ticker: str, start: str, end: str, expect_data: bool = F
         raise self.retry(exc=exc, countdown=30)
 
     if df.empty:
-        # yf.download swallows rate-limit/network errors and returns an empty DataFrame.
-        # If this ticker is known to have stored rows (or this is a scheduled refresh),
-        # retry rather than misreporting a transient provider failure as no_data.
-        has_existing = expect_data
-        if not has_existing:
-            try:
-                has_existing = _ticker_has_stored_rows(ticker)
-            except Exception:
-                has_existing = False
-        if has_existing:
-            raise self.retry(
-                exc=RuntimeError(
-                    f"Empty response from Yahoo Finance for {ticker}; retrying transient/rate-limit failure"
-                ),
-                countdown=60,
-            )
         return {"status": "no_data", "ticker": ticker}
 
     rows = [
@@ -180,7 +151,6 @@ def refresh_all_tickers():
         else:
             ingest_ticker.apply_async(
                 args=(ticker, start_str, end_str),
-                kwargs={"expect_data": True},
                 countdown=countdown,
             )
         scheduled.append(ticker)

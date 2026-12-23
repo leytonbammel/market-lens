@@ -1,3 +1,5 @@
+name: market-lens-prod
+
 services:
   db:
     image: timescale/timescaledb:latest-pg16

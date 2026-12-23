@@ -197,22 +197,34 @@ def test_ingest_fred_retries_on_5xx_and_bumps_version_on_ok(monkeypatch):
 def test_fetch_prices_adds_one_day_to_end(monkeypatch):
     captured = {}
 
-    def fake_download(ticker, start=None, end=None, auto_adjust=True, progress=False):
-        captured["ticker"] = ticker
-        captured["start"] = start
-        captured["end"] = end
-        return pd.DataFrame(
-            {"Close": [100.0], "Volume": [1000]},
-            index=pd.DatetimeIndex([pd.Timestamp("2024-01-10")], name="Date"),
-        )
+    class FakeTicker:
+        def __init__(self, ticker):
+            captured["ticker"] = ticker
 
-    monkeypatch.setattr(data_fetch_mod.yf, "download", fake_download)
+        def history(self, start=None, end=None, auto_adjust=True):
+            captured["start"] = start
+            captured["end"] = end
+            captured["auto_adjust"] = auto_adjust
+            captured["hide_exceptions"] = data_fetch_mod.yf.config.debug.hide_exceptions
+            return pd.DataFrame(
+                {"Close": [100.0], "Volume": [1000]},
+                index=pd.DatetimeIndex(
+                    [pd.Timestamp("2024-01-10 00:00:00", tz="America/New_York")],
+                    name="Date",
+                ),
+            )
+
+    monkeypatch.setattr(data_fetch_mod.yf, "Ticker", FakeTicker)
 
     end = date(2024, 1, 10)
     df = data_fetch_mod.fetch_prices("SPY", date(2024, 1, 1), end)
+    assert captured["ticker"] == "SPY"
     assert captured["start"] == date(2024, 1, 1)
     assert captured["end"] == end + timedelta(days=1)
+    assert captured["auto_adjust"] is True
+    assert captured["hide_exceptions"] is False
     assert len(df) == 1
+    assert df["ts"].iloc[0] == pd.Timestamp("2024-01-10 00:00:00", tz="UTC")
 
 
 def test_ingest_ticker_bumps_version_after_upsert(monkeypatch):
@@ -368,6 +380,10 @@ def test_init_db_runs_create_hypertable_in_separate_transaction(monkeypatch):
             tx_log.append(("create_all", self.tx_id))
 
         async def execute(self, stmt):
+            sql = str(stmt)
+            if "pg_advisory_xact_lock" in sql:
+                tx_log.append(("advisory_lock", self.tx_id))
+                return
             tx_log.append(("create_hypertable", self.tx_id))
             raise RuntimeError("TimescaleDB extension not installed")
 
@@ -393,9 +409,11 @@ def test_init_db_runs_create_hypertable_in_separate_transaction(monkeypatch):
     asyncio.run(timescale_mod.init_db())
     assert tx_log == [
         ("begin", 1),
+        ("advisory_lock", 1),
         ("create_all", 1),
         ("commit", 1),
         ("begin", 2),
+        ("advisory_lock", 2),
         ("create_hypertable", 2),
         ("rollback", 2),
     ]

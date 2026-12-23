@@ -55,6 +55,8 @@ docker compose -f docker-compose.prod.yml up -d --build
 
 By default nginx listens on port `80` (override with `FRONTEND_PORT=8080`). Set `CORS_ORIGINS` in `.env` to your public origin if calling the API directly from another origin.
 
+> **Note**: `docker-compose.prod.yml` uses its own Compose project name (`market-lens-prod`) and isolated `pgdata` volume, so it starts with an empty database. Load assets from the UI or seed synthetic demo data with `docker compose -f docker-compose.prod.yml exec backend python seed_demo.py`.
+
 ### 3. Load data (live or synthetic demo)
 
 - **Live data**: Open [localhost:5173](http://localhost:5173) and choose a preset (or search for tickers / `FRED:` series). Ingestion runs asynchronously via Celery and updates the UI as jobs complete.
