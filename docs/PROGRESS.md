@@ -1,8 +1,8 @@
 # Progress
 
 ## Status
-Branch `improvements` (local, never pushed, not merged). Tasks 1-13 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23: 320 backend tests, 149 frontend tests, build; live `mlverify` stack fresh-skip/force-retry/30-day refresh checks.
+Branch `improvements` (local, never pushed, not merged). Tasks 1-15 of `docs/ROADMAP.md` are done.
+Verified 2026-12-23: 336 backend tests, 158 frontend tests, 2 Playwright E2E smoke tests (1440px & 390px), build.
 
 - [x] Task 1 statistics
 - [x] Task 2 ingestion/backend
@@ -51,4 +51,4 @@ Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 - [x] Task 13 fresh-data skip
 - [x] Task 14 rate-kind CSV imports
 
-- [ ] Task 15 brief, header, smoke tests
+- [x] Task 15 brief, header, smoke tests

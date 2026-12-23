@@ -8,6 +8,7 @@ import CommandPalette from '../components/CommandPalette.tsx'
 import CorrelationHeatmap from '../components/CorrelationHeatmap.tsx'
 import DateRangePicker from '../components/DateRangePicker.tsx'
 import EmptyState from '../components/EmptyState.tsx'
+import HeaderMoreMenu from '../components/HeaderMoreMenu.tsx'
 import ImportCsvDialog from '../components/ImportCsvDialog.tsx'
 import InsightsCard from '../components/InsightsCard.tsx'
 import LeadLagScannerCard from '../components/LeadLagScannerCard.tsx'
@@ -19,9 +20,9 @@ import PortfolioView from '../components/PortfolioView.tsx'
 import PresetsMenu from '../components/PresetsMenu.tsx'
 import RollingPairCard from '../components/RollingPairCard.tsx'
 import ShortcutsHelpModal from '../components/ShortcutsHelpModal.tsx'
+import SummaryCard from '../components/SummaryCard.tsx'
 import TickerChips from '../components/TickerChips.tsx'
 import ViewTabs from '../components/ViewTabs.tsx'
-import WatchlistsMenu from '../components/WatchlistsMenu.tsx'
 import WindowSelector from '../components/WindowSelector.tsx'
 import { useIngestion } from '../hooks/useIngestion.ts'
 import { useResolvedTheme } from '../hooks/useTheme.ts'
@@ -213,17 +214,20 @@ export default function Dashboard() {
         )
       }
       return (
-        <div className="overview-grid">
-          <div className="heatmap-column">
-            <CorrelationHeatmap
-              isAnyLoading={isAnyLoading}
-              statuses={statuses}
-              onRetryTicker={retryTicker}
-            />
-          </div>
-          <div className="overview-side-column">
-            <InsightsCard />
-            <PerformanceCard />
+        <div className="workspace-stack">
+          <SummaryCard />
+          <div className="overview-grid">
+            <div className="heatmap-column">
+              <CorrelationHeatmap
+                isAnyLoading={isAnyLoading}
+                statuses={statuses}
+                onRetryTicker={retryTicker}
+              />
+            </div>
+            <div className="overview-side-column">
+              <InsightsCard />
+              <PerformanceCard />
+            </div>
           </div>
         </div>
       )
@@ -340,42 +344,15 @@ export default function Dashboard() {
 
           <div className="header-actions">
             <PresetsMenu />
-            <WatchlistsMenu />
-            <button type="button" className="btn" onClick={openImport} aria-haspopup="dialog">
-              Import CSV
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => void handleCopyLink()}
-              aria-label="Copy shareable link to current view"
-            >
-              {copyFeedback === 'copied'
-                ? 'Copied'
-                : copyFeedback === 'error'
-                  ? 'Copy failed'
-                  : 'Copy link'}
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={toggleTheme}
-              aria-label={`Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} theme`}
-              aria-pressed={resolvedTheme === 'light'}
-            >
-              {resolvedTheme === 'dark' ? 'Light' : 'Dark'}
-            </button>
-            <button
-              type="button"
-              className="btn btn-icon mono"
-              onClick={() => setShortcutsOpen(true)}
-              aria-label="Keyboard shortcuts help"
-              aria-haspopup="dialog"
-              aria-expanded={shortcutsOpen}
-              title="Keyboard shortcuts (?)"
-            >
-              ?
-            </button>
+            <HeaderMoreMenu
+              resolvedTheme={resolvedTheme}
+              copyFeedback={copyFeedback}
+              shortcutsOpen={shortcutsOpen}
+              onToggleTheme={toggleTheme}
+              onCopyLink={() => void handleCopyLink()}
+              onOpenShortcuts={() => setShortcutsOpen(true)}
+              onImportCsv={openImport}
+            />
           </div>
         </div>
       </header>

@@ -6,7 +6,7 @@ Cross-market trend and correlation analysis for stocks, ETFs, crypto, commoditie
 
 ## Features
 
-- **Focused Tabbed Views**: Sticky tab bar splits the workspace into five dedicated views — **Overview** (correlation heatmap with stress/calm regime toggle, insights, performance), **Pair** (series, rolling correlation & beta, scatter, CCF, cointegration, with inline pair switcher), **Scanner** (lead/lag scanner), **Stats** (sortable asset summary table), and **Portfolio** (custom-weighted portfolio simulation and variance risk contributions). Selecting a pair anywhere switches straight to **Pair**; inactive views stay unmounted and do not fetch.
+- **Focused Tabbed Views**: Sticky tab bar splits the workspace into five dedicated views — **Overview** (plain-English Summary card with clickable pairs, correlation heatmap with stress/calm regime toggle, insights, performance), **Pair** (series, rolling correlation & beta, scatter, CCF, cointegration, with inline pair switcher), **Scanner** (lead/lag scanner), **Stats** (sortable asset summary table), and **Portfolio** (custom-weighted portfolio simulation and variance risk contributions). Selecting a pair anywhere switches straight to **Pair**; inactive views stay unmounted and do not fetch.
 - **Correlation Heatmap**: Rolling Pearson correlation matrix across up to 25 assets with hierarchical clustering toggle, correlation vs. Δ-prior-window view, **All / Stress / Calm / Stress−Calm** benchmark regime split (showing the benchmark's adverse move direction, threshold, per-pair observations, the dates its data covers, exclusions, and selection-bias method note; the benchmark is loaded on demand, and regime and benchmark are kept in the link), keyboard navigation, CSV export, and PNG export.
 - **Pair Analytics**: Click any matrix cell, insight highlight, or scanner row to inspect:
   - **Normalized Price / Rate Overlay** (rebased to 100 for price series; raw levels for yield/spread rate series).
@@ -148,13 +148,14 @@ python3 -m venv .venv
 .venv/bin/python -m pytest backend/tests -q
 ```
 
-### Frontend (React 18 + TypeScript + Vite 5 + Vitest)
+### Frontend (React 18 + TypeScript + Vite 5 + Vitest + Playwright)
 
 ```bash
 cd frontend
 npm ci
 npm test        # Run Vitest unit tests once
 npm run build   # Type-check and build production bundle
+npm run test:e2e # Run Playwright browser smoke tests against vite preview (mocked /api)
 npm run dev     # Start local Vite dev server
 ```
 

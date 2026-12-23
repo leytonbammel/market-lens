@@ -198,7 +198,8 @@ button {
   align-items: center;
   gap: 6px;
   margin-left: auto;
-  flex-wrap: wrap;
+  flex-shrink: 0;
+  flex-wrap: nowrap;
 }
 
 /* ── Shared Control Primitives ───────────────────────────────────────── */
@@ -525,6 +526,119 @@ button {
   font-size: 11px;
   color: var(--text-muted);
   line-height: 1.4;
+}
+
+.more-menu-popover {
+  padding: var(--space-1);
+}
+
+.more-menu-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.more-menu-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 7px var(--space-2);
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-align: left;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.more-menu-btn:hover {
+  background-color: var(--bg-raised);
+  border-color: var(--border);
+}
+
+.more-menu-hint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.more-menu-disclosure-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.more-menu-watchlists {
+  margin-top: var(--space-1);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--border);
+}
+
+/* ── Overview Summary Card ───────────────────────────────────────────── */
+
+.summary-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+
+.summary-item {
+  position: relative;
+  padding-left: 14px;
+}
+
+.summary-item::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.62em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background-color: var(--chart-axis);
+}
+
+.summary-pair-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  margin: 0 1px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background-color: var(--bg-raised);
+  color: var(--accent);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.35;
+  vertical-align: baseline;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.summary-pair-btn:hover {
+  border-color: var(--accent);
+  background-color: var(--bg-page);
+}
+
+.summary-ticker {
+  font-weight: 600;
+  font-size: var(--text-xs);
+}
+
+.summary-value {
+  font-weight: 600;
+  font-size: var(--text-xs);
+}
+
+.summary-value-neutral {
+  color: var(--text-primary);
 }
 
 /* ── Chips Row ───────────────────────────────────────────────────────── */
