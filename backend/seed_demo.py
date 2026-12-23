@@ -1,6 +1,10 @@
-"""Seed deterministic SYNTHETIC demo market data into price_data."""
+"""Seed deterministic SYNTHETIC demo market data into price_data.
+
+Note: The API must have started at least once so the `price_data` table exists.
+"""
 from __future__ import annotations
 
+import argparse
 import sys
 from datetime import date
 from pathlib import Path
@@ -117,11 +121,39 @@ def generate_demo_rows(end_date: date | None = None, seed: int = 42) -> list[dic
     return rows
 
 
-def seed_demo(end_date: date | None = None, seed: int = 42) -> int:
+def _existing_demo_tickers(tickers: list[str]) -> list[str]:
+    """Return demo tickers that already have rows in price_data."""
+    import psycopg2
+    from workers.tasks import DATABASE_URL_SYNC
+
+    conn = psycopg2.connect(DATABASE_URL_SYNC)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT DISTINCT ticker FROM price_data WHERE ticker = ANY(%s)",
+                (tickers,),
+            )
+            return sorted(row[0] for row in cur.fetchall())
+    finally:
+        conn.close()
+
+
+def seed_demo(end_date: date | None = None, seed: int = 42, force: bool = False) -> int:
     from services.cache import bump_ticker_version
     from workers.tasks import _upsert_rows
 
+    if not force:
+        existing = _existing_demo_tickers(DEMO_TICKERS)
+        if existing:
+            print(
+                "Refusing to seed SYNTHETIC demo data: rows already exist for "
+                f"{', '.join(existing)}. Re-run with --force to overwrite.",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+
     print("WARNING: Seeding SYNTHETIC demo data (not real market prices).")
+    print("Note: The API must have started once so the price_data table exists.")
     rows = generate_demo_rows(end_date=end_date, seed=seed)
     _upsert_rows(rows)
     for ticker in DEMO_TICKERS:
@@ -133,5 +165,22 @@ def seed_demo(end_date: date | None = None, seed: int = 42) -> int:
     return len(rows)
 
 
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Seed deterministic SYNTHETIC demo market data into price_data. "
+            "Requires the API to have started once so the price_data table exists."
+        )
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite existing rows for demo tickers.",
+    )
+    args = parser.parse_args(argv)
+    seed_demo(force=args.force)
+    return 0
+
+
 if __name__ == "__main__":
-    seed_demo()
+    raise SystemExit(main())

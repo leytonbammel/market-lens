@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 from datetime import date, timedelta
@@ -5,6 +6,10 @@ from datetime import date, timedelta
 import httpx
 import pandas as pd
 import yfinance as yf
+
+# Suppress httpx/httpcore INFO logs so FRED request URLs (containing api_key) are never logged.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 FRED_BASE_URL = "https://api.stlouisfed.org/fred/series/observations"
 

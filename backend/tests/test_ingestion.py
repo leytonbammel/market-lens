@@ -1,4 +1,6 @@
 import asyncio
+import inspect
+import logging
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from types import SimpleNamespace
@@ -11,9 +13,11 @@ from fastapi.testclient import TestClient
 import db.timescale as timescale_mod
 import routers.assets as assets_router
 import routers.correlations as correlations_router
+import routers.macro as macro_router
 import seed_demo as seed_demo_mod
 import services.cache as cache_mod
 import services.data_fetch as data_fetch_mod
+import workers.celery_app as celery_app_mod
 import workers.tasks as tasks_mod
 from conftest import walk
 from main import app
@@ -411,6 +415,7 @@ def test_seed_demo_is_deterministic_and_prints_synthetic(monkeypatch, capsys):
     assert all(r["ts"].tzinfo is not None for r in rows_a)
 
     upserted = []
+    monkeypatch.setattr(seed_demo_mod, "_existing_demo_tickers", lambda tickers: [])
     monkeypatch.setattr(tasks_mod, "_upsert_rows", lambda rows: upserted.extend(rows))
     monkeypatch.setattr(cache_mod, "bump_ticker_version", lambda t: 1)
 
@@ -418,3 +423,108 @@ def test_seed_demo_is_deterministic_and_prints_synthetic(monkeypatch, capsys):
     captured = capsys.readouterr().out
     assert "SYNTHETIC" in captured
     assert count == len(upserted) == len(rows_a)
+
+
+def test_seed_demo_refuses_when_rows_exist_unless_forced(monkeypatch, capsys):
+    upserted = []
+    monkeypatch.setattr(seed_demo_mod, "_existing_demo_tickers", lambda tickers: ["GLD", "SPY"])
+    monkeypatch.setattr(tasks_mod, "_upsert_rows", lambda rows: upserted.extend(rows))
+    monkeypatch.setattr(cache_mod, "bump_ticker_version", lambda t: 1)
+
+    with pytest.raises(SystemExit) as exc_info:
+        seed_demo_mod.seed_demo(end_date=date(2025, 1, 15), seed=42, force=False)
+    assert exc_info.value.code != 0
+    assert upserted == []
+    err = capsys.readouterr().err
+    assert "GLD" in err and "SPY" in err and "--force" in err
+
+    # With --force via CLI entrypoint, seeding proceeds
+    assert seed_demo_mod.main(["--force"]) == 0
+    assert len(upserted) > 0
+
+
+# --- Review fixes: httpx log suppression, jobs cap/sync/timeouts, macro errors ---
+
+
+def test_fetch_fred_does_not_log_api_key_at_info(monkeypatch, caplog):
+    secret = "ultra_secret_fred_key_log_test"
+    monkeypatch.setenv("FRED_API_KEY", secret)
+
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(
+            200,
+            json={"observations": [{"date": "2024-01-02", "value": "4.10"}]},
+            request=request,
+        )
+    )
+    real_async_client = httpx.AsyncClient
+
+    def client_with_mock_transport(*args, **kwargs):
+        kwargs["transport"] = transport
+        return real_async_client(*args, **kwargs)
+
+    monkeypatch.setattr(data_fetch_mod.httpx, "AsyncClient", client_with_mock_transport)
+
+    with caplog.at_level(logging.INFO):
+        df = asyncio.run(
+            data_fetch_mod.fetch_fred_series("FRED:DGS10", date(2024, 1, 1), date(2024, 1, 10))
+        )
+
+    assert len(df) == 1
+    assert secret not in caplog.text
+    assert "api_key" not in caplog.text
+
+
+def test_get_jobs_is_sync_and_caps_at_50_ids(monkeypatch):
+    assert not inspect.iscoroutinefunction(assets_router.get_jobs)
+    monkeypatch.setattr(
+        assets_router,
+        "AsyncResult",
+        lambda jid, app=None: SimpleNamespace(state="PENDING", result=None),
+    )
+
+    client = TestClient(app)
+    ids_50 = ",".join(f"job-{i}" for i in range(50))
+    assert client.get("/assets/jobs", params={"ids": ids_50}).status_code == 200
+
+    ids_51 = ",".join(f"job-{i}" for i in range(51))
+    assert client.get("/assets/jobs", params={"ids": ids_51}).status_code == 422
+
+
+def test_celery_redis_socket_timeouts_configured():
+    assert celery_app_mod.celery_app.conf.redis_socket_timeout == 5
+    assert celery_app_mod.celery_app.conf.redis_socket_connect_timeout == 5
+
+
+def test_macro_series_maps_fred_errors_to_400_and_502_with_sanitized_detail(monkeypatch):
+    secret = "macro_secret_fred_key_777"
+    monkeypatch.setenv("FRED_API_KEY", secret)
+
+    async def raise_non_retryable(series_id, start, end):
+        raise data_fetch_mod.FredNonRetryableError(
+            f"Bad request for https://api.stlouisfed.org/fred?api_key={secret}"
+        )
+
+    monkeypatch.setattr(macro_router, "fetch_fred_series", raise_non_retryable)
+    client = TestClient(app)
+    resp_400 = client.get(
+        "/macro/series",
+        params={"series_id": "FRED:BAD", "start": "2024-01-01", "end": "2024-01-10"},
+    )
+    assert resp_400.status_code == 400
+    assert secret not in resp_400.json()["detail"]
+    assert "api_key" not in resp_400.json()["detail"]
+
+    async def raise_upstream(series_id, start, end):
+        raise RuntimeError(
+            f"Upstream 503 https://api.stlouisfed.org/fred?api_key={secret}&series_id=DGS10"
+        )
+
+    monkeypatch.setattr(macro_router, "fetch_fred_series", raise_upstream)
+    resp_502 = client.get(
+        "/macro/series",
+        params={"series_id": "FRED:DGS10", "start": "2024-01-01", "end": "2024-01-10"},
+    )
+    assert resp_502.status_code == 502
+    assert secret not in resp_502.json()["detail"]
+    assert "api_key" not in resp_502.json()["detail"]

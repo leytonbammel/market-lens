@@ -1,6 +1,12 @@
-from fastapi import APIRouter, Query
 from datetime import date
-from services.data_fetch import fetch_fred_series
+
+from fastapi import APIRouter, HTTPException, Query
+
+from services.data_fetch import (
+    FredNonRetryableError,
+    fetch_fred_series,
+    sanitize_error_detail,
+)
 
 router = APIRouter()
 
@@ -20,7 +26,13 @@ async def get_macro_series(
     start: date = Query(...),
     end: date = Query(...),
 ):
-    df = await fetch_fred_series(series_id, start, end)
+    try:
+        df = await fetch_fred_series(series_id, start, end)
+    except FredNonRetryableError as exc:
+        raise HTTPException(status_code=400, detail=sanitize_error_detail(str(exc)))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=sanitize_error_detail(str(exc)))
+
     if df.empty:
         return {"dates": [], "values": [], "name": FRED_SERIES_NAMES.get(series_id, series_id)}
 

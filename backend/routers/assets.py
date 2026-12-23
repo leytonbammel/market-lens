@@ -2,7 +2,7 @@ import re
 from datetime import date
 
 from celery.result import AsyncResult
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 import httpx
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -15,6 +15,7 @@ from workers.celery_app import celery_app
 router = APIRouter()
 
 TICKER_RE = re.compile(r"^(FRED:)?[A-Za-z0-9.\-=^]{1,20}$")
+MAX_JOB_IDS = 50
 
 FRED_TICKERS = [
     {"ticker": "FRED:DGS10", "name": "10-Year Treasury Yield", "type": "macro"},
@@ -170,6 +171,8 @@ def _job_status(job_id: str) -> dict:
 
 
 @router.get("/jobs")
-async def get_jobs(ids: str = Query(..., min_length=1, description="Comma-separated job IDs")):
+def get_jobs(ids: str = Query(..., min_length=1, description="Comma-separated job IDs")):
     job_ids = list(dict.fromkeys(j.strip() for j in ids.split(",") if j.strip()))
+    if len(job_ids) > MAX_JOB_IDS:
+        raise HTTPException(status_code=422, detail=f"At most {MAX_JOB_IDS} job IDs are allowed.")
     return [_job_status(jid) for jid in job_ids]
