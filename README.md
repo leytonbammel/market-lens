@@ -49,6 +49,8 @@ This starts:
 docker compose exec backend python seed_demo.py
 ```
 
+> **Note**: Selecting tickers in the UI automatically triggers live background ingestion for the requested date range. When online, fetched rows overwrite or mix with any seeded synthetic rows; when offline, already-seeded series still render, while the background ingestion jobs report errors in the ticker chips.
+
 ---
 
 ## Supported FRED Macro Series

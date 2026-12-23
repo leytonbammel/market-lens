@@ -1,7 +1,45 @@
-import React, { Suspense, lazy, useEffect, useMemo, useRef } from 'react'
+import React, { Component, Suspense, lazy, useEffect, useMemo, useRef } from 'react'
 import { ChartTokens, useChartTokens } from '../hooks/useTheme.ts'
 
 const LazyPlotlyChart = lazy(() => import('./PlotlyChart.tsx'))
+
+interface PlotErrorBoundaryProps {
+  children: React.ReactNode
+}
+
+interface PlotErrorBoundaryState {
+  hasError: boolean
+}
+
+class PlotErrorBoundary extends Component<PlotErrorBoundaryProps, PlotErrorBoundaryState> {
+  state: PlotErrorBoundaryState = { hasError: false }
+
+  static getDerivedStateFromError(): PlotErrorBoundaryState {
+    return { hasError: true }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="ml-plot-error" role="alert">
+          <span className="card-state-badge">
+            <span className="status-dot status-dot--critical" aria-hidden="true" />
+            Error
+          </span>
+          <span>Chart failed to load</span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => window.location.reload()}
+          >
+            Reload page
+          </button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
 
 export async function downloadPlotPng(
   graphDiv: HTMLElement,
@@ -138,28 +176,30 @@ export default function Plot({
 
   return (
     <div className={className ? `ml-plot-wrap ${className}` : 'ml-plot-wrap'}>
-      <Suspense
-        fallback={
-          <div className="ml-plot-loading" role="status" aria-live="polite">
-            Loading chart…
-          </div>
-        }
-      >
-        <LazyPlotlyChart
-          data={data}
-          layout={mergedLayout}
-          config={mergedConfig}
-          useResizeHandler={true}
-          className="ml-plot"
-          onClick={onClick}
-          onInitialized={(_figure: unknown, graphDiv: HTMLElement) => {
-            onGraphDiv?.(graphDiv)
-          }}
-          onUpdate={(_figure: unknown, graphDiv: HTMLElement) => {
-            onGraphDiv?.(graphDiv)
-          }}
-        />
-      </Suspense>
+      <PlotErrorBoundary>
+        <Suspense
+          fallback={
+            <div className="ml-plot-loading" role="status" aria-live="polite">
+              Loading chart…
+            </div>
+          }
+        >
+          <LazyPlotlyChart
+            data={data}
+            layout={mergedLayout}
+            config={mergedConfig}
+            useResizeHandler={true}
+            className="ml-plot"
+            onClick={onClick}
+            onInitialized={(_figure: unknown, graphDiv: HTMLElement) => {
+              onGraphDiv?.(graphDiv)
+            }}
+            onUpdate={(_figure: unknown, graphDiv: HTMLElement) => {
+              onGraphDiv?.(graphDiv)
+            }}
+          />
+        </Suspense>
+      </PlotErrorBoundary>
     </div>
   )
 }
