@@ -187,6 +187,7 @@ def test_ingest_fred_retries_on_5xx_and_bumps_version_on_ok(monkeypatch):
     bumped = []
     monkeypatch.setattr(data_fetch_mod, "fetch_fred_series", ok_fetch)
     monkeypatch.setattr(data_fetch_mod, "fetch_fred_metadata", no_metadata)
+    monkeypatch.setattr(tasks_mod, "_has_fred_metadata", lambda ticker: True)
     monkeypatch.setattr(tasks_mod, "_upsert_rows", lambda rows: upserted.extend(rows))
     monkeypatch.setattr(tasks_mod, "_record_fetch_log", lambda *a: logged.append(a))
     monkeypatch.setattr(tasks_mod, "bump_ticker_version", lambda t: bumped.append(t))

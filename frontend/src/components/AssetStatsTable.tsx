@@ -221,8 +221,9 @@ export default function AssetStatsTable() {
 
       {hasRateSeries ? (
         <p className="table-footnote">
-          Rate/spread series (tagged <span className="kind-badge">rate</span>) report level changes
-          and annualized difference volatility instead of percentage returns.
+          Rates, spreads and levels that reach zero or below (tagged{' '}
+          <span className="kind-badge">rate</span>) report level changes and annualized difference
+          volatility instead of percentage returns.
           {isGroupedByKind
             ? ' Price and rate series are grouped separately when sorting by Last, Change, or Ann. Vol.'
             : ''}

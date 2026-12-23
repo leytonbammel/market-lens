@@ -1,5 +1,6 @@
 import os
 import asyncio
+import logging
 from datetime import date, datetime, timedelta, timezone
 
 from services.cache import bump_ticker_version
@@ -7,6 +8,8 @@ from services.csv_import import is_csv_ticker
 from services.data_fetch import FredNonRetryableError, sanitize_error_detail
 from services.fetch_log import REFRESH_ACTIVE_DAYS
 from workers.celery_app import celery_app
+
+logger = logging.getLogger(__name__)
 
 DATABASE_URL_SYNC = os.getenv(
     "DATABASE_URL", "postgresql+asyncpg://marketlens:marketlens@db:5432/marketlens"
@@ -67,6 +70,18 @@ def _store_fred_metadata(ticker: str, units: str, frequency: str) -> None:
                     """,
                     (ticker, units, frequency),
                 )
+    finally:
+        conn.close()
+
+
+def _has_fred_metadata(ticker: str) -> bool:
+    import psycopg2
+
+    conn = psycopg2.connect(DATABASE_URL_SYNC)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM fred_series WHERE ticker = %s", (ticker,))
+            return cur.fetchone() is not None
     finally:
         conn.close()
 
@@ -217,15 +232,27 @@ def ingest_fred(self, series_id: str, start: str, end: str):
         for _, row in df.iterrows()
     ]
 
-    metadata = asyncio.run(fetch_fred_metadata(series_id))
+    # One retry: each request returns None on failure.
+    metadata = asyncio.run(fetch_fred_metadata(series_id)) or asyncio.run(
+        fetch_fred_metadata(series_id)
+    )
 
     try:
         # Before the version changes, so nothing is cached with the old kind under the new one.
+        stored = False
         if metadata:
-            _store_fred_metadata(series_id, *metadata)
+            try:
+                _store_fred_metadata(series_id, *metadata)
+                stored = True
+            except Exception as exc:  # the prices are useful without it
+                logger.warning(
+                    "FRED metadata for %s not stored (%s).", series_id, type(exc).__name__
+                )
         _upsert_rows(rows)
         bump_ticker_version(series_id)
-        _record_fetch_log(series_id, start_date, end_date)
+        # Without a log entry the next load fetches again, and so classifies the series.
+        if stored or _has_fred_metadata(series_id):
+            _record_fetch_log(series_id, start_date, end_date)
     except Exception as exc:
         raise self.retry(exc=exc, countdown=60)
 

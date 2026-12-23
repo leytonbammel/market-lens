@@ -2,8 +2,8 @@
 
 Conventions
 - A pair is always aligned on common dates *before* changes are computed.
-- "price" series use log returns; "rate" series (yields, spreads) use first
-  differences because they can sit near or cross zero.
+- "price" series use log returns; "rate" series (yields, spreads, and levels that
+  reach zero or below) use first differences because they can sit near or cross zero.
 - Non-finite results are returned as None.
 """
 import hashlib
@@ -31,7 +31,14 @@ RATE_TICKERS = frozenset(
 # FRED series that are prices even while their metadata is not stored.
 FRED_PRICE_TICKERS = frozenset({"FRED:DEXUSEU", "FRED:DCOILWTICO"})
 _FRED_RATE_UNITS = re.compile(r"percent|growth rate", re.IGNORECASE)
-_FRED_PRICE_UNITS = re.compile(r".* (?:per|to one) .*|(?:U\.?S\.? )?Dollars", re.IGNORECASE)
+# "Number per 1,000" is no price: only money per unit is, or an exchange rate ("to one").
+_CURRENCY = (
+    r"(?:(?:U\.?S\.? )?(?:Dollars?|Cents?)|Euros?|Yen|British Pounds?|Pounds? Sterling"
+    r"|Swiss Francs?|Chinese Yuan)"
+)
+_FRED_PRICE_UNITS = re.compile(
+    rf".* to one .*|{_CURRENCY} per .*|(?:U\.?S\.? )?Dollars", re.IGNORECASE
+)
 # Fear gauges: stress is a sharp rise, not a fall.
 STRESS_ON_RISE_TICKERS = frozenset({"FRED:BAMLH0A0HYM2", "^VIX"})
 MIN_OBSERVATIONS = 10
@@ -84,6 +91,20 @@ def _full_kind(ticker: str, kinds: Kinds | None) -> str:
     if ticker.startswith("FRED:") and ticker not in FRED_PRICE_TICKERS:
         return "index"
     return "price"
+
+
+def measured_kinds(prices: pd.DataFrame, kinds: Kinds) -> dict[str, str]:
+    """`kinds`, with "rate" for a level that reaches zero or below in these prices.
+
+    A balance or stress index has no log return there, so its changes are differences.
+    Prices keep theirs.
+    """
+    signed = {
+        t: "rate"
+        for t in prices.columns
+        if _full_kind(t, kinds) == "index" and (prices[t] <= 0).any()
+    }
+    return {**kinds, **signed}
 
 
 def kind_of(ticker: str, kinds: Kinds | None = None) -> str:

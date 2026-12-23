@@ -331,6 +331,7 @@ def test_worker_writes_fetch_log_only_after_successful_upsert(monkeypatch):
 
     monkeypatch.setattr(data_fetch_mod, "fetch_fred_series", ok_fred)
     monkeypatch.setattr(data_fetch_mod, "fetch_fred_metadata", no_metadata)
+    monkeypatch.setattr(tasks_mod, "_has_fred_metadata", lambda ticker: True)
     out_fred = tasks_mod.ingest_fred.run("FRED:DGS10", "2024-01-01", "2024-01-10")
     assert out_fred == {"status": "ok", "series_id": "FRED:DGS10", "rows": 1}
     assert events == [

@@ -82,7 +82,8 @@ async def _shared_prices(
     """_load_prices, run once for the cards of a view that ask for the same prices together."""
     versions = get_ticker_versions(tickers)
     key = ("prices", tuple((t, versions.get(t, 0)) for t in tickers), start, end)
-    return await share(key, lambda: _load_prices(tickers, start, end))
+    prices, kinds = await share(key, lambda: _load_prices(tickers, start, end))
+    return prices, stats.measured_kinds(prices, kinds)
 
 
 async def rolling_correlation_matrix(

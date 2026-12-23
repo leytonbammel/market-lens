@@ -44,7 +44,7 @@ async def get_portfolio(
     ticker_list, shares = _parse_weights(weights, tickers)
     share_key = ",".join(f"{w:.10g}" for w in shares)
     versions = version_key([*ticker_list, benchmark])  # the last ticker is the benchmark
-    cache_key = f"portfolio:v11:{versions}:{share_key}:{start}:{end}"
+    cache_key = f"portfolio:v12:{versions}:{share_key}:{start}:{end}"
     return await cached(
         cache_key, lambda: correlation.portfolio(ticker_list, shares, start, end, benchmark)
     )
@@ -60,7 +60,7 @@ async def get_preset_weights(
     ticker_list = parse_tickers(tickers)
     if not ticker_list:
         raise HTTPException(status_code=422, detail="Enter at least one ticker.")
-    cache_key = f"preset:v5:{method}:{version_key(ticker_list)}:{start}:{end}"
+    cache_key = f"preset:v6:{method}:{version_key(ticker_list)}:{start}:{end}"
     return await cached(
         cache_key, lambda: correlation.preset_weights(ticker_list, method, start, end)
     )

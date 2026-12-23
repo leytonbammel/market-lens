@@ -35,6 +35,13 @@ DAYS = pd.bdate_range("2022-01-03", periods=400, tz="UTC")
         ("Japanese Yen to One U.S. Dollar", "Daily", "price"),
         ("Dollars per Barrel", "Daily", "price"),  # DCOILWTICO
         ("Dollars per Million BTU", "Daily", "price"),
+    ("U.S. Dollars per Troy Ounce", "Daily", "price"),
+    ("US Cents per Pound", "Daily", "price"),
+    ("Euros per Metric Ton", "Daily", "price"),
+    ("Number per 1,000 Population", "Daily", "index"),
+    ("Persons per Household", "Daily", "index"),
+    ("Pounds per Acre", "Daily", "index"),
+    ("Thousands of Barrels per Day", "Daily", "index"),
         ("U.S. Dollars", "Daily, 7-Day", "price"),  # CBBTCUSD
         ("Billions of Dollars", "Monthly", "index"),  # M2SL
         ("Billions of US Dollars", "Daily", "index"),  # RRPONTSYD
@@ -203,27 +210,65 @@ def test_missing_metadata_is_not_an_error_and_never_logs_the_key(monkeypatch, ca
 # --- worker and storage -----------------------------------------------------
 
 
-@pytest.mark.parametrize("metadata", [("Percent", "Monthly"), None])
-def test_worker_stores_metadata_before_the_version_changes(monkeypatch, metadata):
-    events = []
+def _run_worker(monkeypatch, answers, *, known=False, store_error=None):
+    """Run ingest_fred; `answers` are what successive metadata requests return."""
+    events, answers = [], list(answers)
 
     async def observations(*_):
         return pd.DataFrame({"ticker": ["FRED:UNRATE"], "ts": [pd.Timestamp("2024-01-01")],
                              "close": [3.7], "volume": [0]})
 
     async def fetch_metadata(_):
-        return metadata
+        events.append("request")
+        return answers.pop(0)
+
+    def store(ticker, units, frequency):
+        if store_error:
+            raise store_error
+        events.append((ticker, units, frequency))
 
     monkeypatch.setattr(data_fetch, "fetch_fred_series", observations)
     monkeypatch.setattr(data_fetch, "fetch_fred_metadata", fetch_metadata)
-    monkeypatch.setattr(tasks, "_store_fred_metadata", lambda t, u, f: events.append((t, u, f)))
+    monkeypatch.setattr(tasks, "_store_fred_metadata", store)
+    monkeypatch.setattr(tasks, "_has_fred_metadata", lambda ticker: known)
     monkeypatch.setattr(tasks, "_upsert_rows", lambda rows: events.append("upsert"))
     monkeypatch.setattr(tasks, "bump_ticker_version", lambda t: events.append("bump"))
     monkeypatch.setattr(tasks, "_record_fetch_log", lambda *a: events.append("log"))
     assert tasks.ingest_fred.run("FRED:UNRATE", "2024-01-01", "2024-01-31")["status"] == "ok"
-    # Without metadata, what is stored already must stay.
-    stored = [("FRED:UNRATE", *metadata)] if metadata else []
-    assert events == [*stored, "upsert", "bump", "log"]
+    return events
+
+
+META = ("Percent", "Monthly")
+STORED = ("FRED:UNRATE", *META)
+
+
+def test_worker_stores_metadata_before_the_version_changes(monkeypatch):
+    assert _run_worker(monkeypatch, [META]) == ["request", STORED, "upsert", "bump", "log"]
+
+
+def test_worker_retries_the_metadata_request_once(monkeypatch):
+    events = _run_worker(monkeypatch, [None, META])
+    assert events == ["request", "request", STORED, "upsert", "bump", "log"]
+
+
+def test_an_unclassified_series_is_not_logged_so_the_next_load_retries(monkeypatch):
+    events = _run_worker(monkeypatch, [None, None])
+    assert events == ["request", "request", "upsert", "bump"]
+
+
+def test_stored_metadata_keeps_the_fetch_logged_when_the_request_fails(monkeypatch):
+    events = _run_worker(monkeypatch, [None, None], known=True)
+    assert events == ["request", "request", "upsert", "bump", "log"]
+
+
+@pytest.mark.parametrize("known", [False, True])
+def test_a_failed_metadata_write_does_not_block_prices(monkeypatch, caplog, known):
+    error = RuntimeError(f"https://x.test/?api_key={SECRET}")
+    with caplog.at_level(logging.INFO):
+        events = _run_worker(monkeypatch, [META], known=known, store_error=error)
+    assert events == ["request", "upsert", "bump", *(["log"] if known else [])]
+    assert "RuntimeError" in caplog.text
+    assert SECRET not in caplog.text and "api_key" not in caplog.text
 
 
 @pytest.mark.parametrize("task, fetch", [
@@ -247,6 +292,7 @@ def test_new_prices_are_served_even_if_the_fetch_log_fails(monkeypatch, task, fe
     bumped = []
     monkeypatch.setattr(data_fetch, fetch, later if fetch == "fetch_fred_series" else lambda *_: frame)
     monkeypatch.setattr(data_fetch, "fetch_fred_metadata", no_metadata)
+    monkeypatch.setattr(tasks, "_has_fred_metadata", lambda ticker: True)
     monkeypatch.setattr(tasks, "_upsert_rows", lambda rows: None)
     monkeypatch.setattr(tasks, "_record_fetch_log", fail)
     monkeypatch.setattr(tasks, "bump_ticker_version", bumped.append)
@@ -289,3 +335,41 @@ def test_load_prices_classifies_stored_metadata(monkeypatch):
     assert list(prices) == ["FRED:M2SL"]
     assert isolation == ["REPEATABLE READ"]
     assert queries[0][1] == {"tickers": tickers[1:]}
+
+
+# --- levels that reach zero or below ----------------------------------------
+
+
+@pytest.mark.parametrize("kinds", [{"FRED:STLFSI4": "index"}, {}])  # stored, and not yet
+def test_a_level_that_reaches_zero_is_measured_by_differences(use_prices, monkeypatch, kinds):
+    monkeypatch.setattr("routers.correlations.cache_get", lambda key: None)
+    monkeypatch.setattr("routers.correlations.cache_set", lambda *a, **k: None)
+    stress = walk(DAYS, 5) - 100  # around zero, both signs
+    assert (stress > 0).any() and (stress < 0).any()
+    other = walk(DAYS, 1)
+    use_prices({"FRED:STLFSI4": stress, "SPY": other}, kinds)
+    client = TestClient(app)
+    window = {"start": "2022-01-01", "end": "2023-12-31"}
+
+    def get(path, **params):
+        response = client.get(path, params={**window, **params})
+        assert response.status_code == 200, path
+        return response.json()
+
+    matrix = get("/correlations/matrix", tickers="FRED:STLFSI4,SPY", window=365)
+    expected = np.corrcoef(stress.diff().iloc[-365:], np.log(other).diff().iloc[-365:])[0, 1]
+    assert matrix["matrix"]["FRED:STLFSI4"]["SPY"] == pytest.approx(expected, abs=1e-4)
+    row = get("/assets/stats", tickers="FRED:STLFSI4")[0]
+    assert row["kind"] == "rate" and not row["investable"] and row["ann_vol"] > 0
+    scatter = get("/pairs/scatter", a="FRED:STLFSI4", b="SPY")
+    assert scatter["n"] == len(DAYS) - 1 and scatter["y_label"] == "FRED:STLFSI4 change"
+
+
+def test_only_levels_that_are_not_prices_change_their_measure():
+    frame = pd.DataFrame({
+        "FRED:DCOILWTICO": [20.0, -37.0], "CSV:x": [1.0, 0.0], "SPY": [1.0, -1.0],
+        "FRED:BOPGSTB": [-60.0, -70.0], "FRED:ZERO": [1.0, 0.0],
+        "FRED:CPIAUCSL": [300.0, np.nan], "FRED:DGS10": [-0.1, 0.2],
+    })
+    kinds = stats.measured_kinds(frame, {"CSV:x": "price"})
+    assert kinds == {"CSV:x": "price", "FRED:BOPGSTB": "rate", "FRED:ZERO": "rate"}

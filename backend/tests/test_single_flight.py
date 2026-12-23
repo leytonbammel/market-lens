@@ -1,5 +1,6 @@
 import asyncio
 
+import pandas as pd
 import pytest
 
 from services import correlation
@@ -51,7 +52,7 @@ def test_a_reingested_ticker_never_joins_an_older_load(monkeypatch):
         seen = dict(versions)
         loads.append(seen)
         await asyncio.sleep(0.01)
-        return seen
+        return pd.DataFrame(), seen  # the versions stand in for the kinds
 
     monkeypatch.setattr(correlation, "_load_prices", load)
     monkeypatch.setattr(correlation, "get_ticker_versions", lambda tickers: dict(versions))
@@ -62,7 +63,8 @@ def test_a_reingested_ticker_never_joins_an_older_load(monkeypatch):
         await asyncio.sleep(0.002)  # the first load has started
         versions["A"] = 2
         new = asyncio.create_task(correlation._shared_prices(["A"], 1, 2))
-        assert await asyncio.gather(old, same, new) == [{"A": 1}, {"A": 1}, {"A": 2}]
+        results = await asyncio.gather(old, same, new)
+        assert [kinds for _, kinds in results] == [{"A": 1}, {"A": 1}, {"A": 2}]
 
     asyncio.run(main())
     assert len(loads) == 2
