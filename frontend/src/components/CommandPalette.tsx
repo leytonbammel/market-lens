@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { hostHintFrom } from '../utils/apiErrors.ts'
 import { useAssetSearch, useUploadedSeries } from '../api/marketApi.ts'
 import { useWatchlistsStore } from '../hooks/useWatchlists.ts'
 import { useMarketStore } from '../store/useMarketStore.ts'
@@ -67,7 +68,7 @@ export default function CommandPalette({
 
   const trimmedQuery = query.trim()
   const debouncedQuery = useDebounce(trimmedQuery, 200)
-  const { data: remoteResults = [], isFetching } = useAssetSearch(open ? debouncedQuery : '')
+  const { data: remoteResults = [], isFetching, error } = useAssetSearch(open ? debouncedQuery : '')
 
   const isAtLimit = selectedTickers.length >= MAX_TICKERS
   const isWaitingForRemote =
@@ -320,7 +321,7 @@ export default function CommandPalette({
             <div className="palette-empty">
               {isWaitingForRemote
                 ? `Looking up "${trimmedQuery}"…`
-                : `No commands or tickers matching "${trimmedQuery}".`}
+                : hostHintFrom(error) ?? `No commands or tickers matching "${trimmedQuery}".`}
             </div>
           ) : (
             sections.map((section) => (

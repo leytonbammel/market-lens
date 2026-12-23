@@ -235,6 +235,14 @@ export function formatPortfolioReason(
   return 'Portfolio history is unavailable for the current selection.'
 }
 
+/** The asset is left out only because its data has not arrived yet. */
+export function isExclusionPending(
+  item: PortfolioExcludedAsset,
+  awaiting: readonly string[]
+): boolean {
+  return item.reason === 'no_data' && awaiting.includes(item.ticker)
+}
+
 /** Held tickers an empty portfolio is still waiting for; none when waiting will not help. */
 export function getPortfolioPending(
   data: Pick<PortfolioResponse, 'reason' | 'excluded'>,

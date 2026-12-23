@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeHttpError } from '../src/utils/apiErrors.ts'
+import { describeHttpError, hostHintFrom } from '../src/utils/apiErrors.ts'
 import { parseUploadError } from '../src/utils/csvImport.ts'
 import { formatIngestionError } from '../src/utils/ingestion.ts'
 
@@ -15,6 +15,13 @@ describe('refused host header', () => {
     expect(describeHttpError(400, 'Bad request', 'x')).toBe('HTTP 400: Bad request')
     expect(describeHttpError(422, 'Invalid host header', 'x')).toBe('HTTP 422: Invalid host header')
     expect(describeHttpError(502, '', 'x')).toBe('HTTP 502')
+  })
+
+  it('is picked out of an error, for places with their own general message', () => {
+    const message = describeHttpError(400, 'Invalid host header', 'lens.example')
+    expect(hostHintFrom(new Error(message))).toBe(message)
+    expect(hostHintFrom(new Error('HTTP 502'))).toBeNull()
+    expect(hostHintFrom(null)).toBeNull()
   })
 
   it('reaches ingestion chips and the import dialog', () => {

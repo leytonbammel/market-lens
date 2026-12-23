@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { hostHintFrom } from '../utils/apiErrors.ts'
 import {
   deleteUpload,
   previewUpload,
@@ -431,7 +432,7 @@ export default function ImportCsvDialog({ open, onClose }: ImportCsvDialogProps)
               <p className="descriptive-note">Loading…</p>
             ) : uploadsQuery.isError ? (
               <p className="descriptive-note" role="alert">
-                The list could not be loaded.{' '}
+                {hostHintFrom(uploadsQuery.error) ?? 'The list could not be loaded.'}{' '}
                 <button
                   type="button"
                   className="link-btn"

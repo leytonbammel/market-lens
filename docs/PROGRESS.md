@@ -2,7 +2,7 @@
 
 ## Status
 Branch `improvements` (local, never pushed, not merged). Tasks 1-12 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23: 311 backend tests, 145 frontend tests, build; dev stack with live Yahoo/FRED data; upgrade from a `main` install with `up --build`; production stack smoke test.
+Verified 2026-12-23: 311 backend tests, 147 frontend tests, build; dev stack with live Yahoo/FRED data; upgrade from a `main` install with `up --build`; production stack smoke test.
 
 - [x] Task 1 statistics
 - [x] Task 2 ingestion/backend

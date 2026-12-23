@@ -15,6 +15,11 @@ export function invalidHostHint(
   return `The server does not accept requests for this address. Add ${name} to ALLOWED_HOSTS in .env, then run "docker compose up -d" again with the same options.`
 }
 
+/** The hint above when that is what `error` says, else null. */
+export function hostHintFrom(error: unknown): string | null {
+  return error instanceof Error && error.message.includes('ALLOWED_HOSTS') ? error.message : null
+}
+
 export function describeHttpError(status: number, body: string, hostname?: string): string {
   return invalidHostHint(status, body, hostname) ?? (body ? `HTTP ${status}: ${body}` : `HTTP ${status}`)
 }

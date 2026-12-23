@@ -21,6 +21,7 @@ import {
   getPortfolioPeriodLabels,
   getWeightInputHint,
   hasPositiveWeight,
+  isExclusionPending,
   materializeWeightsOnEdit,
   parseWeightInput,
   PortfolioChartMode,
@@ -206,8 +207,6 @@ export default function PortfolioView({ statuses, isAnyLoading }: PortfolioViewP
   )
 
   const awaitingTickers = tickersAwaitingData(selectedTickers, statuses, isAnyLoading || isFetching)
-  const isAwaited = (item: { ticker: string; reason: string }) =>
-    item.reason === 'no_data' && awaitingTickers.includes(item.ticker)
 
   // Kept while new weights load, so the rows and shares do not flicker.
   const excludedList = useMemo(
@@ -469,7 +468,9 @@ export default function PortfolioView({ statuses, isAnyLoading }: PortfolioViewP
               const inputId = `${baseId}-w-${ticker}`
               const excludedReason = excludedMap.get(ticker)
               const isExcluded = Boolean(excludedReason)
-              const isLoadingData = awaitingTickers.includes(ticker)
+              const isLoadingData = excludedList.some(
+                (item) => item.ticker === ticker && isExclusionPending(item, awaitingTickers)
+              )
               const isInvalid = Boolean(invalidTickers[ticker])
               const effectiveShare = isExcluded
                 ? null
@@ -559,7 +560,7 @@ export default function PortfolioView({ statuses, isAnyLoading }: PortfolioViewP
                 <React.Fragment key={item.ticker}>
                   {idx > 0 ? ', ' : ''}
                   <span className="mono">{item.ticker}</span> (
-                  {isAwaited(item)
+                  {isExclusionPending(item, awaitingTickers)
                     ? 'price history still loading'
                     : formatPortfolioExclusionReason(item.reason)}
                   )

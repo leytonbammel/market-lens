@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { hostHintFrom } from '../utils/apiErrors.ts'
 import { AssetResult, useAssetSearch, useUploadedSeries } from '../api/marketApi.ts'
 import { useMarketStore } from '../store/useMarketStore.ts'
 import { findUploads, type UploadedSeries } from '../utils/csvImport.ts'
@@ -33,7 +34,7 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
 
   const trimmedQuery = query.trim()
   const debouncedQuery = useDebounce(trimmedQuery, 250)
-  const { data: remoteResults = [], isFetching, isError } = useAssetSearch(debouncedQuery)
+  const { data: remoteResults = [], isFetching, isError, error } = useAssetSearch(debouncedQuery)
   const { data: uploads = NO_UPLOADS } = useUploadedSeries()
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
   const addTicker = useMarketStore((s) => s.addTicker)
@@ -232,7 +233,8 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
 
           {isRemoteSettled && isError && options.length === 0 && (
             <div className="search-hint" role="alert">
-              Search service unavailable. Try typing a FRED series name.
+              {hostHintFrom(error) ??
+                'Search service unavailable. Try typing a FRED series name.'}
             </div>
           )}
 

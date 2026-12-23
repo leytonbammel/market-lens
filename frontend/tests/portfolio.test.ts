@@ -10,6 +10,7 @@ import {
   formatPortfolioReason,
   getPortfolioPeriodLabels,
   getPortfolioPending,
+  isExclusionPending,
   getWeightInputHint,
   previewPortfolioWeights,
   revertPendingWeight,
@@ -145,6 +146,12 @@ describe('portfolio utilities', () => {
       )
     ).toEqual([])
     expect(getPortfolioPending({ reason: 'no_common_dates', excluded: [] }, { SPY: 0 }, ['SPY'])).toEqual([])
+  })
+
+  it('calls an excluded asset loading only when its data is what is missing', () => {
+    expect(isExclusionPending({ ticker: 'SPY', reason: 'no_data' }, ['SPY'])).toBe(true)
+    expect(isExclusionPending({ ticker: 'SPY', reason: 'no_data' }, [])).toBe(false)
+    expect(isExclusionPending({ ticker: 'FRED:DGS10', reason: 'not_investable' }, ['FRED:DGS10'])).toBe(false)
   })
 
   it('computes normalized shares while omitting excluded tickers', () => {
