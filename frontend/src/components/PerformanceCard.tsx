@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { useAssetSeries } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
@@ -19,18 +19,17 @@ export default function PerformanceCard() {
   const tokens = useChartTokens()
   const [mode, setMode] = useState<PerformanceViewMode>('index')
   const [containerWidth, setContainerWidth] = useState(0)
-  const plotWrapRef = useRef<HTMLDivElement>(null)
+  const [plotWrapEl, setPlotWrapEl] = useState<HTMLDivElement | null>(null)
 
   useEffect(() => {
-    const el = plotWrapRef.current
-    if (!el) return
-    const update = () => setContainerWidth(Math.round(el.getBoundingClientRect().width))
+    if (!plotWrapEl) return
+    const update = () => setContainerWidth(Math.round(plotWrapEl.getBoundingClientRect().width))
     update()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(update)
-    observer.observe(el)
+    observer.observe(plotWrapEl)
     return () => observer.disconnect()
-  }, [])
+  }, [plotWrapEl])
 
   const { data, isLoading, isError, error, refetch } = useAssetSeries(
     selectedTickers,
@@ -195,6 +194,15 @@ export default function PerformanceCard() {
       errorMessage={error instanceof Error ? error.message : 'Failed to load performance series.'}
       onRetry={() => void refetch()}
     >
+      {missingTickers.length > 0 && (
+        <div className="notice-banner" role="status">
+          <span className="notice-banner-tag">No data</span>
+          <span>
+            No observations in range for <span className="mono">{missingTickers.join(', ')}</span>.
+          </span>
+        </div>
+      )}
+
       {excludedRates.length > 0 && (
         <div className="notice-banner" role="status">
           <span className="notice-banner-tag">Rates excluded</span>
@@ -205,7 +213,7 @@ export default function PerformanceCard() {
         </div>
       )}
 
-      <div ref={plotWrapRef}>
+      <div ref={setPlotWrapEl}>
         <Plot
           data={plotData}
           layout={plotLayout}

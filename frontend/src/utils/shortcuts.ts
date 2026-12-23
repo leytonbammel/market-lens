@@ -11,6 +11,7 @@ export interface KeyboardEventLike {
   metaKey: boolean
   altKey: boolean
   shiftKey?: boolean
+  repeat?: boolean
   target: EventTarget | null
 }
 
@@ -37,7 +38,7 @@ export function matchGlobalShortcut(
   event: KeyboardEventLike,
   helpOpen: boolean
 ): ShortcutAction | null {
-  if (event.ctrlKey || event.metaKey || event.altKey) {
+  if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) {
     return null
   }
 

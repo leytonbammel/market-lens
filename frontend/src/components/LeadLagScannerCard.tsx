@@ -54,16 +54,18 @@ export default function LeadLagScannerCard() {
     emptyMessage = 'Not enough overlapping observations across selected assets to scan lead/lag pairs.'
   }
 
+  const isTruncated = tested > pairs.length
+  const subtitle =
+    status === 'ready'
+      ? `${tested} ${tested === 1 ? 'pair' : 'pairs'} tested${isTruncated ? ` (top ${pairs.length} shown)` : ''} · max lag ${maxLag} obs · historical, not predictive`
+      : 'Historical, not predictive'
+
   return (
     <Card
       title="Lead/Lag Scanner"
-      subtitle={
-        status === 'ready'
-          ? `${tested} ${tested === 1 ? 'pair' : 'pairs'} tested · max lag ${maxLag} obs · historical, not predictive`
-          : 'Historical, not predictive'
-      }
+      subtitle={subtitle}
       actions={
-        status === 'ready' ? (
+        selectedTickers.length >= 2 ? (
           <div className="scanner-toolbar">
             <div className="segmented" role="group" aria-label="Max lag observations">
               {MAX_LAG_OPTIONS.map((opt) => (
@@ -79,24 +81,26 @@ export default function LeadLagScannerCard() {
               ))}
             </div>
 
-            <div className="segmented" role="group" aria-label="Filter scanner rows by significance">
-              <button
-                type="button"
-                className="segmented-btn"
-                aria-pressed={!showNonSignificant}
-                onClick={() => setShowNonSignificant(false)}
-              >
-                Sig ({significantCount})
-              </button>
-              <button
-                type="button"
-                className="segmented-btn"
-                aria-pressed={showNonSignificant}
-                onClick={() => setShowNonSignificant(true)}
-              >
-                All ({pairs.length})
-              </button>
-            </div>
+            {status === 'ready' ? (
+              <div className="segmented" role="group" aria-label="Filter scanner rows by significance">
+                <button
+                  type="button"
+                  className="segmented-btn"
+                  aria-pressed={!showNonSignificant}
+                  onClick={() => setShowNonSignificant(false)}
+                >
+                  Sig ({significantCount})
+                </button>
+                <button
+                  type="button"
+                  className="segmented-btn"
+                  aria-pressed={showNonSignificant}
+                  onClick={() => setShowNonSignificant(true)}
+                >
+                  {isTruncated ? `Top ${pairs.length}` : `All (${pairs.length})`}
+                </button>
+              </div>
+            ) : null}
           </div>
         ) : null
       }
@@ -118,7 +122,9 @@ export default function LeadLagScannerCard() {
             className="btn btn-sm"
             onClick={() => setShowNonSignificant(true)}
           >
-            Show all {pairs.length} non-significant rows
+            {isTruncated
+              ? `Show top ${pairs.length} non-significant rows`
+              : `Show all ${pairs.length} non-significant rows`}
           </button>
         </div>
       ) : (

@@ -10,43 +10,51 @@ const SHORTCUTS: Array<{ keys: string[]; description: string }> = [
   { keys: ['t'], description: 'Toggle light / dark theme' },
   { keys: ['s'], description: 'Swap active pair (A ↔ B)' },
   { keys: ['?'], description: 'Show or hide this shortcuts help' },
-  { keys: ['↑', '↓', '←', '→', 'Enter'], description: 'Navigate heatmap cells and select pair (when focused)' },
+  {
+    keys: ['↑', '↓', '←', '→', 'Enter'],
+    description: 'Navigate heatmap cells and select pair (when focused)',
+  },
   { keys: ['Esc'], description: 'Close open menus or dialogs' },
 ]
 
 export default function ShortcutsHelpModal({ open, onClose }: ShortcutsHelpModalProps) {
   const titleId = useId()
+  const dialogRef = useRef<HTMLDialogElement>(null)
   const closeBtnRef = useRef<HTMLButtonElement>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
-    if (!open) return
-    previousFocusRef.current = document.activeElement as HTMLElement | null
-    closeBtnRef.current?.focus()
+    const dialog = dialogRef.current
+    if (!dialog) return
 
-    return () => {
+    if (open) {
+      previousFocusRef.current = document.activeElement as HTMLElement | null
+      if (!dialog.open) {
+        dialog.showModal()
+      }
+      closeBtnRef.current?.focus()
+    } else if (dialog.open) {
+      dialog.close()
       previousFocusRef.current?.focus()
     }
   }, [open])
 
-  if (!open) return null
-
   return (
-    <div
-      className="modal-backdrop"
-      role="presentation"
+    <dialog
+      ref={dialogRef}
+      className="modal-dialog"
+      aria-labelledby={titleId}
+      onCancel={(e) => {
+        e.preventDefault()
+        onClose()
+      }}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) {
+        if (e.target === dialogRef.current) {
           onClose()
         }
       }}
     >
-      <div
-        className="modal-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-      >
+      <div className="modal-dialog-content">
         <div className="modal-header">
           <h2 id={titleId} className="modal-title">
             Keyboard Shortcuts
@@ -82,6 +90,6 @@ export default function ShortcutsHelpModal({ open, onClose }: ShortcutsHelpModal
           </p>
         </div>
       </div>
-    </div>
+    </dialog>
   )
 }

@@ -1426,26 +1426,31 @@ button.insight-tile:hover {
 
 /* ── Shortcuts Help Modal ────────────────────────────────────────────── */
 
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  background-color: rgba(0, 0, 0, 0.55);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-4);
-}
-
-.modal-dialog {
-  width: 100%;
+dialog.modal-dialog {
+  margin: auto;
+  padding: 0;
+  width: min(460px, calc(100vw - 32px));
   max-width: 460px;
   background-color: var(--bg-surface);
+  color: var(--text-primary);
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-popover);
+}
+
+dialog.modal-dialog[open] {
   display: flex;
   flex-direction: column;
+}
+
+dialog.modal-dialog::backdrop {
+  background-color: rgba(0, 0, 0, 0.55);
+}
+
+.modal-dialog-content {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
 }
 
 .modal-header {

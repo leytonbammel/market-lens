@@ -66,6 +66,20 @@ describe('global keyboard shortcuts', () => {
         false
       )
     ).toBeNull()
+
+    expect(
+      matchGlobalShortcut(
+        { key: 't', ctrlKey: false, metaKey: false, altKey: false, repeat: true, target: bodyTarget },
+        false
+      )
+    ).toBeNull()
+
+    expect(
+      matchGlobalShortcut(
+        { key: '?', ctrlKey: false, metaKey: false, altKey: false, shiftKey: true, repeat: true, target: bodyTarget },
+        false
+      )
+    ).toBeNull()
   })
 
   it('handles Escape and suppresses background shortcuts while help modal is open', () => {
