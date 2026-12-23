@@ -227,6 +227,7 @@ export interface LoadJobEntry {
 
 export interface LoadAssetsResponse {
   jobs: LoadJobEntry[]
+  fresh?: string[]
 }
 
 export interface JobStatusResponse {
@@ -239,12 +240,13 @@ export async function postLoadAssets(
   tickers: string[],
   start: string,
   end: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  force = false
 ): Promise<LoadAssetsResponse> {
   return fetchJson<LoadAssetsResponse>(`${BASE}/assets/load`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ tickers, start, end }),
+    body: JSON.stringify({ tickers, start, end, force }),
     signal,
   })
 }

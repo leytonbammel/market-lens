@@ -16,6 +16,11 @@ export interface LoadBatch {
   end: string
 }
 
+export interface LoadResponsePartition {
+  jobs: ReadonlyArray<{ ticker: string; job_id: string }>
+  fresh?: readonly string[]
+}
+
 export interface ErrorSummaryItem {
   ticker: string
   detail: string | null
@@ -111,6 +116,63 @@ export function groupLoadBatches(
     }
   }
   return Array.from(byKey.values())
+}
+
+/** Apply a POST /assets/load response: queued jobs stay pending, fresh tickers turn ok immediately. */
+export function applyLoadResponse(
+  prev: Readonly<Record<string, TickerIngestionStatus>>,
+  requestedTickers: readonly string[],
+  response: LoadResponsePartition,
+  startedAt: number
+): {
+  next: Record<string, TickerIngestionStatus>
+  unhandledTickers: string[]
+} {
+  const next: Record<string, TickerIngestionStatus> = { ...prev }
+  const jobByTicker = new Map<string, string>()
+  for (const job of response.jobs) {
+    jobByTicker.set(job.ticker, job.job_id)
+  }
+  const freshSet = new Set(response.fresh ?? [])
+  const unhandledTickers: string[] = []
+
+  for (const ticker of requestedTickers) {
+    const current = next[ticker]
+    const canUpdate = !current || (current.startedAt === startedAt && !isJobTerminal(current.state))
+    const jobId = jobByTicker.get(ticker)
+
+    if (jobId !== undefined) {
+      if (canUpdate) {
+        next[ticker] = {
+          state: 'pending',
+          detail: null,
+          jobId,
+          startedAt,
+        }
+      }
+    } else if (freshSet.has(ticker)) {
+      if (canUpdate) {
+        next[ticker] = {
+          state: 'ok',
+          detail: null,
+          jobId: null,
+          startedAt,
+        }
+      }
+    } else {
+      unhandledTickers.push(ticker)
+      if (current && current.startedAt === startedAt && !isJobTerminal(current.state)) {
+        next[ticker] = {
+          state: 'error',
+          detail: 'No ingestion job was created for this ticker.',
+          jobId: null,
+          startedAt,
+        }
+      }
+    }
+  }
+
+  return { next, unhandledTickers }
 }
 
 export function formatIngestionError(err: unknown): string {

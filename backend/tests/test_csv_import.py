@@ -258,7 +258,7 @@ def test_never_sent_to_providers(monkeypatch):
 def test_daily_refresh_skips_uploads(monkeypatch):
     day, queued = date(2024, 1, 2), []
     monkeypatch.setattr(
-        tasks, "_get_stored_ticker_ranges", lambda: [("CSV:fund", day, day), ("SPY", day, day)])
+        tasks, "_get_refresh_ticker_ranges", lambda: [("CSV:fund", day, day), ("SPY", day, day)])
     monkeypatch.setattr(tasks.ingest_ticker, "apply_async", lambda args, countdown: queued.append((args[0], countdown)))
     assert tasks.refresh_all_tickers.run()["tickers"] == ["SPY"]
     assert queued == [("SPY", 0)]

@@ -10,6 +10,7 @@ from services.cache import cache_get, cache_set
 from services.correlation import asset_coverage, asset_series, asset_stats
 from services.csv_import import is_csv_ticker
 from services.data_fetch import sanitize_error_detail
+from services.fetch_log import plan_load, touch_and_get_fetch_logs
 from workers.celery_app import celery_app
 
 router = APIRouter()
@@ -102,6 +103,7 @@ class LoadRequest(BaseModel):
     tickers: list[str]
     start: date = date(2020, 1, 1)
     end: date = Field(default_factory=date.today)
+    force: bool = False
 
     @field_validator("tickers")
     @classmethod
@@ -130,18 +132,26 @@ class LoadRequest(BaseModel):
 async def load_assets(body: LoadRequest):
     from workers.tasks import ingest_ticker, ingest_fred
 
-    start_str = body.start.isoformat()
-    end_str = body.end.isoformat()
+    entries = await touch_and_get_fetch_logs(body.tickers)
+    to_fetch, fresh = plan_load(
+        body.tickers,
+        body.start,
+        body.end,
+        entries,
+        force=body.force,
+    )
 
     job_ids = []
-    for ticker in body.tickers:
+    for ticker, fetch_start, fetch_end in to_fetch:
+        start_str = fetch_start.isoformat()
+        end_str = fetch_end.isoformat()
         if ticker.startswith("FRED:"):
             task = ingest_fred.delay(ticker, start_str, end_str)
         else:
             task = ingest_ticker.delay(ticker, start_str, end_str)
         job_ids.append({"ticker": ticker, "job_id": task.id})
 
-    return {"jobs": job_ids}
+    return {"jobs": job_ids, "fresh": fresh}
 
 
 def _job_status(job_id: str) -> dict:

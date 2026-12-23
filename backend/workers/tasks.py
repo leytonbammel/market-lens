@@ -1,10 +1,11 @@
 import os
 import asyncio
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 from services.cache import bump_ticker_version
 from services.csv_import import is_csv_ticker
 from services.data_fetch import FredNonRetryableError, sanitize_error_detail
+from services.fetch_log import REFRESH_ACTIVE_DAYS
 from workers.celery_app import celery_app
 
 DATABASE_URL_SYNC = os.getenv(
@@ -43,23 +44,55 @@ def _upsert_rows(rows: list[dict]) -> None:
         conn.close()
 
 
-def _get_stored_ticker_ranges() -> list[tuple[str, date, date]]:
-    """Return (ticker, first_date, last_date) for every ticker stored in price_data."""
+def _record_fetch_log(
+    ticker: str,
+    start: date,
+    end: date,
+    now: datetime | None = None,
+) -> None:
+    """Record a successful provider fetch in fetch_log without renewing last_requested_at on refresh."""
     import psycopg2
 
+    now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    conn = psycopg2.connect(DATABASE_URL_SYNC)
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO fetch_log (ticker, "start", "end", fetched_at, last_requested_at)
+                    VALUES (%(ticker)s, %(start)s, %(end)s, %(now)s, %(now)s)
+                    ON CONFLICT (ticker) DO UPDATE
+                      SET "start" = EXCLUDED."start",
+                          "end" = EXCLUDED."end",
+                          fetched_at = EXCLUDED.fetched_at
+                    """,
+                    {"ticker": ticker, "start": start, "end": end, "now": now_utc},
+                )
+    finally:
+        conn.close()
+
+
+def _get_refresh_ticker_ranges(now: datetime | None = None) -> list[tuple[str, date, date]]:
+    """Return (ticker, start, end) from fetch_log for tickers requested in the last 30 days."""
+    import psycopg2
+
+    now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    cutoff = now_utc - timedelta(days=REFRESH_ACTIVE_DAYS)
     conn = psycopg2.connect(DATABASE_URL_SYNC)
     try:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT ticker, MIN(ts)::date AS first_date, MAX(ts)::date AS last_date
-                FROM price_data
-                GROUP BY ticker
+                SELECT ticker, "start", "end"
+                FROM fetch_log
+                WHERE last_requested_at >= %s
                 ORDER BY ticker ASC
-                """
+                """,
+                (cutoff,),
             )
             rows = cur.fetchall()
-            return [(str(ticker), first_date, last_date) for ticker, first_date, last_date in rows]
+            return [(str(ticker), start_d, end_d) for ticker, start_d, end_d in rows]
     finally:
         conn.close()
 
@@ -94,6 +127,7 @@ def ingest_ticker(self, ticker: str, start: str, end: str):
 
     try:
         _upsert_rows(rows)
+        _record_fetch_log(ticker, start_date, end_date)
     except Exception as exc:
         raise self.retry(exc=exc, countdown=30)
 
@@ -136,6 +170,7 @@ def ingest_fred(self, series_id: str, start: str, end: str):
 
     try:
         _upsert_rows(rows)
+        _record_fetch_log(series_id, start_date, end_date)
     except Exception as exc:
         raise self.retry(exc=exc, countdown=60)
 
@@ -145,14 +180,14 @@ def ingest_fred(self, series_id: str, start: str, end: str):
 
 @celery_app.task(name="refresh_all_tickers")
 def refresh_all_tickers():
-    """Daily refresh: refetch each stored ticker's full range, staggered by countdown."""
-    ranges = [r for r in _get_stored_ticker_ranges() if not is_csv_ticker(r[0])]
-    today = date.today()
+    """Daily refresh: refetch tickers requested in the last 30 days across their logged range extended to today."""
+    ranges = [r for r in _get_refresh_ticker_ranges() if not is_csv_ticker(r[0])]
+    today = datetime.now(timezone.utc).date()
     scheduled: list[str] = []
 
-    for idx, (ticker, first_date, last_date) in enumerate(ranges):
-        start_str = first_date.isoformat()
-        end_str = max(last_date, today).isoformat()
+    for idx, (ticker, logged_start, logged_end) in enumerate(ranges):
+        start_str = logged_start.isoformat()
+        end_str = max(logged_end, today).isoformat()
         countdown = idx * REFRESH_STAGGER_SECONDS
         if ticker.startswith("FRED:"):
             ingest_fred.apply_async(

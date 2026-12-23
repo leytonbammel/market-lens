@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest'
-import type { JobState } from '../src/utils/ingestion.ts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { postLoadAssets } from '../src/api/marketApi.ts'
+import type { JobState, TickerIngestionStatus } from '../src/utils/ingestion.ts'
 import {
+  applyLoadResponse,
   findTickersNeedingLoad,
   formatIngestionError,
   groupLoadBatches,
@@ -112,5 +114,64 @@ describe('ingestion utilities', () => {
     expect(['no_data', 'error', 'ok', 'retrying'].map((s) => isJobUnsatisfied(s as JobState))).toEqual(
       [true, true, false, false]
     )
+  })
+
+  it('marks fresh tickers ok immediately while tracking queued jobs and flagging missing tickers', () => {
+    const startedAt = 1000
+    const prev: Record<string, TickerIngestionStatus> = {
+      SPY: { state: 'pending', detail: null, jobId: null, startedAt },
+      GLD: { state: 'pending', detail: null, jobId: null, startedAt },
+      MISS: { state: 'pending', detail: null, jobId: null, startedAt },
+      NEWER: { state: 'pending', detail: null, jobId: 'newer-job', startedAt: 2000 },
+    }
+
+    const { next, unhandledTickers } = applyLoadResponse(
+      prev,
+      ['SPY', 'GLD', 'MISS', 'NEWER'],
+      {
+        jobs: [{ ticker: 'GLD', job_id: 'job-gld' }],
+        fresh: ['SPY', 'NEWER'],
+      },
+      startedAt
+    )
+
+    expect(next.SPY).toEqual({ state: 'ok', detail: null, jobId: null, startedAt })
+    expect(next.GLD).toEqual({ state: 'pending', detail: null, jobId: 'job-gld', startedAt })
+    expect(next.MISS.state).toBe('error')
+    expect(next.MISS.jobId).toBeNull()
+    // Must not clobber a newer request for the same ticker
+    expect(next.NEWER).toEqual(prev.NEWER)
+    expect(unhandledTickers).toEqual(['MISS'])
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('sends force=false by default and force=true on forced retries in postLoadAssets', async () => {
+    const calls: Array<{ url: string; body: unknown }> = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      calls.push({ url: String(input), body: JSON.parse(String(init?.body ?? '{}')) })
+      return new Response(JSON.stringify({ jobs: [], fresh: ['SPY'] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    })
+
+    const resNormal = await postLoadAssets(['SPY'], '2024-01-01', '2026-12-23')
+    expect(resNormal).toEqual({ jobs: [], fresh: ['SPY'] })
+
+    await postLoadAssets(['SPY'], '2024-01-01', '2026-12-23', undefined, true)
+
+    expect(calls).toEqual([
+      {
+        url: '/api/assets/load',
+        body: { tickers: ['SPY'], start: '2024-01-01', end: '2026-12-23', force: false },
+      },
+      {
+        url: '/api/assets/load',
+        body: { tickers: ['SPY'], start: '2024-01-01', end: '2026-12-23', force: true },
+      },
+    ])
   })
 })

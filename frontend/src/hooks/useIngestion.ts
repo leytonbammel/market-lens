@@ -4,6 +4,7 @@ import { fetchJobStatuses, postLoadAssets } from '../api/marketApi.ts'
 import { createCoalescer } from '../utils/coalesce.ts'
 import type { DateRange } from '../utils/dates.ts'
 import {
+  applyLoadResponse,
   formatIngestionError,
   groupLoadBatches,
   INVALIDATE_INTERVAL_MS,
@@ -79,7 +80,7 @@ export function useIngestion(
   useEffect(() => () => invalidation.cancel(), [invalidation])
 
   const dispatchBatch = useCallback(
-    async (requested: string[], start: string, end: string) => {
+    async (requested: string[], start: string, end: string, force = false) => {
       const tickersToLoad = requested.filter((ticker) => !isCsvTicker(ticker))
       if (tickersToLoad.length === 0) return
 
@@ -111,16 +112,23 @@ export function useIngestion(
       })
 
       try {
-        const response = await postLoadAssets(tickersToLoad, start, end, controller.signal)
+        const response = await postLoadAssets(
+          tickersToLoad,
+          start,
+          end,
+          controller.signal,
+          force
+        )
         if (!mountedRef.current) return
 
         const returnedTickers = new Set(response.jobs.map((job) => job.ticker))
+        const freshTickers = new Set(response.fresh ?? [])
 
         for (const ticker of tickersToLoad) {
           if (postControllersRef.current.get(ticker) === controller) {
             postControllersRef.current.delete(ticker)
           }
-          if (!returnedTickers.has(ticker)) {
+          if (!returnedTickers.has(ticker) && !freshTickers.has(ticker)) {
             if (previousRanges[ticker]) {
               requestedRangesRef.current[ticker] = previousRanges[ticker]!
             } else {
@@ -129,34 +137,7 @@ export function useIngestion(
           }
         }
 
-        setStatuses((prev) => {
-          const next = { ...prev }
-          for (const job of response.jobs) {
-            const current = next[job.ticker]
-            if (!current || (current.startedAt === startedAt && !isJobTerminal(current.state))) {
-              next[job.ticker] = {
-                state: 'pending',
-                detail: null,
-                jobId: job.job_id,
-                startedAt,
-              }
-            }
-          }
-          for (const ticker of tickersToLoad) {
-            if (!returnedTickers.has(ticker)) {
-              const current = next[ticker]
-              if (current && current.startedAt === startedAt && !isJobTerminal(current.state)) {
-                next[ticker] = {
-                  state: 'error',
-                  detail: 'No ingestion job was created for this ticker.',
-                  jobId: null,
-                  startedAt,
-                }
-              }
-            }
-          }
-          return next
-        })
+        setStatuses((prev) => applyLoadResponse(prev, tickersToLoad, response, startedAt).next)
       } catch (err) {
         if (!mountedRef.current) return
         const detail = formatIngestionError(err)
@@ -361,7 +342,7 @@ export function useIngestion(
   const retryTicker = useCallback(
     (ticker: string) => {
       delete requestedRangesRef.current[ticker]
-      void dispatchBatch([ticker], dateRange.start, dateRange.end)
+      void dispatchBatch([ticker], dateRange.start, dateRange.end, true)
     },
     [dateRange.start, dateRange.end, dispatchBatch]
   )
@@ -372,7 +353,7 @@ export function useIngestion(
     for (const ticker of failed) {
       delete requestedRangesRef.current[ticker]
     }
-    void dispatchBatch(failed, dateRange.start, dateRange.end)
+    void dispatchBatch(failed, dateRange.start, dateRange.end, true)
   }, [selectedTickers, dateRange.start, dateRange.end, dispatchBatch])
 
   const isAnyLoading = selectedTickers.some((ticker) => {

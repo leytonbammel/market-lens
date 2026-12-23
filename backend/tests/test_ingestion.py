@@ -180,14 +180,17 @@ def test_ingest_fred_retries_on_5xx_and_bumps_version_on_ok(monkeypatch):
         return sample
 
     upserted = []
+    logged = []
     bumped = []
     monkeypatch.setattr(data_fetch_mod, "fetch_fred_series", ok_fetch)
     monkeypatch.setattr(tasks_mod, "_upsert_rows", lambda rows: upserted.extend(rows))
+    monkeypatch.setattr(tasks_mod, "_record_fetch_log", lambda *a: logged.append(a))
     monkeypatch.setattr(tasks_mod, "bump_ticker_version", lambda t: bumped.append(t))
 
     out = tasks_mod.ingest_fred.run("FRED:DGS10", "2024-01-01", "2024-01-10")
     assert out == {"status": "ok", "series_id": "FRED:DGS10", "rows": 1}
     assert len(upserted) == 1
+    assert logged == [("FRED:DGS10", date(2024, 1, 1), date(2024, 1, 10))]
     assert bumped == ["FRED:DGS10"]
 
 
@@ -234,11 +237,12 @@ def test_ingest_ticker_bumps_version_after_upsert(monkeypatch):
     events = []
     monkeypatch.setattr(data_fetch_mod, "fetch_prices", lambda t, s, e: sample)
     monkeypatch.setattr(tasks_mod, "_upsert_rows", lambda rows: events.append(("upsert", len(rows))))
+    monkeypatch.setattr(tasks_mod, "_record_fetch_log", lambda t, s, e: events.append(("log", t)))
     monkeypatch.setattr(tasks_mod, "bump_ticker_version", lambda t: events.append(("bump", t)))
 
     out = tasks_mod.ingest_ticker.run("SPY", "2024-01-01", "2024-01-10")
     assert out == {"status": "ok", "ticker": "SPY", "rows": 1}
-    assert events == [("upsert", 1), ("bump", "SPY")]
+    assert events == [("upsert", 1), ("log", "SPY"), ("bump", "SPY")]
 
 
 # --- Cache correctness (versions + Yahoo search failure) ---
@@ -334,6 +338,10 @@ def test_load_request_defaults_and_validation(monkeypatch):
             queued.append((self.name, ticker, start, end))
             return SimpleNamespace(id=f"job-{ticker}")
 
+    async def no_logs(tickers):
+        return {}
+
+    monkeypatch.setattr(assets_router, "touch_and_get_fetch_logs", no_logs)
     monkeypatch.setattr(tasks_mod, "ingest_ticker", FakeTask("ticker"))
     monkeypatch.setattr(tasks_mod, "ingest_fred", FakeTask("fred"))
 
@@ -344,6 +352,7 @@ def test_load_request_defaults_and_validation(monkeypatch):
     )
     assert resp.status_code == 200, resp.text
     assert len(resp.json()["jobs"]) == 6
+    assert resp.json()["fresh"] == []
     assert queued[0] == ("ticker", "SPY", "2020-01-01", date.today().isoformat())
     assert queued[1] == ("fred", "FRED:DGS10", "2020-01-01", date.today().isoformat())
 

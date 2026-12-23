@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Float, BigInteger, DateTime
+from sqlalchemy import Column, String, Float, BigInteger, Date, DateTime
 from sqlalchemy.orm import DeclarativeBase
 
 
@@ -24,3 +24,15 @@ class UploadedSeries(Base):
     ticker = Column(String, primary_key=True)
     ts = Column(DateTime(timezone=True), primary_key=True)
     close = Column(Float, nullable=False)
+
+
+class FetchLog(Base):
+    """Coverage and recency of provider fetches; written only after successful upserts."""
+
+    __tablename__ = "fetch_log"
+
+    ticker = Column(String, primary_key=True)
+    start = Column(Date, nullable=False)
+    end = Column(Date, nullable=False)
+    fetched_at = Column(DateTime(timezone=True), nullable=False)
+    last_requested_at = Column(DateTime(timezone=True), nullable=False)

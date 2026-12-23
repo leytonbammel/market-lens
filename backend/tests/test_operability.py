@@ -183,7 +183,7 @@ def test_refresh_all_tickers_refetches_full_range_staggered_and_routes_fred(monk
         ("FRED:DGS10", date(2019, 6, 1), date(2025, 1, 9)),
         ("SPY", date(2021, 3, 15), date(2025, 1, 10)),
     ]
-    monkeypatch.setattr(tasks_mod, "_get_stored_ticker_ranges", lambda: stored)
+    monkeypatch.setattr(tasks_mod, "_get_refresh_ticker_ranges", lambda: stored)
 
     dispatched = []
 
@@ -198,7 +198,7 @@ def test_refresh_all_tickers_refetches_full_range_staggered_and_routes_fred(monk
     monkeypatch.setattr(tasks_mod.ingest_ticker, "apply_async", fake_ticker_apply_async)
     monkeypatch.setattr(tasks_mod.ingest_fred, "apply_async", fake_fred_apply_async)
 
-    today_iso = date.today().isoformat()
+    today_iso = datetime.now(timezone.utc).date().isoformat()
     with caplog.at_level(logging.DEBUG):
         result = tasks_mod.refresh_all_tickers.run()
 

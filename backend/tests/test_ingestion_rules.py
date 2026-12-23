@@ -79,7 +79,12 @@ def test_only_known_yahoo_reasons_mean_no_data(monkeypatch, reason, missing):
 @pytest.fixture
 def queued(monkeypatch):
     jobs = []
+
+    async def no_logs(tickers):
+        return {}
+
     task = SimpleNamespace(delay=lambda *args: jobs.append(args) or SimpleNamespace(id="job"))
+    monkeypatch.setattr(assets_router, "touch_and_get_fetch_logs", no_logs)
     monkeypatch.setattr(tasks_mod, "ingest_ticker", task)
     monkeypatch.setattr(tasks_mod, "ingest_fred", task)
     return jobs
