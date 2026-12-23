@@ -1,10 +1,32 @@
 import type {
+  PortfolioBenchmark,
   PortfolioExcludedAsset,
   PortfolioExclusionReason,
   PortfolioFrequency,
   PortfolioReason,
   PortfolioResponse,
+  WeightPresetMethod,
+  WeightPresetResponse,
 } from '../api/marketApi.ts'
+import { isCsvTicker } from './presets.ts'
+import type { DashboardView } from './views.ts'
+
+export const DEFAULT_PORTFOLIO_BENCHMARK = 'SPY'
+export const COMMON_PORTFOLIO_BENCHMARKS: readonly string[] = ['SPY', 'QQQ', 'VT', 'AGG']
+
+export const WEIGHT_PRESETS: readonly { method: WeightPresetMethod; label: string; hint: string }[] =
+  [
+    {
+      method: 'inverse_volatility',
+      label: 'Inverse volatility',
+      hint: 'Weight each asset by 1 / its past volatility, ignoring correlations',
+    },
+    {
+      method: 'min_variance',
+      label: 'Minimum variance',
+      hint: 'The long-only mix with the lowest past variance; some assets may get 0',
+    },
+  ]
 
 export type PortfolioChartMode = 'index' | 'drawdown'
 
@@ -217,6 +239,8 @@ export function formatPortfolioExclusionReason(reason: PortfolioExclusionReason)
       return 'no data in selected range'
     case 'non_positive_price':
       return 'non-positive price in range (return undefined)'
+    case 'no_variation':
+      return 'price never changed'
     default:
       return String(reason)
   }
@@ -388,4 +412,83 @@ export function shouldHidePortfolioWeekends(dates: readonly string[]): boolean {
     if (day === 0 || day === 6) return false
   }
   return true
+}
+
+/** The benchmark, when the open view needs it and neither the basket nor an import has it. */
+export function getPortfolioBenchmarkToLoad(
+  view: DashboardView,
+  selectedTickers: readonly string[],
+  benchmark: string
+): string | null {
+  if (view !== 'portfolio' || selectedTickers.length === 0) return null
+  return selectedTickers.includes(benchmark) || isCsvTicker(benchmark) ? null : benchmark
+}
+
+export function formatBenchmarkReason(
+  benchmark: Pick<PortfolioBenchmark, 'ticker' | 'reason'>
+): string {
+  switch (benchmark.reason) {
+    case 'not_investable':
+      return `${benchmark.ticker} is a rate, spread, or macro index, so it has no return to compare with. Choose a price asset.`
+    case 'no_data':
+      return isCsvTicker(benchmark.ticker)
+        ? `${benchmark.ticker} has no values in this range or is not imported here.`
+        : `No data for ${benchmark.ticker} in this range.`
+    case 'non_positive_price':
+      return `${benchmark.ticker} has a price at or below zero in this range, so its return is undefined.`
+    case 'no_common_dates':
+      return `${benchmark.ticker} and the portfolio share fewer than 2 dates in this range.`
+    default:
+      return `No comparison with ${benchmark.ticker} is available.`
+  }
+}
+
+/** What the comparison covers: "250 daily returns, 2025-01-02 to 2025-12-31". */
+export function formatBenchmarkPeriod(
+  benchmark: Pick<PortfolioBenchmark, 'dates' | 'observations' | 'frequency'>,
+  portfolioFrequency: PortfolioFrequency | null
+): string {
+  const { dates, observations, frequency } = benchmark
+  // The dates are those of the portfolio's line, so they are written as its periods.
+  const first = formatPortfolioDate(dates[0], portfolioFrequency)
+  const last = formatPortfolioDate(dates[dates.length - 1], portfolioFrequency)
+  return `${observations} ${frequency ?? 'common'} return${observations === 1 ? '' : 's'}, ${first} to ${last}`
+}
+
+/** Weights on the 0-100 scale of the inputs. Assets the preset could not use get 0. */
+export function presetToWeights(
+  tickers: readonly string[],
+  preset: Pick<WeightPresetResponse, 'weights'>
+): Record<string, number> {
+  return Object.fromEntries(
+    tickers.map((ticker) => [ticker, roundWeight((preset.weights[ticker] ?? 0) * 100, 4)])
+  )
+}
+
+export function formatPresetReason(preset: WeightPresetResponse): string {
+  switch (preset.reason) {
+    case 'no_assets':
+      return 'No selected asset has usable prices in this range.'
+    case 'no_common_dates':
+      return 'The assets share fewer than 2 dates in this range. Remove a shorter series or change the range.'
+    case 'too_few_observations':
+      return `Only ${preset.observations} common ${preset.frequency ?? ''} returns, too few to estimate these weights. Choose a longer range or fewer assets.`
+    default:
+      return 'These weights are unavailable.'
+  }
+}
+
+/** What applied weights were fitted to. */
+export function formatPresetBasis(preset: WeightPresetResponse): string {
+  const label = WEIGHT_PRESETS.find((item) => item.method === preset.method)?.label ?? preset.method
+  const start = preset.start ? formatPortfolioDate(preset.start, preset.frequency) : ''
+  const end = preset.end ? formatPortfolioDate(preset.end, preset.frequency) : ''
+  const limit = preset.limited_by ? ` (start limited by ${preset.limited_by})` : ''
+  const unused = preset.excluded
+    .map((item) => `${item.ticker} (${formatPortfolioExclusionReason(item.reason)})`)
+    .join(', ')
+  return (
+    `${label}, fitted to ${preset.observations} ${preset.frequency ?? ''} returns, ${start} to ${end}${limit}.` +
+    (unused ? ` Set to 0: ${unused}.` : '')
+  )
 }

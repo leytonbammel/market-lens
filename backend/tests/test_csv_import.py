@@ -348,7 +348,11 @@ def test_extreme_values_stay_json_safe(use_prices, monkeypatch, kind):
     calls = [(f"/correlations/{p}", basket) for p in ("matrix", "leadlag", "diversification")]
     calls += [("/assets/stats", basket), ("/assets/series", basket),
               ("/correlations/stress", {**basket, "benchmark": "CSV:wild"}),
-              ("/portfolio", {**basket, "weights": "1,1,1,1"})]
+              ("/portfolio", {**basket, "weights": "1,1,1,1"}),
+              ("/portfolio", {**basket, "weights": "1,1,1,1", "benchmark": "CSV:wild"}),
+              ("/portfolio", {**basket, "weights": "0,0,0,1", "benchmark": "CSV:wild"}),
+              ("/portfolio/preset", {**basket, "method": "inverse_volatility"}),
+              ("/portfolio/preset", {**basket, "method": "min_variance"})]
     calls += [(f"/pairs/{p}", {"a": "CSV:wild", "b": b, **window})
               for p in ("chart", "ccf", "rolling", "cointegration", "scatter")
               for b in ("SPY", "CSV:neg", "CSV:flat")]
@@ -376,7 +380,10 @@ def test_an_imported_rate_is_treated_like_a_built_in_one(use_prices, monkeypatch
         calls += [("/assets/stats", basket), ("/assets/series", basket),
                   ("/correlations/stress", {**basket, "benchmark": "SPY"}),
                   ("/correlations/stress", {**basket, "benchmark": ticker}),
-                  ("/portfolio", {**basket, "weights": "1,1,1"})]
+                  ("/portfolio", {**basket, "weights": "1,1,1"}),
+                  ("/portfolio", {**basket, "weights": "1,0,1", "benchmark": ticker}),
+                  ("/portfolio/preset", {**basket, "method": "inverse_volatility"}),
+                  ("/portfolio/preset", {**basket, "method": "min_variance"})]
         calls += [(f"/pairs/{p}", {"a": a, "b": b, **window})
                   for p in ("chart", "ccf", "rolling", "cointegration", "scatter")
                   for a, b in ((ticker, "SPY"), ("SPY", ticker))]

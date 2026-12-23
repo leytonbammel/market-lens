@@ -6,6 +6,7 @@ import {
   todayIso,
 } from './dates.ts'
 import {
+  DEFAULT_PORTFOLIO_BENCHMARK,
   formatWeightForUrl,
   hasCustomWeights,
   parseUrlWeightsParam,
@@ -39,6 +40,7 @@ export interface ParsedUrlState {
   portfolioWeightsList?: number[]
   heatmapRegime?: HeatmapRegime
   stressBenchmark?: string
+  portfolioBenchmark?: string
 }
 
 export interface SerializableUrlState {
@@ -51,6 +53,7 @@ export interface SerializableUrlState {
   portfolioWeights?: Record<string, number>
   heatmapRegime?: HeatmapRegime
   stressBenchmark?: string
+  portfolioBenchmark?: string
 }
 
 const VALID_MIN_WINDOW = 10
@@ -171,6 +174,14 @@ export function parseUrlState(search: string, today: string = todayIso()): Parse
     result.stressBenchmark = DEFAULT_STRESS_BENCHMARK
   }
 
+  const rawPortfolioBenchmark = canonicalTicker(params.get('bench_p') ?? '')
+  if (rawPortfolioBenchmark && TICKER_RE.test(rawPortfolioBenchmark)) {
+    result.hasParams = true
+    result.portfolioBenchmark = rawPortfolioBenchmark
+  } else if (result.selectedTickers !== undefined) {
+    result.portfolioBenchmark = DEFAULT_PORTFOLIO_BENCHMARK
+  }
+
   return result
 }
 
@@ -207,6 +218,9 @@ export function serializeUrlState(state: SerializableUrlState): string {
   }
   if (state.stressBenchmark && state.stressBenchmark !== DEFAULT_STRESS_BENCHMARK) {
     parts.push(`bench=${encodeURIComponent(state.stressBenchmark)}`)
+  }
+  if (state.portfolioBenchmark && state.portfolioBenchmark !== DEFAULT_PORTFOLIO_BENCHMARK) {
+    parts.push(`bench_p=${encodeURIComponent(state.portfolioBenchmark)}`)
   }
   return `?${parts.join('&')}`
 }

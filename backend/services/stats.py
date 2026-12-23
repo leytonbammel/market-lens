@@ -44,6 +44,11 @@ STRESS_NOTE = (
     "moves, which tends to lower them, while more volatile days tend to raise them. A gap "
     "between the two matrices is not by itself evidence that assets behave differently in stress."
 )
+PRESET_NOTE = (
+    "In-sample: these weights are fitted to the past returns of this same period, so the "
+    "portfolio shown for it looks better than anyone could have achieved at the time. "
+    "Volatilities and correlations change. Historical calculation only, not investment advice."
+)
 MIN_ANNUALISE_DAYS = 30  # compounding a shorter span to a year is meaningless
 _EPS = 1e-10  # standard deviations below this are floating-point noise
 
@@ -791,10 +796,205 @@ def _stale_in_last_period(
         own = low[1] if low else None
         if own == period:
             continue
-        last = s.index[s.index.to_period(period) == common_end.to_period(period)][-1]
+        # Not always within that period: a week across a month end may be dated before it.
+        last = s.index[s.index.to_period(period) <= common_end.to_period(period)][-1]
         if (period_end - _covered(last, own)).days > LIMITED_BY_MIN_DAYS:
             stale.append({"ticker": name, "last": last.strftime("%Y-%m-%d")})
     return stale
+
+
+def _start_limited_by(held: dict[str, pd.Series], common_start: pd.Timestamp) -> str | None:
+    """The series whose start, over a week after the earliest, cuts the common history."""
+    starts = {name: s.index[0] for name, s in held.items()}
+    first, last = min(starts.values()), max(starts.values())
+    if common_start > first and (last - first).days > LIMITED_BY_MIN_DAYS:
+        return max(starts, key=starts.get)
+    return None
+
+
+def _usable(
+    prices: pd.DataFrame, ticker: str, kinds: Kinds | None
+) -> tuple[pd.Series, str | None]:
+    """The cleaned prices, and why a portfolio cannot hold them, or None if it can."""
+    s = _clean(prices[ticker]) if ticker in prices.columns else pd.Series(dtype=float)
+    if not is_investable(ticker, kinds):
+        return s, "not_investable"
+    if s.empty:
+        return s, "no_data"
+    # A return through zero is undefined, and skipping it would hide the loss.
+    return s, "non_positive_price" if (s <= 0).any() else None
+
+
+def _annualised(growth: float, days: int) -> float | None:
+    """Yearly return of a total growth factor, or None over too short a span."""
+    if days < MIN_ANNUALISE_DAYS:
+        return None
+    try:
+        return math.expm1(math.log(growth) / (days / 365.25))
+    except OverflowError:  # an extreme move over a short span
+        return None
+
+
+def _compare_with_benchmark(
+    growth: pd.Series,
+    held: dict[str, pd.Series],
+    ticker: str,
+    prices: pd.DataFrame,
+    kinds: Kinds | None,
+    end: date | None,
+) -> dict[str, Any]:
+    """The portfolio's growth against a benchmark, on their common dates.
+
+    With a benchmark slower than the portfolio, the portfolio's own line is sampled at the
+    last value of each period; it is not rebalanced differently. "dates" are always dates of
+    the portfolio's line, and "index" starts at that line's value on the first of them.
+    Tracking difference is the gap between the annualised returns, and tracking error the
+    annualised volatility of the return gap per period. With no result, "reason" says why.
+    """
+    s, reason = _usable(prices, ticker, kinds)
+    result: dict[str, Any] = {
+        "ticker": ticker,
+        "reason": reason,
+        "dates": [],
+        "index": [],
+        "beta": None,
+        "ann_return": None,
+        "portfolio_ann_return": None,
+        "tracking_difference": None,
+        "tracking_error": None,
+        "observations": 0,
+        "frequency": None,
+        "stale_in_last_period": [],
+    }
+    if reason:
+        return result
+
+    own, both = _slowest(held), _slowest({**held, ticker: s})
+    line = pd.DataFrame({"portfolio": growth, "day": growth.index})
+    if both:
+        result["frequency"], period = FREQUENCIES[both[1]], both[1]
+        if own:
+            # Labels are the first day of a period. A week belongs to the month in which
+            # it was measured, which can be the one after its first day.
+            days = pd.concat([pd.Series(h.index, h.index.to_period(own[1])) for h in held.values()])
+            line.index = pd.DatetimeIndex(
+                days.groupby(level=0).max().reindex(growth.index.to_period(own[1]))
+            )
+        line, bench = _per_period(line, period), _per_period(s, period)
+    else:
+        result["frequency"], bench = "daily", s
+    common = line.join(bench.rename("benchmark"), how="inner")
+    if len(common) < 2:
+        result["reason"] = "no_common_dates"
+        return result
+
+    levels, days = common[["portfolio", "benchmark"]], pd.DatetimeIndex(common["day"])
+    returns = (levels / levels.shift() - 1).iloc[1:]
+    mix, bench = returns["portfolio"], returns["benchmark"]
+    span_days = (days[-1] - days[0]).days
+    total = levels.iloc[-1] / levels.iloc[0]
+    mine, theirs = (_annualised(total[c], span_days) for c in levels)
+    if len(returns) >= MIN_OBSERVATIONS:
+        if bench.std() > _EPS:
+            result["beta"] = _num(mix.cov(bench) / bench.var())
+        per_year = len(returns) / (span_days / 365.25)
+        result["tracking_error"] = _num((mix - bench).std() * math.sqrt(per_year), 6)
+    if None not in (mine, theirs):
+        result["tracking_difference"] = _num(mine - theirs, 6)
+    joined = levels["benchmark"] / levels["benchmark"].iloc[0] * levels["portfolio"].iloc[0]
+    return {
+        **result,
+        "dates": _dates(days),
+        "index": [_num(v * 100) for v in joined],
+        "ann_return": _num(theirs, 6),
+        "portfolio_ann_return": _num(mine, 6),
+        "observations": len(returns),
+        "stale_in_last_period": _stale_in_last_period(
+            {**held, ticker: s}, common.index[-1], end
+        ),
+    }
+
+
+def _min_variance(returns: np.ndarray) -> np.ndarray:
+    """Weights >= 0 with sum 1 and the least variance; one column of returns per asset.
+
+    For a fixed mix u, the best multiple of it in min |X w|^2 + (sum(w) - 1)^2 has the value
+    v / (v + 1), where v is the variance of u. That grows with v, so this non-negative least
+    squares problem has the same best mix, which is then scaled to a sum of 1. It is solved
+    for w * volatility, so assets of very different scale do not disturb each other.
+    """
+    from scipy.optimize import nnls
+
+    vol = returns.std(axis=0, ddof=1)
+    scaled = (returns - returns.mean(axis=0)) / vol / math.sqrt(len(returns) - 1)
+    inverse = vol.min() / vol
+    y, _ = nnls(np.vstack([scaled, inverse]), np.append(np.zeros(len(returns)), 1.0))
+    return y * inverse / (y * inverse).sum()
+
+
+def preset_weights(
+    prices: pd.DataFrame, tickers: list[str], method: str, kinds: Kinds | None = None
+) -> dict[str, Any]:
+    """Weights from the past returns of the assets a portfolio can hold, on common dates.
+
+    Uses simple returns and the frequency of the slowest asset, as `portfolio` does. An asset
+    that never moved in that time is left out ("no_variation"): it would take all the weight.
+    With no result, "reason" is no_assets, no_common_dates or too_few_observations.
+    """
+    series, excluded = {}, []
+    for t in dict.fromkeys(tickers):
+        s, reason = _usable(prices, t, kinds)
+        if reason:
+            excluded.append({"ticker": t, "reason": reason})
+        else:
+            series[t] = s
+    result: dict[str, Any] = {
+        "method": method,
+        "weights": {},
+        "excluded": excluded,
+        "reason": None,
+        "start": None,
+        "end": None,
+        "observations": 0,
+        "frequency": None,
+        "limited_by": None,
+        "note": PRESET_NOTE,
+    }
+    while series:
+        levels = _align(series)
+        returns = (levels / levels.shift() - 1).iloc[1:]
+        flat = [t for t in series if len(returns) >= MIN_OBSERVATIONS and returns[t].std() < _EPS]
+        if not flat:
+            break
+        # Without them the common dates may be longer, so align again.
+        for t in flat:
+            del series[t]
+            excluded.append({"ticker": t, "reason": "no_variation"})
+    if not series:
+        result["reason"] = "no_assets"
+        return result
+
+    slowest = _slowest(series)
+    result["frequency"] = FREQUENCIES[slowest[1]] if slowest else "daily"
+    if len(levels) < 2:
+        result["reason"] = "no_common_dates"
+        return result
+    result["start"], result["end"] = _dates(levels.index[[0, -1]])
+    result["observations"] = len(returns)
+    result["limited_by"] = _start_limited_by(series, levels.index[0])
+    # With few observations per asset a covariance matrix is mostly sampling noise.
+    needed = max(MIN_OBSERVATIONS, 2 * len(series) if method == "min_variance" else 0)
+    if len(returns) < needed:
+        result["reason"] = "too_few_observations"
+        return result
+
+    if method == "min_variance":
+        weights = _min_variance(returns.to_numpy())
+    else:
+        inverse = 1 / returns.std().to_numpy()
+        weights = inverse / inverse.sum()
+    result["weights"] = {t: _num(w, 6) for t, w in zip(series, weights)}
+    return result
 
 
 def portfolio(
@@ -803,6 +1003,7 @@ def portfolio(
     weights: list[float],
     kinds: Kinds | None = None,
     end: date | None = None,
+    benchmark: str | None = None,
 ) -> dict[str, Any]:
     """Growth of 100 in a mix rebalanced every period, on the assets' common dates.
 
@@ -813,22 +1014,16 @@ def portfolio(
     or that of the slowest held asset, which "frequency_limited_by" names if others are faster.
     "stale_in_last_period" lists faster assets whose data stops well before that period's end
     (`end` is the last day data could exist for) and that "end_limited_by" does not name.
-    With no result, "reason" is no_assets or no_common_dates.
+    With no result, "reason" is no_assets or no_common_dates. "benchmark" compares the result
+    with `benchmark`, which never changes the portfolio itself; it is None without a result.
     """
     series, raw, excluded = {}, {}, []
     for t, weight in zip(tickers, weights, strict=True):
-        s = _clean(prices[t]) if t in prices.columns else pd.Series(dtype=float)
-        if not is_investable(t, kinds):
-            reason = "not_investable"
-        elif s.empty:
-            reason = "no_data"
-        elif (s <= 0).any():
-            # A return through zero is undefined, and skipping it would hide the loss.
-            reason = "non_positive_price"
+        s, reason = _usable(prices, t, kinds)
+        if reason:
+            excluded.append({"ticker": t, "reason": reason})
         else:
             series[t], raw[t] = s, weight
-            continue
-        excluded.append({"ticker": t, "reason": reason})
 
     total = sum(raw.values())
     result: dict[str, Any] = {
@@ -848,6 +1043,7 @@ def portfolio(
         "stale_in_last_period": [],
         "frequency": None,
         "frequency_limited_by": None,
+        "benchmark": None,
     }
     if total <= 0:
         result["reason"] = "no_assets"
@@ -865,10 +1061,7 @@ def portfolio(
         result["reason"] = "no_common_dates"
         return result
 
-    starts = {t: series[t].index[0] for t in held}
-    first, last = min(starts.values()), max(starts.values())
-    if levels.index[0] > first and (last - first).days > LIMITED_BY_MIN_DAYS:
-        result["limited_by"] = max(starts, key=starts.get)
+    result["limited_by"] = _start_limited_by(used, levels.index[0])
     result["end_limited_by"] = _end_limited_by(used, levels.index[-1])
     result["stale_in_last_period"] = [
         item
@@ -883,12 +1076,7 @@ def portfolio(
     span_days = (levels.index[-1] - levels.index[0]).days
     years = span_days / 365.25
 
-    ann_return = ann_vol = sharpe = None
-    if span_days >= MIN_ANNUALISE_DAYS:
-        try:
-            ann_return = math.expm1(math.log(growth.iloc[-1]) / years)
-        except OverflowError:  # an extreme move over a short span
-            pass
+    ann_return, ann_vol, sharpe = _annualised(growth.iloc[-1], span_days), None, None
     if len(mix) >= 2:
         ann_vol = float(mix.std() * math.sqrt(len(mix) / years))
         if mix.std() > _EPS:
@@ -896,6 +1084,8 @@ def portfolio(
             result["risk_contribution"] = {t: _num(shares.get(t, 0.0), 6) for t in raw}
             if ann_return is not None:
                 sharpe = ann_return / ann_vol
+    if benchmark:
+        result["benchmark"] = _compare_with_benchmark(growth, used, benchmark, prices, kinds, end)
     return {
         **result,
         "dates": _dates(levels.index),

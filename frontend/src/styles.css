@@ -1309,6 +1309,12 @@ button {
   min-width: 0;
 }
 
+.weight-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 .weight-table-head {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 84px 58px;

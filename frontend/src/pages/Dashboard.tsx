@@ -30,6 +30,7 @@ import { useMissingNames } from '../hooks/useMissingNames.ts'
 import { useResolvedTheme } from '../hooks/useTheme.ts'
 import { useUrlSync } from '../hooks/useUrlSync.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
+import { getPortfolioBenchmarkToLoad } from '../utils/portfolio.ts'
 import { matchGlobalShortcut } from '../utils/shortcuts.ts'
 import { getStressBenchmarkToLoad } from '../utils/stress.ts'
 
@@ -43,12 +44,16 @@ export default function Dashboard() {
   const dateRange = useResolvedDateRange()
   const heatmapRegime = useMarketStore((s) => s.heatmapRegime)
   const stressBenchmark = useMarketStore((s) => s.stressBenchmark)
+  const portfolioBenchmark = useMarketStore((s) => s.portfolioBenchmark)
   const { resolvedTheme, toggleTheme } = useResolvedTheme()
   const queryString = useUrlSync()
   const { statuses, retryTicker, retryAllFailed, isAnyLoading } = useIngestion(
     selectedTickers,
     dateRange,
-    getStressBenchmarkToLoad(heatmapRegime, selectedTickers, stressBenchmark)
+    [
+      getStressBenchmarkToLoad(heatmapRegime, selectedTickers, stressBenchmark),
+      getPortfolioBenchmarkToLoad(activeView, selectedTickers, portfolioBenchmark),
+    ]
   )
 
   useMissingNames(selectedTickers)
@@ -319,7 +324,11 @@ export default function Dashboard() {
     if (activeView === 'portfolio') {
       return (
         <div className="workspace-stack">
-          <PortfolioView statuses={statuses} isAnyLoading={isAnyLoading} />
+          <PortfolioView
+            statuses={statuses}
+            isAnyLoading={isAnyLoading}
+            onRetryTicker={retryTicker}
+          />
         </div>
       )
     }

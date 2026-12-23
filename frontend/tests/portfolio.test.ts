@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { WeightPresetResponse } from '../src/api/marketApi.ts'
 import {
   buildRiskContributionRows,
   buildWeightDrafts,
@@ -6,6 +7,12 @@ import {
   computePortfolioDrawdownYRange,
   computeRiskBarXRange,
   equalWeightValue,
+  formatBenchmarkPeriod,
+  formatBenchmarkReason,
+  formatPresetBasis,
+  formatPresetReason,
+  getPortfolioBenchmarkToLoad,
+  presetToWeights,
   formatPortfolioExclusionReason,
   formatPortfolioReason,
   formatPortfolioDate,
@@ -233,5 +240,64 @@ describe('portfolio utilities', () => {
 
     expect(shouldHidePortfolioWeekends(['2025-01-02', '2025-01-03', '2025-01-06'])).toBe(true)
     expect(shouldHidePortfolioWeekends(['2025-01-03', '2025-01-04', '2025-01-05'])).toBe(false)
+  })
+})
+
+describe('portfolio benchmark', () => {
+  it('is loaded only when the view needs it and nothing else provides it', () => {
+    expect(getPortfolioBenchmarkToLoad('portfolio', ['GLD'], 'SPY')).toBe('SPY')
+    expect(getPortfolioBenchmarkToLoad('overview', ['GLD'], 'SPY')).toBeNull()
+    expect(getPortfolioBenchmarkToLoad('portfolio', ['GLD', 'SPY'], 'SPY')).toBeNull()
+    expect(getPortfolioBenchmarkToLoad('portfolio', [], 'SPY')).toBeNull()
+    expect(getPortfolioBenchmarkToLoad('portfolio', ['GLD'], 'CSV:Fund')).toBeNull()
+  })
+
+  it('describes the period in the terms of the portfolio dates', () => {
+    const dates = ['2025-01-01', '2025-03-01']
+    expect(formatBenchmarkPeriod({ dates, observations: 2, frequency: 'monthly' }, 'monthly')).toBe(
+      '2 monthly returns, Jan 2025 to Mar 2025'
+    )
+    // A monthly benchmark compared with a daily portfolio is measured on real days.
+    expect(formatBenchmarkPeriod({ dates, observations: 1, frequency: 'monthly' }, 'daily')).toBe(
+      '1 monthly return, 2025-01-01 to 2025-03-01'
+    )
+  })
+
+  it('explains a missing comparison', () => {
+    expect(formatBenchmarkReason({ ticker: 'FRED:DGS10', reason: 'not_investable' })).toMatch(/rate/)
+    expect(formatBenchmarkReason({ ticker: 'CSV:x', reason: 'no_data' })).toMatch(/not imported/)
+  })
+})
+
+describe('weight presets', () => {
+  const preset: WeightPresetResponse = {
+    method: 'min_variance',
+    weights: { GLD: 0.333333, TLT: 0.666667 },
+    excluded: [{ ticker: 'FRED:DGS10', reason: 'not_investable' }],
+    reason: null,
+    start: '2024-01-01',
+    end: '2025-12-01',
+    observations: 23,
+    frequency: 'monthly',
+    limited_by: 'TLT',
+    note: '',
+  }
+
+  it('turns fractions into input weights, with 0 for what was left out', () => {
+    expect(presetToWeights(['FRED:DGS10', 'GLD', 'TLT'], preset)).toEqual({
+      'FRED:DGS10': 0,
+      GLD: 33.3333,
+      TLT: 66.6667,
+    })
+  })
+
+  it('says what the weights were fitted to, or why there are none', () => {
+    expect(formatPresetBasis(preset)).toBe(
+      'Minimum variance, fitted to 23 monthly returns, Jan 2024 to Dec 2025 (start limited by TLT). ' +
+        'Set to 0: FRED:DGS10 (not investable (rate, spread, or macro index)).'
+    )
+    expect(formatPresetReason({ ...preset, reason: 'too_few_observations' })).toMatch(
+      /Only 23 common monthly returns/
+    )
   })
 })

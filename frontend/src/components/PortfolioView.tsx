@@ -1,5 +1,10 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { usePortfolio } from '../api/marketApi.ts'
+import {
+  fetchWeightPreset,
+  usePortfolio,
+  type WeightPresetMethod,
+  type WeightPresetResponse,
+} from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import {
@@ -8,17 +13,24 @@ import {
   formatSignedRatio,
   getSignedTone,
 } from '../utils/assetStats.ts'
+import { formatFixed } from '../utils/numbers.ts'
 import {
   buildRiskContributionRows,
   buildWeightDrafts,
+  COMMON_PORTFOLIO_BENCHMARKS,
   computeNormalizedShares,
   computePortfolioDrawdownYRange,
   computeRiskBarXRange,
+  formatBenchmarkPeriod,
+  formatBenchmarkReason,
   formatPortfolioDate,
   formatPortfolioExclusionReason,
   formatPortfolioReason,
+  formatPresetBasis,
+  formatPresetReason,
   formatWeightFooterStatus,
   formatWeightForInput,
+  getPortfolioBenchmarkToLoad,
   getPortfolioHoverFormat,
   getPortfolioPending,
   getPortfolioPeriodLabels,
@@ -28,13 +40,20 @@ import {
   materializeWeightsOnEdit,
   parseWeightInput,
   PortfolioChartMode,
+  presetToWeights,
   previewPortfolioWeights,
   resolvePortfolioWeights,
   revertPendingWeight,
   shouldHidePortfolioWeekends,
   toPortfolioDrawdownPercent,
+  WEIGHT_PRESETS,
 } from '../utils/portfolio.ts'
-import { tickersAwaitingData, type TickerIngestionStatus } from '../utils/ingestion.ts'
+import {
+  isJobTerminal,
+  tickersAwaitingData,
+  type TickerIngestionStatus,
+} from '../utils/ingestion.ts'
+import { getStressBenchmarkOptions, getStressBenchmarkProblem } from '../utils/stress.ts'
 import Card from './Card.tsx'
 import Plot from './Plot.tsx'
 
@@ -64,14 +83,21 @@ function toneClass(value: number | null | undefined): string {
 export interface PortfolioViewProps {
   statuses: Record<string, TickerIngestionStatus>
   isAnyLoading: boolean
+  onRetryTicker: (ticker: string) => void
 }
 
-export default function PortfolioView({ statuses, isAnyLoading }: PortfolioViewProps) {
+export default function PortfolioView({
+  statuses,
+  isAnyLoading,
+  onRetryTicker,
+}: PortfolioViewProps) {
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
   const tickerNames = useMarketStore((s) => s.tickerNames)
   const portfolioWeights = useMarketStore((s) => s.portfolioWeights)
   const setPortfolioWeights = useMarketStore((s) => s.setPortfolioWeights)
   const resetPortfolioWeights = useMarketStore((s) => s.resetPortfolioWeights)
+  const benchmark = useMarketStore((s) => s.portfolioBenchmark)
+  const setBenchmark = useMarketStore((s) => s.setPortfolioBenchmark)
   const dateRange = useResolvedDateRange()
   const tokens = useChartTokens()
 
@@ -82,6 +108,16 @@ export default function PortfolioView({ statuses, isAnyLoading }: PortfolioViewP
   )
   const [invalidTickers, setInvalidTickers] = useState<Record<string, boolean>>({})
 
+  const [presetLoading, setPresetLoading] = useState<WeightPresetMethod | null>(null)
+  const [presetProblem, setPresetProblem] = useState<string | null>(null)
+  const [appliedPreset, setAppliedPreset] = useState<{
+    response: WeightPresetResponse
+    weights: Record<string, number>
+    tickersKey: string
+    rangeKey: string
+  } | null>(null)
+  const presetRequestRef = useRef<AbortController | null>(null)
+
   const debounceTimerRef = useRef<number | null>(null)
   const pendingWeightsRef = useRef<Record<string, number> | null>(null)
   const lastCommittedRef = useRef<Record<string, number> | null>(null)
@@ -91,6 +127,14 @@ export default function PortfolioView({ statuses, isAnyLoading }: PortfolioViewP
       window.clearTimeout(debounceTimerRef.current)
       debounceTimerRef.current = null
     }
+  }, [])
+
+  /** Newer weights, another basket or another range must not be overwritten by a late answer. */
+  const cancelPreset = useCallback(() => {
+    presetRequestRef.current?.abort()
+    presetRequestRef.current = null
+    setPresetLoading(null)
+    setPresetProblem(null)
   }, [])
 
   // Sync local input drafts when basket changes or store weights change externally
@@ -105,11 +149,14 @@ export default function PortfolioView({ statuses, isAnyLoading }: PortfolioViewP
       return
     }
     clearPendingDebounce()
+    cancelPreset()
     pendingWeightsRef.current = null
     lastCommittedRef.current = null
     setInvalidTickers({})
     setDrafts(buildWeightDrafts(selectedTickers, portfolioWeights))
-  }, [tickersKey, portfolioWeights, selectedTickers, clearPendingDebounce])
+  }, [tickersKey, portfolioWeights, selectedTickers, clearPendingDebounce, cancelPreset])
+
+  useEffect(() => cancelPreset, [dateRange.start, dateRange.end, cancelPreset])
 
   useEffect(() => () => clearPendingDebounce(), [clearPendingDebounce])
 
@@ -123,6 +170,7 @@ export default function PortfolioView({ statuses, isAnyLoading }: PortfolioViewP
   }, [clearPendingDebounce, setPortfolioWeights])
 
   const handleWeightChange = (ticker: string, raw: string) => {
+    cancelPreset()
     setDrafts((prev) => ({ ...prev, [ticker]: raw }))
     const parsed = parseWeightInput(raw)
     if (parsed === null) {
@@ -168,14 +216,59 @@ export default function PortfolioView({ statuses, isAnyLoading }: PortfolioViewP
     commitPendingWeights()
   }
 
-  const handleEqualWeight = () => {
+  const discardEdits = () => {
     clearPendingDebounce()
     pendingWeightsRef.current = null
     lastCommittedRef.current = null
     setInvalidTickers({})
+  }
+
+  const handleEqualWeight = () => {
+    cancelPreset()
+    discardEdits()
     resetPortfolioWeights()
     setDrafts(buildWeightDrafts(selectedTickers, {}))
   }
+
+  const handlePreset = async (method: WeightPresetMethod) => {
+    cancelPreset()
+    const request = new AbortController()
+    presetRequestRef.current = request
+    setPresetLoading(method)
+    try {
+      const { start, end } = dateRange
+      const response = await fetchWeightPreset(selectedTickers, method, start, end, request.signal)
+      if (request.signal.aborted) return
+      if (response.reason) {
+        setPresetProblem(formatPresetReason(response))
+        return
+      }
+      const weights = presetToWeights(selectedTickers, response)
+      discardEdits()
+      setPortfolioWeights(weights)
+      setDrafts(buildWeightDrafts(selectedTickers, weights))
+      setAppliedPreset({ response, weights, tickersKey, rangeKey: `${start} ${end}` })
+    } catch (err) {
+      if (request.signal.aborted) return
+      setPresetProblem(err instanceof Error ? err.message : 'Failed to compute the weights.')
+    } finally {
+      if (presetRequestRef.current === request) {
+        presetRequestRef.current = null
+        setPresetLoading(null)
+      }
+    }
+  }
+
+  // Any later change of the weights or the basket makes it the user's own mix.
+  const activePreset =
+    appliedPreset &&
+    appliedPreset.tickersKey === tickersKey &&
+    weightsMapsEqual(appliedPreset.weights, portfolioWeights)
+      ? appliedPreset.response
+      : null
+  // Over another range the result is no longer (fully) in-sample.
+  const isInSample =
+    activePreset !== null && appliedPreset?.rangeKey === `${dateRange.start} ${dateRange.end}`
 
   // Committed weights drive the API query (debounced via store commit).
   const committedWeights = useMemo(
@@ -206,7 +299,8 @@ export default function PortfolioView({ statuses, isAnyLoading }: PortfolioViewP
     selectedTickers,
     committedWeights,
     dateRange.start,
-    dateRange.end
+    dateRange.end,
+    benchmark
   )
 
   const awaitingTickers = tickersAwaitingData(selectedTickers, statuses, isAnyLoading || isFetching)
@@ -236,6 +330,33 @@ export default function PortfolioView({ statuses, isAnyLoading }: PortfolioViewP
     hasSeries && data
       ? formatPortfolioDate(data.dates[data.dates.length - 1], data.frequency)
       : null
+  // Taken from the answer, which may still be about the previous benchmark.
+  const comparison = hasSeries ? (data?.benchmark ?? null) : null
+  const hasComparison = Boolean(comparison && !comparison.reason)
+  const benchmarkOptions = useMemo(() => {
+    const notInvestable = new Set(
+      excludedList.filter((item) => item.reason === 'not_investable').map((item) => item.ticker)
+    )
+    return getStressBenchmarkOptions(
+      selectedTickers.filter((ticker) => ticker === benchmark || !notInvestable.has(ticker)),
+      benchmark,
+      COMMON_PORTFOLIO_BENCHMARKS
+    )
+  }, [selectedTickers, excludedList, benchmark])
+  // A benchmark outside the basket has no chip, so its loading state is shown here.
+  const outsideBenchmark = getPortfolioBenchmarkToLoad('portfolio', selectedTickers, benchmark)
+  const outsideStatus = outsideBenchmark ? statuses[outsideBenchmark] : undefined
+  const isBenchmarkLoading = Boolean(outsideStatus && !isJobTerminal(outsideStatus.state))
+  const benchmarkProblem = outsideBenchmark
+    ? getStressBenchmarkProblem(outsideBenchmark, outsideStatus)
+    : null
+  const isBenchmarkAwaited =
+    isBenchmarkLoading ||
+    isPlaceholderData ||
+    tickersAwaitingData([benchmark], statuses, isAnyLoading || isFetching).length > 0
+  const comparisonStale = (comparison?.stale_in_last_period ?? []).filter(
+    (item) => !data?.stale_in_last_period.some((known) => known.ticker === item.ticker)
+  )
   const staleAssets = data?.stale_in_last_period ?? []
 
   const { valuePlotData, valuePlotLayout } = useMemo(() => {
@@ -244,6 +365,7 @@ export default function PortfolioView({ statuses, isAnyLoading }: PortfolioViewP
     }
 
     const isDrawdown = chartMode === 'drawdown'
+    const overlay = !isDrawdown && data.benchmark && !data.benchmark.reason ? data.benchmark : null
     const yValues = isDrawdown ? toPortfolioDrawdownPercent(data.drawdown) : data.index
     const hideWeekends = shouldHidePortfolioWeekends(data.dates)
 
@@ -260,7 +382,17 @@ export default function PortfolioView({ statuses, isAnyLoading }: PortfolioViewP
       connectgaps: false,
       hovertemplate: isDrawdown
         ? '%{x}<br>Drawdown: %{y:.2f}%<extra></extra>'
-        : '%{x}<br>Value: %{y:.2f}<extra></extra>',
+        : `%{x}<br>${overlay ? 'Portfolio' : 'Value'}: %{y:.2f}<extra></extra>`,
+    }
+    const benchmarkTrace = overlay && {
+      x: overlay.dates,
+      y: overlay.index,
+      name: overlay.ticker,
+      type: 'scatter',
+      mode: 'lines',
+      line: { color: tokens.series[1], width: 2 },
+      connectgaps: false,
+      hovertemplate: `${overlay.ticker}: %{y:.2f}<extra></extra>`,
     }
 
     const xaxis: Record<string, unknown> = {
@@ -310,13 +442,20 @@ export default function PortfolioView({ statuses, isAnyLoading }: PortfolioViewP
         ]
 
     return {
-      valuePlotData: [trace],
+      valuePlotData: benchmarkTrace ? [trace, benchmarkTrace] : [trace],
       valuePlotLayout: {
-        margin: { l: 56, r: 16, t: 12, b: 36 },
+        margin: { l: 56, r: 16, t: benchmarkTrace ? 32 : 12, b: 36 },
         xaxis,
         yaxis,
         shapes,
-        showlegend: false,
+        showlegend: Boolean(benchmarkTrace),
+        legend: {
+          orientation: 'h',
+          x: 0,
+          y: 1.02,
+          yanchor: 'bottom',
+          font: { family: tokens.fontSans, size: 11, color: tokens.textPrimary },
+        },
         hovermode: 'x unified',
       },
     }
@@ -453,19 +592,50 @@ export default function PortfolioView({ statuses, isAnyLoading }: PortfolioViewP
         <Card
           title="Portfolio Weights"
           subtitle={`${periodLabels.adverb} rebalanced · renormalised across usable assets`}
-          actions={
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={handleEqualWeight}
-              disabled={selectedTickers.length === 0}
-            >
-              Equal weight
-            </button>
-          }
           status={selectedTickers.length === 0 ? 'empty' : 'ready'}
           emptyMessage="Add assets above to configure portfolio weights."
         >
+          <div className="weight-presets" role="group" aria-label="Weight presets">
+            <button type="button" className="btn btn-sm" onClick={handleEqualWeight}>
+              Equal weight
+            </button>
+            {WEIGHT_PRESETS.map(({ method, label, hint }) => (
+              <button
+                key={method}
+                type="button"
+                className="btn btn-sm"
+                title={isAnyLoading ? 'Available once all price history has loaded' : hint}
+                disabled={isAnyLoading || presetLoading !== null}
+                aria-busy={presetLoading === method || undefined}
+                onClick={() => void handlePreset(method)}
+              >
+                {presetLoading === method ? 'Calculating…' : label}
+              </button>
+            ))}
+          </div>
+
+          {presetProblem && (
+            <div className="notice-banner notice-banner--error" role="alert">
+              <span className="notice-banner-tag notice-banner-tag--critical">Preset</span>
+              <span className="notice-banner-text">{presetProblem}</span>
+            </div>
+          )}
+
+          {activePreset && (
+            <div className="notice-banner" role="status">
+              <span className="notice-banner-tag">
+                {isInSample ? 'In-sample' : 'Other range'}
+              </span>
+              <span className="notice-banner-text">{formatPresetBasis(activePreset)}</span>
+            </div>
+          )}
+
+          <p className="descriptive-note">
+            Inverse volatility and Minimum variance (long-only) are in-sample: they are fitted to the
+            past returns of the selected range, so results over that same range look better than
+            anyone could have achieved. Historical calculation, not investment advice.
+          </p>
+
           <div className="weight-table-head" aria-hidden="true">
             <span>Asset</span>
             <span className="weight-col-num">Weight</span>
@@ -718,17 +888,129 @@ export default function PortfolioView({ statuses, isAnyLoading }: PortfolioViewP
                 ) : null}
               </div>
 
+              <div className="stress-control-bar">
+                <span className="pair-field">
+                  <label htmlFor={`${baseId}-benchmark`} className="control-label">
+                    Benchmark
+                  </label>
+                  <select
+                    id={`${baseId}-benchmark`}
+                    className="select-input"
+                    value={benchmark}
+                    onChange={(e) => setBenchmark(e.target.value)}
+                  >
+                    {benchmarkOptions.selected.length > 0 && (
+                      <optgroup label="Selected basket">
+                        {benchmarkOptions.selected.map((ticker) => (
+                          <option key={ticker} value={ticker}>
+                            {ticker}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {benchmarkOptions.common.length > 0 && (
+                      <optgroup label="Common benchmarks">
+                        {benchmarkOptions.common.map((ticker) => (
+                          <option key={ticker} value={ticker}>
+                            {ticker}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                </span>
+                {comparison && hasComparison && (
+                  <span className="stress-definition mono">
+                    vs {comparison.ticker} · {formatBenchmarkPeriod(comparison, data.frequency)}
+                  </span>
+                )}
+                {isBenchmarkLoading && (
+                  <span className="chip-status chip-status--loading" role="status">
+                    <span className="spinner" aria-hidden="true" />
+                    Loading {outsideBenchmark}
+                  </span>
+                )}
+              </div>
+
+              {outsideBenchmark && benchmarkProblem ? (
+                <div className="notice-banner notice-banner--error" role="alert">
+                  <span className="notice-banner-tag notice-banner-tag--critical">Benchmark</span>
+                  <span className="notice-banner-text">{benchmarkProblem}</span>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => onRetryTicker(outsideBenchmark)}
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : comparison?.reason && !isBenchmarkAwaited ? (
+                <div className="notice-banner" role="status">
+                  <span className="notice-banner-tag">Benchmark</span>
+                  <span className="notice-banner-text">{formatBenchmarkReason(comparison)}</span>
+                </div>
+              ) : null}
+
+              {comparison && hasComparison && (
+                <div className="metrics-grid portfolio-metrics-grid">
+                  <div className="metric-box">
+                    <span className="metric-label">Beta to {comparison.ticker}</span>
+                    <span className="metric-value">
+                      {comparison.beta === null ? '—' : formatFixed(comparison.beta, 2)}
+                    </span>
+                  </div>
+                  <div className="metric-box">
+                    <span className="metric-label">{comparison.ticker} Ann. Return</span>
+                    <span className={`metric-value ${toneClass(comparison.ann_return)}`}>
+                      {formatSignedPercent(comparison.ann_return)}
+                    </span>
+                  </div>
+                  <div
+                    className="metric-box"
+                    title="Annualised portfolio return minus annualised benchmark return, on common dates"
+                  >
+                    <span className="metric-label">Tracking Diff. (ann.)</span>
+                    <span className={`metric-value ${toneClass(comparison.tracking_difference)}`}>
+                      {formatSignedPercent(comparison.tracking_difference)}
+                    </span>
+                  </div>
+                  <div
+                    className="metric-box"
+                    title="Annualised volatility of the portfolio's return minus the benchmark's"
+                  >
+                    <span className="metric-label">Tracking Error (ann.)</span>
+                    <span className="metric-value">{formatPercent(comparison.tracking_error)}</span>
+                  </div>
+                </div>
+              )}
+
+              {hasComparison && comparisonStale.length > 0 && !isPlaceholderData && (
+                <div className="notice-banner" role="status">
+                  <span className="notice-banner-tag">Stale data</span>
+                  <span className="notice-banner-text">
+                    The last compared period uses older prices:{' '}
+                    {comparisonStale.map((item) => `${item.ticker} (last ${item.last})`).join(', ')}.
+                  </span>
+                </div>
+              )}
+
               <Plot
                 data={valuePlotData}
                 layout={valuePlotLayout}
                 className="ml-plot-wrap--portfolio"
-                revision={`port-val-${chartMode}-${actualStart}-${actualEnd}-${data.dates.length}-${committedWeights.join(',')}`}
+                revision={`port-val-${chartMode}-${actualStart}-${actualEnd}-${data.dates.length}-${committedWeights.join(',')}-${hasComparison && comparison ? `${comparison.ticker}:${comparison.dates[0]}:${comparison.dates.length}:${comparison.index[comparison.index.length - 1]}` : ''}`}
               />
 
               <p className="descriptive-note">
                 {periodLabels.adverb} rebalanced historical simulation on common dates, before trading costs,
                 financing, or cash; Sharpe uses rf = 0. Analytical summary only, not investment
                 advice.
+                {isInSample
+                  ? ' These weights were fitted in-sample, which flatters the result.'
+                  : ''}
+                {hasComparison && comparison
+                  ? ` The ${comparison.ticker} line starts at the portfolio's value on ${formatPortfolioDate(comparison.dates[0], data.frequency)}, their first common date.`
+                  : ''}
               </p>
             </>
           )}

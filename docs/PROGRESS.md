@@ -1,8 +1,8 @@
 # Progress
 
 ## Status
-Branch `improvements` (local, never pushed, not merged). Tasks 1-17 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23: 360 backend tests, 186 frontend tests, 14 Playwright E2E tests, build.
+Branch `improvements` (local, never pushed, not merged). Tasks 1-19 of `docs/ROADMAP.md` are done.
+Verified 2026-12-23: 401 backend tests, 193 frontend tests, 16 Playwright E2E tests, build.
 
 - [x] Task 1 statistics
 - [x] Task 2 ingestion/backend
@@ -46,9 +46,11 @@ Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 - `ALLOWED_HOSTS` cannot hold IPv6 addresses (Starlette splits the Host header at the first colon).
 - `/correlations/leadlag` is the slowest endpoint (about 1.1 s for 25 assets over 5Y when not cached), mostly in the per-lag correlations.
 - 25 new assets load in about 5 s into an empty database. Databases created before Task 18 keep their weekly `price_data` chunks, so their writes stay slower.
+- The benchmark is drawn only on the Growth chart, not on Drawdown.
+- Preset messages (what the weights were fitted to) are not kept over a reload; the weights are.
 
 ## Next steps
-1. Task 19 of the roadmap.
+The roadmap is complete; the branch is not merged or pushed.
 
 - [x] Task 13 fresh-data skip
 - [x] Task 14 rate-kind CSV imports
@@ -59,4 +61,4 @@ Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 - [x] Task 16 review fixes
 - [x] Task 17 small UX items, with review fixes
 - [x] Task 18 first-load speed (28.4 s to 4.7 s for 25 new assets)
-- [ ] Task 19 portfolio benchmark and presets
+- [x] Task 19 portfolio benchmark and presets

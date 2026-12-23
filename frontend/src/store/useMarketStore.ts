@@ -9,7 +9,7 @@ import {
   todayIso,
 } from '../utils/dates.ts'
 import type { HeatmapViewMode } from '../utils/heatmap.ts'
-import { roundWeight } from '../utils/portfolio.ts'
+import { DEFAULT_PORTFOLIO_BENCHMARK, roundWeight } from '../utils/portfolio.ts'
 import { canonicalTicker, getKnownTickerName, MAX_TICKERS, PresetAsset, sanitizeTickers, TICKER_RE } from '../utils/presets.ts'
 import {
   DEFAULT_REGIME,
@@ -36,6 +36,7 @@ interface PersistedSlice {
   portfolioWeights: Record<string, number>
   heatmapRegime: HeatmapRegime
   stressBenchmark: string
+  portfolioBenchmark: string
 }
 
 export interface MarketStore extends PersistedSlice {
@@ -64,6 +65,7 @@ export interface MarketStore extends PersistedSlice {
 
   setPortfolioWeights: (weights: Record<string, number>) => void
   resetPortfolioWeights: () => void
+  setPortfolioBenchmark: (benchmark: string) => void
 
   setHeatmapClustered: (clustered: boolean) => void
   setHeatmapViewMode: (mode: HeatmapViewMode) => void
@@ -133,6 +135,12 @@ function sanitizeWeightsMap(
   return clean
 }
 
+/** A stored ticker in its usual spelling, or the fallback if it is not one. */
+function sanitizeBenchmark(raw: unknown, fallback: string): string {
+  const clean = typeof raw === 'string' ? canonicalTicker(raw) : ''
+  return TICKER_RE.test(clean) ? clean : fallback
+}
+
 function applyUrlOverrides(base: PersistedSlice): PersistedSlice {
   if (typeof window === 'undefined') return base
   const parsed = parseUrlState(window.location.search, todayIso())
@@ -170,6 +178,7 @@ function applyUrlOverrides(base: PersistedSlice): PersistedSlice {
     portfolioWeights,
     heatmapRegime: parsed.heatmapRegime ?? base.heatmapRegime,
     stressBenchmark: parsed.stressBenchmark ?? base.stressBenchmark,
+    portfolioBenchmark: parsed.portfolioBenchmark ?? base.portfolioBenchmark,
   }
 }
 
@@ -185,6 +194,7 @@ const initialPersisted: PersistedSlice = applyUrlOverrides({
   portfolioWeights: {},
   heatmapRegime: DEFAULT_REGIME,
   stressBenchmark: DEFAULT_STRESS_BENCHMARK,
+  portfolioBenchmark: DEFAULT_PORTFOLIO_BENCHMARK,
 })
 
 export const useMarketStore = create<MarketStore>()(
@@ -311,6 +321,11 @@ export const useMarketStore = create<MarketStore>()(
 
       resetPortfolioWeights: () => set({ portfolioWeights: {} }),
 
+      setPortfolioBenchmark: (benchmark) =>
+        set((state) => ({
+          portfolioBenchmark: sanitizeBenchmark(benchmark, state.portfolioBenchmark),
+        })),
+
       setHeatmapClustered: (heatmapClustered) => set({ heatmapClustered }),
       setHeatmapViewMode: (heatmapViewMode) => set({ heatmapViewMode }),
       setHeatmapRegime: (heatmapRegime) => set({ heatmapRegime }),
@@ -337,16 +352,13 @@ export const useMarketStore = create<MarketStore>()(
         portfolioWeights: state.portfolioWeights,
         heatmapRegime: state.heatmapRegime,
         stressBenchmark: state.stressBenchmark,
+        portfolioBenchmark: state.portfolioBenchmark,
       }),
       merge: (persistedState, currentState) => {
         const persisted = (persistedState ?? {}) as Partial<PersistedSlice>
         const selectedTickers = Array.isArray(persisted.selectedTickers)
           ? sanitizeTickers(persisted.selectedTickers)
           : currentState.selectedTickers
-        const storedBenchmark =
-          typeof persisted.stressBenchmark === 'string'
-            ? canonicalTicker(persisted.stressBenchmark)
-            : ''
         const combined: PersistedSlice = {
           selectedTickers,
           tickerNames:
@@ -365,9 +377,14 @@ export const useMarketStore = create<MarketStore>()(
           heatmapRegime: isHeatmapRegime(persisted.heatmapRegime)
             ? persisted.heatmapRegime
             : currentState.heatmapRegime,
-          stressBenchmark: TICKER_RE.test(storedBenchmark)
-            ? storedBenchmark
-            : currentState.stressBenchmark,
+          stressBenchmark: sanitizeBenchmark(
+            persisted.stressBenchmark,
+            currentState.stressBenchmark
+          ),
+          portfolioBenchmark: sanitizeBenchmark(
+            persisted.portfolioBenchmark,
+            currentState.portfolioBenchmark
+          ),
         }
         if (combined.focusPair && !isPairSelected(combined.focusPair, combined.selectedTickers)) {
           combined.focusPair = null

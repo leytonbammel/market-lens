@@ -31,12 +31,13 @@ export interface BenchmarkOptionGroups {
 
 export function getStressBenchmarkOptions(
   selectedTickers: readonly string[],
-  currentBenchmark: string
+  currentBenchmark: string,
+  commonBenchmarks: readonly string[] = COMMON_STRESS_BENCHMARKS
 ): BenchmarkOptionGroups {
   const selected = [...selectedTickers]
   const seen = new Set(selected)
   const common: string[] = []
-  for (const ticker of COMMON_STRESS_BENCHMARKS) {
+  for (const ticker of commonBenchmarks) {
     if (!seen.has(ticker)) {
       seen.add(ticker)
       common.push(ticker)

@@ -54,17 +54,19 @@ export interface UseIngestionResult {
 export function useIngestion(
   selectedTickers: string[],
   dateRange: DateRange,
-  /** One more ticker to load, which is not part of the basket. */
-  benchmark: string | null = null
+  /** More tickers to load, which are not part of the basket. */
+  benchmarks: readonly (string | null)[] = []
 ): UseIngestionResult {
   const queryClient = useQueryClient()
+  const extrasKey = Array.from(new Set(benchmarks.filter(Boolean))).join(',')
+  const extras = useMemo(() => (extrasKey ? extrasKey.split(',') : []), [extrasKey])
   const [statuses, setStatuses] = useState<Record<string, TickerIngestionStatus>>({})
   const requestedRangesRef = useRef<Record<string, DateRange>>({})
   const statusesRef = useRef<Record<string, TickerIngestionStatus>>({})
   const postControllersRef = useRef<Map<string, AbortController>>(new Map())
   const wantedRef = useRef<ReadonlySet<string>>(new Set())
   statusesRef.current = statuses
-  wantedRef.current = new Set(benchmark ? [...selectedTickers, benchmark] : selectedTickers)
+  wantedRef.current = new Set([...selectedTickers, ...extras])
 
   useEffect(() => {
     const controllers = postControllersRef.current
@@ -296,12 +298,12 @@ export function useIngestion(
 
   // In its own request: the API limits the number of tickers in one.
   useEffect(() => {
-    if (!benchmark) return
+    if (extras.length === 0) return
     const { start, end } = dateRange
-    for (const batch of groupLoadBatches([benchmark], requestedRangesRef.current, start, end)) {
+    for (const batch of groupLoadBatches(extras, requestedRangesRef.current, start, end)) {
       void dispatchBatch(batch.tickers, batch.start, batch.end)
     }
-  }, [benchmark, dateRange.start, dateRange.end, dispatchBatch])
+  }, [extras, dateRange.start, dateRange.end, dispatchBatch])
 
   const hasNonTerminalJobs = Object.values(statuses).some(
     (entry) => !isJobTerminal(entry.state)
@@ -454,7 +456,7 @@ export function useIngestion(
   )
 
   const retryAllFailed = useCallback(() => {
-    const wanted = benchmark ? [...selectedTickers, benchmark] : selectedTickers
+    const wanted = [...selectedTickers, ...extras]
     const failed = wanted.filter((ticker) => statusesRef.current[ticker]?.state === 'error')
     if (failed.length === 0) return
     for (const ticker of failed) {
@@ -464,10 +466,10 @@ export function useIngestion(
     for (let i = 0; i < failed.length; i += MAX_TICKERS) {
       void dispatchBatch(failed.slice(i, i + MAX_TICKERS), dateRange.start, dateRange.end, true)
     }
-  }, [selectedTickers, benchmark, dateRange.start, dateRange.end, dispatchBatch])
+  }, [selectedTickers, extras, dateRange.start, dateRange.end, dispatchBatch])
 
   const retryOnReconnect = useCallback(() => {
-    const wanted = benchmark ? [...selectedTickers, benchmark] : selectedTickers
+    const wanted = [...selectedTickers, ...extras]
     const toRetry = wanted.filter((ticker) => {
       const entry = statusesRef.current[ticker]
       return entry?.state === 'error' || (entry?.state === 'retrying' && entry.jobId === null)
@@ -479,7 +481,7 @@ export function useIngestion(
     for (let i = 0; i < toRetry.length; i += MAX_TICKERS) {
       void dispatchBatch(toRetry.slice(i, i + MAX_TICKERS), dateRange.start, dateRange.end, false)
     }
-  }, [selectedTickers, benchmark, dateRange.start, dateRange.end, dispatchBatch])
+  }, [selectedTickers, extras, dateRange.start, dateRange.end, dispatchBatch])
 
   useEffect(() => {
     window.addEventListener('online', retryOnReconnect)

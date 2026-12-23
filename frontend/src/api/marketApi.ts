@@ -162,13 +162,58 @@ export interface DiversificationResponse {
   reason: 'too_few_assets' | 'missing_overlap' | 'too_few_observations' | null
 }
 
-export type PortfolioExclusionReason = 'not_investable' | 'no_data' | 'non_positive_price'
+export type PortfolioExclusionReason =
+  | 'not_investable'
+  | 'no_data'
+  | 'non_positive_price'
+  | 'no_variation'
 export type PortfolioFrequency = 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly'
 export type PortfolioReason = 'no_assets' | 'no_common_dates' | null
 
 export interface PortfolioExcludedAsset {
   ticker: string
   reason: PortfolioExclusionReason
+}
+
+export type PortfolioBenchmarkReason =
+  | 'not_investable'
+  | 'no_data'
+  | 'non_positive_price'
+  | 'no_common_dates'
+  | null
+
+/** The portfolio against a benchmark on their common dates. */
+export interface PortfolioBenchmark {
+  ticker: string
+  reason: PortfolioBenchmarkReason
+  /** Dates of the portfolio's line; the benchmark starts at its value on the first one. */
+  dates: string[]
+  index: (number | null)[]
+  beta: number | null
+  ann_return: number | null
+  portfolio_ann_return: number | null
+  tracking_difference: number | null
+  tracking_error: number | null
+  /** Number of returns compared. */
+  observations: number
+  frequency: PortfolioFrequency | null
+  stale_in_last_period: { ticker: string; last: string }[]
+}
+
+export type WeightPresetMethod = 'inverse_volatility' | 'min_variance'
+
+export interface WeightPresetResponse {
+  method: WeightPresetMethod
+  /** Fractions of 1; empty when `reason` is set. */
+  weights: Record<string, number>
+  excluded: PortfolioExcludedAsset[]
+  reason: 'no_assets' | 'no_common_dates' | 'too_few_observations' | null
+  start: string | null
+  end: string | null
+  observations: number
+  frequency: PortfolioFrequency | null
+  limited_by: string | null
+  note: string
 }
 
 export interface PortfolioResponse {
@@ -192,6 +237,8 @@ export interface PortfolioResponse {
   frequency: PortfolioFrequency | null
   /** The slowest held asset, when others have more frequent data. */
   frequency_limited_by: string | null
+  /** Null when the portfolio has no result. */
+  benchmark: PortfolioBenchmark | null
 }
 
 export type StressExclusionReason = 'no_data' | 'low_frequency'
@@ -584,7 +631,8 @@ export function usePortfolio(
   tickers: string[],
   weights: number[],
   start: string,
-  end: string
+  end: string,
+  benchmark: string
 ) {
   const validWeights =
     tickers.length >= 1 &&
@@ -593,13 +641,26 @@ export function usePortfolio(
     weights.reduce((sum, w) => sum + w, 0) > 0
 
   return useQuery<PortfolioResponse>({
-    queryKey: ['portfolio', tickers, weights, start, end],
+    queryKey: ['portfolio', tickers, weights, start, end, benchmark],
     queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/portfolio?tickers=${encodeURIComponent(tickers.join(','))}&weights=${encodeURIComponent(weights.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+        `${BASE}/portfolio?tickers=${encodeURIComponent(tickers.join(','))}&weights=${encodeURIComponent(weights.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&benchmark=${encodeURIComponent(benchmark)}`,
         { signal }
       ),
     enabled: validWeights,
     placeholderData: keepForSameBasket(tickers),
   })
+}
+
+export function fetchWeightPreset(
+  tickers: string[],
+  method: WeightPresetMethod,
+  start: string,
+  end: string,
+  signal: AbortSignal
+): Promise<WeightPresetResponse> {
+  return fetchJson(
+    `${BASE}/portfolio/preset?tickers=${encodeURIComponent(tickers.join(','))}&method=${method}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+    { signal }
+  )
 }

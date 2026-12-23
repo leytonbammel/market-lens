@@ -280,6 +280,27 @@ export async function mockAllApiRoutes(page: Page) {
       })
     }
 
+    if (path === '/portfolio/preset') {
+      const tickers = (url.searchParams.get('tickers') ?? '').split(',').filter(Boolean)
+      const usable = tickers.filter(isInvestableTicker)
+      return json({
+        method: url.searchParams.get('method'),
+        weights: Object.fromEntries(
+          usable.map((t, i) => [t, i === 0 ? 0.7 : i === 1 ? 0.3 : 0])
+        ),
+        excluded: tickers
+          .filter((t) => !isInvestableTicker(t))
+          .map((ticker) => ({ ticker, reason: 'not_investable' })),
+        reason: null,
+        start: '2025-07-01',
+        end: '2025-12-01',
+        observations: 105,
+        frequency: 'daily',
+        limited_by: null,
+        note: 'In-sample.',
+      })
+    }
+
     if (path === '/portfolio') {
       const tickers = (url.searchParams.get('tickers') ?? '').split(',').filter(Boolean)
       const usable = tickers.filter(isInvestableTicker)
@@ -310,6 +331,20 @@ export async function mockAllApiRoutes(page: Page) {
         stale_in_last_period: [],
         frequency: 'daily',
         frequency_limited_by: null,
+        benchmark: {
+          ticker: url.searchParams.get('benchmark') ?? 'SPY',
+          reason: null,
+          dates: SAMPLE_DATES,
+          index: [100, 101, 103, 102, 105, 108],
+          beta: 0.62,
+          ann_return: 0.121,
+          portfolio_ann_return: 0.142,
+          tracking_difference: 0.021,
+          tracking_error: 0.084,
+          observations: 5,
+          frequency: 'daily',
+          stale_in_last_period: [],
+        },
       })
     }
 

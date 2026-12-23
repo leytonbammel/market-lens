@@ -39,6 +39,18 @@ describe('stress settings across reloads', () => {
     expect(plain.store.getState()).toMatchObject({ heatmapRegime: 'all', stressBenchmark: 'SPY' })
   })
 
+  it('keeps the portfolio benchmark apart from the stress benchmark', async () => {
+    const first = await loadStore({ selectedTickers: ['XLK'], portfolioBenchmark: 'a/b' })
+    expect(first.store.getState().portfolioBenchmark).toBe('SPY')
+    first.store.getState().setPortfolioBenchmark('agg')
+    first.store.getState().setPortfolioBenchmark('a/b') // refused
+    expect(first.saved()).toMatchObject({ portfolioBenchmark: 'AGG', stressBenchmark: 'SPY' })
+    const second = await loadStore(first.saved())
+    expect(second.store.getState().portfolioBenchmark).toBe('AGG')
+    const linked = await loadStore(first.saved(), '?t=GLD')
+    expect(linked.store.getState().portfolioBenchmark).toBe('SPY')
+  })
+
   it('replaces unusable stored values by the defaults', async () => {
     const { store } = await loadStore({ heatmapRegime: 'panic', stressBenchmark: 'a/b' })
     expect(store.getState()).toMatchObject({ heatmapRegime: 'all', stressBenchmark: 'SPY' })

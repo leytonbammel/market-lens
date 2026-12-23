@@ -155,16 +155,26 @@ async def stress_correlations(
 
 
 async def portfolio(
-    tickers: list[str], weights: list[float], start: date, end: date
+    tickers: list[str], weights: list[float], start: date, end: date, benchmark: str
 ) -> tuple[dict[str, Any], bool]:
     """The portfolio, and whether every ticker had data (so it is safe to cache)."""
-    prices, kinds = await _shared_prices(tickers, start, end)
-    complete = all(t in prices.columns for t in tickers)
+    wanted = list(dict.fromkeys([*tickers, benchmark]))
+    prices, kinds = await _shared_prices(wanted, start, end)
+    complete = all(t in prices.columns for t in wanted)
     known_until = min(end, date.today())
     result = await asyncio.to_thread(
-        stats.portfolio, prices, tickers, weights, kinds, known_until
+        stats.portfolio, prices, tickers, weights, kinds, known_until, benchmark
     )
     return result, complete
+
+
+async def preset_weights(
+    tickers: list[str], method: str, start: date, end: date
+) -> tuple[dict[str, Any], bool]:
+    """The weights, and whether every ticker had data (so they are safe to cache)."""
+    prices, kinds = await _shared_prices(tickers, start, end)
+    complete = all(t in prices.columns for t in tickers)
+    return await asyncio.to_thread(stats.preset_weights, prices, tickers, method, kinds), complete
 
 
 async def _run_pair(func, a: str, b: str, start: date, end: date, *args) -> dict[str, Any]:

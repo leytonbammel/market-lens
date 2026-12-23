@@ -147,6 +147,7 @@ test.describe('MarketLens smoke suite', () => {
           stale_in_last_period: [{ ticker: 'GLD', last: '2025-12-05' }],
           frequency: 'monthly',
           frequency_limited_by: 'SPY',
+          benchmark: null,
         },
       })
     })
@@ -159,6 +160,82 @@ test.describe('MarketLens smoke suite', () => {
       await expect(plot.locator('.hoverlayer')).toContainText(/[A-Z][a-z]{2} 2025/, { timeout: 500 })
     }).toPass({ timeout: 10_000 })
     await expect(plot.locator('.hoverlayer')).not.toContainText(/\d, 2025/)
+  })
+
+  test('the portfolio benchmark is loaded on demand and can be changed', async ({ page }) => {
+    await mockAllApiRoutes(page)
+    const loads: string[][] = []
+    let qqqFails = true
+    await page.route('**/api/assets/load', (route) => {
+      const { tickers } = route.request().postDataJSON() as { tickers: string[] }
+      loads.push(tickers)
+      return tickers.includes('QQQ') && qqqFails
+        ? route.fulfill({ status: 400, json: { detail: 'no QQQ today' } })
+        : route.fulfill({ json: { jobs: [], fresh: tickers } })
+    })
+    await page.goto('/?t=GLD,TLT&view=overview')
+    await expect(page.locator('.ticker-chip', { hasText: 'TLT' })).toContainText('OK')
+    expect(loads).toEqual([['GLD', 'TLT']])
+
+    await page.getByRole('tab', { name: /Portfolio/i }).click()
+    await expect(page.getByText('Beta to SPY')).toBeVisible()
+    await expect(page.getByText('0.62')).toBeVisible()
+    await expect(page.getByText('+2.1%')).toBeVisible()
+    await expect(page.getByText('8.4%', { exact: true })).toBeVisible()
+    await expect(page.locator('.ml-plot-wrap--portfolio .legendtext')).toHaveText([
+      'Portfolio (base 100)',
+      'SPY',
+    ])
+    expect(loads.slice(1)).toEqual([['SPY']])
+
+    await page.getByLabel('Benchmark').selectOption('QQQ')
+    await expect(page).toHaveURL(/[?&]bench_p=QQQ(?:&|$)/)
+    const failure = page.getByRole('alert').filter({ hasText: 'QQQ failed to load' })
+    await expect(failure).toBeVisible()
+    await expect(page.locator('.ml-plot-wrap--portfolio')).toBeVisible() // the portfolio stays
+    qqqFails = false
+    await failure.getByRole('button', { name: 'Retry' }).click()
+    await expect(failure).toHaveCount(0)
+    await page.reload()
+    await expect(page.getByText('Beta to QQQ')).toBeVisible()
+  })
+
+  test('weight presets fill in the weights and say what they are fitted to', async ({ page }) => {
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=GLD,TLT,FRED:DGS10&view=portfolio')
+    await page.getByRole('button', { name: 'Minimum variance' }).click()
+    await expect(page.getByLabel('Weight for GLD')).toHaveValue('70')
+    await expect(page.getByLabel('Weight for TLT')).toHaveValue('30')
+    await expect(page.getByLabel('Weight for FRED:DGS10')).toHaveValue('0')
+    const basis = page.getByText(/Minimum variance, fitted to 105 daily returns, 2025-07-01 to 2025-12-01/)
+    await expect(basis).toContainText('Set to 0: FRED:DGS10')
+    await expect(page.getByText(/not investment advice\./i).first()).toBeVisible()
+    await expect(page).toHaveURL(/[?&]w_p=70,30,0(?:&|$)/)
+
+    const flattering = page.getByText(/fitted in-sample, which flatters/)
+    await expect(flattering).toBeVisible()
+    await page.getByRole('button', { name: '1Y', exact: true }).click()
+    await expect(flattering).toHaveCount(0) // another range than the weights were fitted to
+    await expect(basis).toBeVisible()
+
+    // An edit makes it the user's own mix.
+    await page.getByLabel('Weight for GLD').fill('50')
+    await expect(basis).toHaveCount(0)
+
+    // An answer that arrives after a newer edit is dropped.
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route('**/api/portfolio/preset?*', async (route) => {
+      await held
+      await route.fallback().catch(() => {})
+    })
+    await page.getByRole('button', { name: 'Inverse volatility' }).click()
+    await expect(page.getByRole('button', { name: 'Calculating…' })).toBeDisabled()
+    await page.getByLabel('Weight for GLD').fill('10')
+    release()
+    await expect(page.getByRole('button', { name: 'Inverse volatility' })).toBeEnabled()
+    await expect(page).toHaveURL(/[?&]w_p=10,30,0(?:&|$)/)
+    await expect(page.getByLabel('Weight for GLD')).toHaveValue('10')
   })
 
   test('Enter leaves the choice open when only FRED series match', async ({ page }) => {

@@ -156,6 +156,24 @@ describe('urlState utilities', () => {
     )
   })
 
+  it('round-trips the portfolio benchmark, omitting the default', () => {
+    const base = {
+      selectedTickers: ['XLK'],
+      datePreset: '2Y' as const,
+      dateRange: { start: '2024-12-23', end: '2026-12-23' },
+      window: 90,
+      focusPair: null,
+    }
+    expect(serializeUrlState({ ...base, portfolioBenchmark: 'SPY' })).not.toContain('bench')
+    const qs = serializeUrlState({ ...base, portfolioBenchmark: 'CSV:Fund' })
+    expect(qs).toContain('&bench_p=CSV%3AFund')
+    expect(parseUrlState(qs, '2026-12-23')).toMatchObject({
+      portfolioBenchmark: 'CSV:Fund',
+      stressBenchmark: 'SPY',
+    })
+    expect(parseUrlState('?t=XLK&bench_p=a/b', '2026-12-23').portfolioBenchmark).toBe('SPY')
+  })
+
   it('resets the regime for a shared basket without one, and ignores bad values', () => {
     const defaults = { heatmapRegime: 'all', stressBenchmark: 'SPY' }
     expect(parseUrlState('?t=XLK,XLF', '2026-12-23')).toMatchObject(defaults)

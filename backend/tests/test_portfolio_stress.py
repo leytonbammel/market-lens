@@ -353,7 +353,7 @@ def test_portfolio_endpoint(client, cache):
     assert set(out) == {
         "dates", "index", "drawdown", "ann_return", "ann_vol", "sharpe", "max_drawdown",
         "risk_contribution", "excluded", "weights", "reason", "limited_by",
-        "end_limited_by", "stale_in_last_period", "frequency", "frequency_limited_by",
+        "end_limited_by", "stale_in_last_period", "frequency", "frequency_limited_by", "benchmark",
     }
     assert out["weights"] == {"SPY": 0.6, "GLD": 0.4}
     assert list(cache.values()) == [out]
