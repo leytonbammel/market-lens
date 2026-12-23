@@ -1,70 +1,224 @@
 import { create } from 'zustand'
+import { persist } from 'zustand/middleware'
+import {
+  DatePreset,
+  DatePresetMode,
+  DateRange,
+  resolveDateRange,
+  resolvePresetRange,
+  todayIso,
+} from '../utils/dates.ts'
+import { getKnownTickerName, MAX_TICKERS, PresetAsset } from '../utils/presets.ts'
+import { FocusPair, parseUrlState } from '../utils/urlState.ts'
 
-export interface FocusPair {
-  a: string
-  b: string
-}
+export type { FocusPair, DateRange, DatePreset, DatePresetMode }
 
-export interface DateRange {
-  start: string
-  end: string
-}
+export type ThemeMode = 'system' | 'dark' | 'light'
 
-interface MarketStore {
+interface PersistedSlice {
   selectedTickers: string[]
   tickerNames: Record<string, string>
-  addTicker: (ticker: string, name?: string) => void
-  removeTicker: (ticker: string) => void
-
-  dateRange: DateRange
-  setDateRange: (range: DateRange) => void
-
+  datePreset: DatePresetMode
+  customDateRange: DateRange
   window: number
-  setWindow: (window: number) => void
-
   focusPair: FocusPair | null
-  setFocusPair: (pair: FocusPair | null) => void
+  themeMode: ThemeMode
 }
 
-const today = new Date().toISOString().split('T')[0]
-const twoYearsAgo = new Date(Date.now() - 2 * 365 * 24 * 60 * 60 * 1000)
-  .toISOString()
-  .split('T')[0]
+export interface MarketStore extends PersistedSlice {
+  addTicker: (ticker: string, name?: string) => void
+  removeTicker: (ticker: string) => void
+  replaceTickers: (assets: PresetAsset[]) => void
+  clearTickers: () => void
 
-export const useMarketStore = create<MarketStore>((set) => ({
+  setDatePreset: (preset: DatePreset) => void
+  setCustomDateRange: (range: DateRange) => void
+
+  setWindow: (window: number) => void
+
+  setFocusPair: (pair: FocusPair | null) => void
+  swapFocusPair: () => void
+
+  setThemeMode: (mode: ThemeMode) => void
+}
+
+const STORAGE_KEY = 'marketlens-state-v1'
+
+function defaultCustomRange(): DateRange {
+  return resolvePresetRange('2Y', todayIso())
+}
+
+function enrichNames(
+  tickers: string[],
+  existing: Record<string, string>
+): Record<string, string> {
+  const next: Record<string, string> = {}
+  for (const ticker of tickers) {
+    const known = existing[ticker] ?? getKnownTickerName(ticker)
+    if (known) next[ticker] = known
+  }
+  return next
+}
+
+function applyUrlOverrides(base: PersistedSlice): PersistedSlice {
+  if (typeof window === 'undefined') return base
+  const parsed = parseUrlState(window.location.search, todayIso())
+  if (!parsed.hasParams) return base
+
+  const selectedTickers = parsed.selectedTickers ?? base.selectedTickers
+  const tickerNames = enrichNames(selectedTickers, base.tickerNames)
+
+  let focusPair = parsed.focusPair !== undefined ? parsed.focusPair : base.focusPair
+  if (
+    focusPair &&
+    (!selectedTickers.includes(focusPair.a) || !selectedTickers.includes(focusPair.b))
+  ) {
+    focusPair = null
+  }
+
+  return {
+    ...base,
+    selectedTickers,
+    tickerNames,
+    datePreset: parsed.datePreset ?? base.datePreset,
+    customDateRange: parsed.customDateRange ?? base.customDateRange,
+    window: parsed.window ?? base.window,
+    focusPair,
+  }
+}
+
+const initialPersisted: PersistedSlice = applyUrlOverrides({
   selectedTickers: [],
   tickerNames: {},
-
-  addTicker: (ticker, name) =>
-    set((state) => {
-      if (state.selectedTickers.includes(ticker)) return state
-      return {
-        selectedTickers: [...state.selectedTickers, ticker],
-        tickerNames: name
-          ? { ...state.tickerNames, [ticker]: name }
-          : state.tickerNames,
-      }
-    }),
-
-  removeTicker: (ticker) =>
-    set((state) => {
-      const { [ticker]: _removed, ...remainingNames } = state.tickerNames
-      return {
-        selectedTickers: state.selectedTickers.filter((t) => t !== ticker),
-        tickerNames: remainingNames,
-        focusPair:
-          state.focusPair?.a === ticker || state.focusPair?.b === ticker
-            ? null
-            : state.focusPair,
-      }
-    }),
-
-  dateRange: { start: twoYearsAgo, end: today },
-  setDateRange: (range) => set({ dateRange: range }),
-
+  datePreset: '2Y',
+  customDateRange: defaultCustomRange(),
   window: 90,
-  setWindow: (window) => set({ window }),
-
   focusPair: null,
-  setFocusPair: (pair) => set({ focusPair: pair }),
-}))
+  themeMode: 'system',
+})
+
+export const useMarketStore = create<MarketStore>()(
+  persist(
+    (set) => ({
+      ...initialPersisted,
+
+      addTicker: (ticker, name) =>
+        set((state) => {
+          const clean = ticker.trim()
+          if (!clean || state.selectedTickers.includes(clean)) return state
+          if (state.selectedTickers.length >= MAX_TICKERS) return state
+          const resolvedName = name ?? getKnownTickerName(clean)
+          return {
+            selectedTickers: [...state.selectedTickers, clean],
+            tickerNames: resolvedName
+              ? { ...state.tickerNames, [clean]: resolvedName }
+              : state.tickerNames,
+          }
+        }),
+
+      removeTicker: (ticker) =>
+        set((state) => {
+          const { [ticker]: _removed, ...remainingNames } = state.tickerNames
+          return {
+            selectedTickers: state.selectedTickers.filter((t) => t !== ticker),
+            tickerNames: remainingNames,
+            focusPair:
+              state.focusPair?.a === ticker || state.focusPair?.b === ticker
+                ? null
+                : state.focusPair,
+          }
+        }),
+
+      replaceTickers: (assets) =>
+        set(() => {
+          const uniqueTickers: string[] = []
+          const names: Record<string, string> = {}
+          for (const item of assets) {
+            const clean = item.ticker.trim()
+            if (!clean || uniqueTickers.includes(clean)) continue
+            uniqueTickers.push(clean)
+            const resolvedName = item.name || getKnownTickerName(clean)
+            if (resolvedName) names[clean] = resolvedName
+            if (uniqueTickers.length >= MAX_TICKERS) break
+          }
+          return {
+            selectedTickers: uniqueTickers,
+            tickerNames: names,
+            focusPair: null,
+          }
+        }),
+
+      clearTickers: () =>
+        set({
+          selectedTickers: [],
+          tickerNames: {},
+          focusPair: null,
+        }),
+
+      setDatePreset: (preset) =>
+        set({
+          datePreset: preset,
+          customDateRange: resolvePresetRange(preset, todayIso()),
+        }),
+
+      setCustomDateRange: (range) =>
+        set({
+          datePreset: 'custom',
+          customDateRange: range,
+        }),
+
+      setWindow: (window) => set({ window }),
+
+      setFocusPair: (focusPair) => set({ focusPair }),
+
+      swapFocusPair: () =>
+        set((state) =>
+          state.focusPair
+            ? { focusPair: { a: state.focusPair.b, b: state.focusPair.a } }
+            : state
+        ),
+
+      setThemeMode: (themeMode) => set({ themeMode }),
+    }),
+    {
+      name: STORAGE_KEY,
+      partialize: (state): PersistedSlice => ({
+        selectedTickers: state.selectedTickers,
+        tickerNames: state.tickerNames,
+        datePreset: state.datePreset,
+        customDateRange: state.customDateRange,
+        window: state.window,
+        focusPair: state.focusPair,
+        themeMode: state.themeMode,
+      }),
+      merge: (persistedState, currentState) => {
+        const persisted = (persistedState ?? {}) as Partial<PersistedSlice>
+        const combined: PersistedSlice = {
+          selectedTickers: Array.isArray(persisted.selectedTickers)
+            ? persisted.selectedTickers.slice(0, MAX_TICKERS)
+            : currentState.selectedTickers,
+          tickerNames:
+            persisted.tickerNames && typeof persisted.tickerNames === 'object'
+              ? persisted.tickerNames
+              : currentState.tickerNames,
+          datePreset: persisted.datePreset ?? currentState.datePreset,
+          customDateRange: persisted.customDateRange ?? currentState.customDateRange,
+          window: typeof persisted.window === 'number' ? persisted.window : currentState.window,
+          focusPair: persisted.focusPair ?? currentState.focusPair,
+          themeMode: persisted.themeMode ?? currentState.themeMode,
+        }
+        const resolved = applyUrlOverrides(combined)
+        return {
+          ...currentState,
+          ...resolved,
+        }
+      },
+    }
+  )
+)
+
+export function useResolvedDateRange(): DateRange {
+  const datePreset = useMarketStore((s) => s.datePreset)
+  const customDateRange = useMarketStore((s) => s.customDateRange)
+  return resolveDateRange(datePreset, customDateRange, todayIso())
+}

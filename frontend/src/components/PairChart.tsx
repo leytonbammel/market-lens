@@ -1,128 +1,218 @@
-import React from 'react'
-// @ts-ignore
-import createPlotlyComponent from 'react-plotly.js/factory'
-// @ts-ignore
-import Plotly from 'plotly.js-dist-min'
-const Plot = createPlotlyComponent(Plotly)
-import { useMarketStore } from '../store/useMarketStore'
-import { usePairChart, useCorrelationMatrix } from '../api/marketApi'
+import React, { useMemo } from 'react'
+import { useCorrelationMatrix, usePairChart } from '../api/marketApi.ts'
+import { useChartTokens } from '../hooks/useTheme.ts'
+import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
+import { isSingleAxisPair, shouldHideWeekends } from '../utils/pairChart.ts'
+import Card from './Card.tsx'
+import Plot from './Plot.tsx'
 
 export default function PairChart() {
-  const { focusPair, dateRange, selectedTickers, window } = useMarketStore()
-  const { data, isLoading, isError, refetch } = usePairChart(
+  const focusPair = useMarketStore((s) => s.focusPair)
+  const swapFocusPair = useMarketStore((s) => s.swapFocusPair)
+  const selectedTickers = useMarketStore((s) => s.selectedTickers)
+  const windowDays = useMarketStore((s) => s.window)
+  const dateRange = useResolvedDateRange()
+  const tokens = useChartTokens()
+
+  const { data, isLoading, isError, error, refetch } = usePairChart(
     focusPair?.a ?? null,
     focusPair?.b ?? null,
     dateRange.start,
     dateRange.end
   )
-  const { data: matrix } = useCorrelationMatrix(
+
+  const { data: matrixData } = useCorrelationMatrix(
     selectedTickers,
     dateRange.start,
     dateRange.end,
-    window
+    windowDays
   )
 
-  if (!focusPair) {
-    return (
-      <div style={styles.center}>
-        <span style={{ color: '#4b5563', fontSize: 13, textAlign: 'center', padding: '0 16px' }}>
-          Click a cell in the heatmap to explore a pair
-        </span>
-      </div>
-    )
-  }
+  const singleAxis = data ? isSingleAxisPair(data.a_kind, data.b_kind) : true
 
-  if (isLoading) {
-    return (
-      <div style={styles.center}>
-        <span style={{ color: '#6b7280', fontSize: 13 }}>Loading price data…</span>
-      </div>
-    )
-  }
+  const { plotData, plotLayout } = useMemo(() => {
+    if (!focusPair || !data || data.dates.length === 0) {
+      return { plotData: [], plotLayout: {} }
+    }
 
-  if (isError) {
-    return (
-      <div style={{ ...styles.center, flexDirection: 'column', gap: 10 }}>
-        <span style={{ color: '#ef4444', fontSize: 13 }}>Failed to load chart.</span>
-        <button onClick={() => refetch()} style={styles.retryBtn}>Retry</button>
-      </div>
-    )
-  }
+    const hideWeekends = shouldHideWeekends(data.dates)
+    const xaxis: Record<string, unknown> = {
+      type: 'date',
+      showgrid: true,
+      zeroline: false,
+      anchor: singleAxis ? 'y' : 'y2',
+    }
+    if (hideWeekends) {
+      xaxis.rangebreaks = [{ bounds: ['sat', 'mon'] }]
+    }
 
-  const corr = matrix?.[focusPair.a]?.[focusPair.b]
-  const corrLabel = corr !== undefined ? `  ρ = ${corr.toFixed(3)}` : ''
+    if (singleAxis) {
+      return {
+        plotData: [
+          {
+            x: data.dates,
+            y: data.a,
+            name: focusPair.a,
+            type: 'scatter',
+            mode: 'lines',
+            line: { color: tokens.series[0], width: 2 },
+            connectgaps: false,
+            hovertemplate: `${focusPair.a}: %{y:.2f}<extra></extra>`,
+          },
+          {
+            x: data.dates,
+            y: data.b,
+            name: focusPair.b,
+            type: 'scatter',
+            mode: 'lines',
+            line: { color: tokens.series[1], width: 2 },
+            connectgaps: false,
+            hovertemplate: `${focusPair.b}: %{y:.2f}<extra></extra>`,
+          },
+        ],
+        plotLayout: {
+          margin: { l: 52, r: 16, t: 32, b: 36 },
+          xaxis,
+          yaxis: {
+            title: {
+              text: 'Base 100',
+              font: { size: 11, color: tokens.textMuted },
+            },
+            showgrid: true,
+            zeroline: false,
+          },
+          legend: {
+            orientation: 'h',
+            x: 0,
+            y: 1.12,
+            font: { family: tokens.fontMono, size: 11, color: tokens.textPrimary },
+          },
+          hovermode: 'x unified',
+        },
+      }
+    }
 
-  return (
-    <Plot
-      data={[
+    const aUnit = data.a_kind === 'price' ? 'Base 100' : 'Level'
+    const bUnit = data.b_kind === 'price' ? 'Base 100' : 'Level'
+
+    return {
+      plotData: [
         {
-          x: data?.dates ?? [],
-          y: data?.a ?? [],
-          name: focusPair.a,
+          x: data.dates,
+          y: data.a,
+          name: `${focusPair.a} (${aUnit})`,
           type: 'scatter',
           mode: 'lines',
-          line: { color: '#60a5fa', width: 1.5 },
+          xaxis: 'x',
           yaxis: 'y',
+          line: { color: tokens.series[0], width: 2 },
           connectgaps: false,
+          hovertemplate: `${focusPair.a}: %{y:.2f}<extra></extra>`,
         },
         {
-          x: data?.dates ?? [],
-          y: data?.b ?? [],
-          name: focusPair.b,
+          x: data.dates,
+          y: data.b,
+          name: `${focusPair.b} (${bUnit})`,
           type: 'scatter',
           mode: 'lines',
-          line: { color: '#fbbf24', width: 1.5 },
+          xaxis: 'x',
           yaxis: 'y2',
+          line: { color: tokens.series[1], width: 2 },
           connectgaps: false,
+          hovertemplate: `${focusPair.b}: %{y:.2f}<extra></extra>`,
         },
-      ] as any}
-      layout={{
-        title: {
-          text: `${focusPair.a} vs ${focusPair.b}${corrLabel}`,
-          font: { size: 12, color: '#9ca3af' },
-          x: 0,
-          pad: { l: 4 },
-        },
-        paper_bgcolor: 'transparent',
-        plot_bgcolor: 'transparent',
-        font: { color: '#9ca3af', size: 11 },
-        margin: { l: 48, r: 48, t: 36, b: 32 },
-        xaxis: { showgrid: false, color: '#4b5563' },
+      ],
+      plotLayout: {
+        margin: { l: 56, r: 16, t: 34, b: 36 },
+        xaxis,
         yaxis: {
-          showgrid: false,
-          color: '#60a5fa',
-          title: { text: focusPair.a, font: { size: 10 } },
+          domain: [0.55, 1.0],
+          title: {
+            text: `${focusPair.a} (${aUnit})`,
+            font: { size: 11, color: tokens.textMuted },
+          },
+          showgrid: true,
+          zeroline: false,
         },
         yaxis2: {
-          showgrid: false,
-          color: '#fbbf24',
-          overlaying: 'y',
-          side: 'right',
-          title: { text: focusPair.b, font: { size: 10 } },
+          domain: [0.0, 0.43],
+          anchor: 'x',
+          title: {
+            text: `${focusPair.b} (${bUnit})`,
+            font: { size: 11, color: tokens.textMuted },
+          },
+          showgrid: true,
+          zeroline: false,
         },
-        legend: { orientation: 'h', y: -0.15, font: { size: 11 } },
+        legend: {
+          orientation: 'h',
+          x: 0,
+          y: 1.11,
+          font: { family: tokens.fontMono, size: 11, color: tokens.textPrimary },
+        },
         hovermode: 'x unified',
-      } as any}
-      config={{ responsive: true, displayModeBar: false }}
-      style={{ width: '100%', height: '100%' }}
-    />
-  )
-}
+      },
+    }
+  }, [focusPair, data, singleAxis, tokens])
 
-const styles: Record<string, React.CSSProperties> = {
-  center: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    height: '100%',
-  },
-  retryBtn: {
-    padding: '5px 14px',
-    background: '#3b82f6',
-    border: 'none',
-    borderRadius: 6,
-    color: '#fff',
-    cursor: 'pointer',
-    fontSize: 12,
-  },
+  const corr = focusPair ? matrixData?.matrix?.[focusPair.a]?.[focusPair.b] : null
+  const obs = focusPair ? matrixData?.observations?.[focusPair.a]?.[focusPair.b] : null
+
+  let status: 'ready' | 'loading' | 'empty' | 'error' = 'ready'
+  let emptyMessage = 'Select a pair in the correlation heatmap to compare both series.'
+  if (!focusPair) {
+    status = 'empty'
+  } else if (isLoading) {
+    status = 'loading'
+  } else if (isError) {
+    status = 'error'
+  } else if (!data || data.dates.length === 0) {
+    status = 'empty'
+    emptyMessage = `No overlapping observations found for ${focusPair.a} and ${focusPair.b} in this range.`
+  }
+
+  const subtitle = focusPair
+    ? singleAxis
+      ? 'Rebased to 100 at first common positive observation'
+      : 'Stacked panels (mixed price / rate units — no dual y-axis)'
+    : undefined
+
+  return (
+    <Card
+      title={focusPair ? `Pair Series: ${focusPair.a} vs ${focusPair.b}` : 'Pair Series'}
+      subtitle={subtitle}
+      actions={
+        focusPair ? (
+          <>
+            {corr !== null && corr !== undefined ? (
+              <span className="pair-badge">
+                ρ = {corr.toFixed(3)}
+                {obs ? ` · n=${obs}` : ''}
+              </span>
+            ) : null}
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={swapFocusPair}
+              aria-label={`Swap ${focusPair.a} and ${focusPair.b}`}
+            >
+              Swap A/B
+            </button>
+          </>
+        ) : null
+      }
+      status={status}
+      loadingMessage="Loading pair series…"
+      emptyMessage={emptyMessage}
+      errorMessage={error instanceof Error ? error.message : 'Failed to load pair series.'}
+      onRetry={() => void refetch()}
+    >
+      <Plot
+        data={plotData}
+        layout={plotLayout}
+        className={singleAxis ? 'ml-plot-wrap--pair' : 'ml-plot-wrap--pair-stacked'}
+        revision={`${focusPair?.a ?? ''}-${focusPair?.b ?? ''}-${data?.dates.length ?? 0}`}
+      />
+    </Card>
+  )
 }

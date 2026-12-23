@@ -1,0 +1,32 @@
+import { useEffect } from 'react'
+import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
+import { serializeUrlState } from '../utils/urlState.ts'
+
+export function useUrlSync(): string {
+  const selectedTickers = useMarketStore((s) => s.selectedTickers)
+  const windowDays = useMarketStore((s) => s.window)
+  const focusPair = useMarketStore((s) => s.focusPair)
+  const dateRange = useResolvedDateRange()
+
+  const queryString = serializeUrlState({
+    selectedTickers,
+    dateRange,
+    window: windowDays,
+    focusPair,
+  })
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const nextUrl =
+      selectedTickers.length > 0
+        ? `${window.location.pathname}${queryString}${window.location.hash}`
+        : `${window.location.pathname}${window.location.hash}`
+
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`
+    if (nextUrl !== currentUrl) {
+      window.history.replaceState(null, '', nextUrl)
+    }
+  }, [queryString, selectedTickers.length])
+
+  return queryString
+}

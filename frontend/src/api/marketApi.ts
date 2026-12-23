@@ -1,14 +1,23 @@
 import { useQuery } from '@tanstack/react-query'
+import { CCFBest, CCFPoint } from '../utils/ccf.ts'
+import { JobState } from '../utils/ingestion.ts'
+import { SeriesKind } from '../utils/pairChart.ts'
 
 const BASE = '/api'
 
-async function fetchJson<T>(url: string): Promise<T> {
-  const res = await fetch(url)
+async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init)
   if (!res.ok) {
-    const text = await res.text().catch(() => '')
-    throw new Error(`HTTP ${res.status}: ${text}`)
+    let detail = ''
+    try {
+      const text = await res.text()
+      detail = text
+    } catch {
+      detail = ''
+    }
+    throw new Error(detail ? `HTTP ${res.status}: ${detail}` : `HTTP ${res.status}`)
   }
-  return res.json()
+  return res.json() as Promise<T>
 }
 
 export interface AssetResult {
@@ -17,29 +26,85 @@ export interface AssetResult {
   type: string
 }
 
-export interface CCFResponse {
-  lags: Array<{ lag: number; corr: number }>
-  n: number
-}
-
-export interface CointegrationResult {
-  is_cointegrated: boolean
-  p_value: number
-  interpretation: string
+export interface CorrelationMatrixResponse {
+  tickers: string[]
+  missing: string[]
+  window: number
+  matrix: Record<string, Record<string, number | null>>
+  observations: Record<string, Record<string, number>>
+  changes: Record<string, Record<string, number | null>>
+  order: string[]
 }
 
 export interface PairChartData {
   dates: string[]
   a: (number | null)[]
   b: (number | null)[]
+  a_kind: SeriesKind
+  b_kind: SeriesKind
+}
+
+export interface CCFResponse {
+  lags: CCFPoint[]
+  n: number
+  bound: number | null
+  best: CCFBest | null
+}
+
+export interface CointegrationResult {
+  is_cointegrated: boolean
+  p_value: number | null
+  interpretation: string
+  hedge_ratio: number | null
+  intercept: number | null
+  half_life: number | null
+  spread: {
+    dates: string[]
+    z: (number | null)[]
+  }
+}
+
+export interface LoadJobEntry {
+  ticker: string
+  job_id: string
+}
+
+export interface LoadAssetsResponse {
+  jobs: LoadJobEntry[]
+}
+
+export interface JobStatusResponse {
+  job_id: string
+  state: JobState
+  detail: string | null
+}
+
+export async function postLoadAssets(
+  tickers: string[],
+  start: string,
+  end: string
+): Promise<LoadAssetsResponse> {
+  return fetchJson<LoadAssetsResponse>(`${BASE}/assets/load`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tickers, start, end }),
+  })
+}
+
+export async function fetchJobStatuses(jobIds: string[]): Promise<JobStatusResponse[]> {
+  if (jobIds.length === 0) return []
+  const qs = encodeURIComponent(jobIds.join(','))
+  return fetchJson<JobStatusResponse[]>(`${BASE}/assets/jobs?ids=${qs}`)
 }
 
 export function useAssetSearch(query: string) {
+  const trimmed = query.trim()
   return useQuery<AssetResult[]>({
-    queryKey: ['assetSearch', query],
-    queryFn: () => fetchJson(`${BASE}/assets/search?q=${encodeURIComponent(query)}`),
-    enabled: query.trim().length >= 1,
+    queryKey: ['assetSearch', trimmed],
+    queryFn: () => fetchJson(`${BASE}/assets/search?q=${encodeURIComponent(trimmed)}`),
+    enabled: trimmed.length >= 1,
     staleTime: 86_400_000,
+    retry: 1,
   })
 }
 
@@ -49,11 +114,11 @@ export function useCorrelationMatrix(
   end: string,
   window: number
 ) {
-  return useQuery<Record<string, Record<string, number>>>({
-    queryKey: ['correlationMatrix', [...tickers].sort(), start, end, window],
+  return useQuery<CorrelationMatrixResponse>({
+    queryKey: ['correlationMatrix', tickers, start, end, window],
     queryFn: () =>
       fetchJson(
-        `${BASE}/correlations/matrix?tickers=${tickers.join(',')}&start=${start}&end=${end}&window=${window}`
+        `${BASE}/correlations/matrix?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&window=${window}`
       ),
     enabled: tickers.length >= 2,
   })
@@ -68,8 +133,10 @@ export function usePairChart(
   return useQuery<PairChartData>({
     queryKey: ['pairChart', a, b, start, end],
     queryFn: () =>
-      fetchJson(`${BASE}/pairs/chart?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${start}&end=${end}`),
-    enabled: !!a && !!b,
+      fetchJson(
+        `${BASE}/pairs/chart?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`
+      ),
+    enabled: Boolean(a && b),
   })
 }
 
@@ -84,9 +151,9 @@ export function useCCF(
     queryKey: ['ccf', a, b, start, end, maxLag],
     queryFn: () =>
       fetchJson(
-        `${BASE}/pairs/ccf?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${start}&end=${end}&max_lag=${maxLag}`
+        `${BASE}/pairs/ccf?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&max_lag=${maxLag}`
       ),
-    enabled: !!a && !!b,
+    enabled: Boolean(a && b),
   })
 }
 
@@ -100,8 +167,8 @@ export function useCointegration(
     queryKey: ['cointegration', a, b, start, end],
     queryFn: () =>
       fetchJson(
-        `${BASE}/pairs/cointegration?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${start}&end=${end}`
+        `${BASE}/pairs/cointegration?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`
       ),
-    enabled: !!a && !!b,
+    enabled: Boolean(a && b),
   })
 }

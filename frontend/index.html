@@ -3,17 +3,30 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>MarketLens</title>
-    <style>
-      *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-      body {
-        background: #0f1117;
-        color: #e6e8ed;
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-        -webkit-font-smoothing: antialiased;
-      }
-      #root { height: 100vh; display: flex; flex-direction: column; }
-    </style>
+    <title>MarketLens — Market Correlation &amp; Lead-Lag Explorer</title>
+    <script>
+      ;(function () {
+        try {
+          var raw = localStorage.getItem('marketlens-state-v1')
+          var mode = 'system'
+          if (raw) {
+            var parsed = JSON.parse(raw)
+            if (parsed && parsed.state && parsed.state.themeMode) {
+              mode = parsed.state.themeMode
+            }
+          }
+          var theme =
+            mode === 'dark' || mode === 'light'
+              ? mode
+              : window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches
+                ? 'light'
+                : 'dark'
+          document.documentElement.dataset.theme = theme
+        } catch (e) {
+          document.documentElement.dataset.theme = 'dark'
+        }
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

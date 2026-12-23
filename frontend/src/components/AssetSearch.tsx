@@ -1,156 +1,262 @@
-import React, { useState, useRef, useEffect } from 'react'
-import { useAssetSearch, AssetResult } from '../api/marketApi'
-import { useMarketStore } from '../store/useMarketStore'
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { AssetResult, useAssetSearch } from '../api/marketApi.ts'
+import { useMarketStore } from '../store/useMarketStore.ts'
+import { FRED_SERIES, MAX_TICKERS } from '../utils/presets.ts'
 
 function useDebounce<T>(value: T, delay: number): T {
   const [debounced, setDebounced] = useState(value)
   useEffect(() => {
-    const id = setTimeout(() => setDebounced(value), delay)
-    return () => clearTimeout(id)
+    const id = window.setTimeout(() => setDebounced(value), delay)
+    return () => window.clearTimeout(id)
   }, [value, delay])
   return debounced
 }
 
-const TYPE_COLOR: Record<string, string> = {
-  stock: '#3b82f6',
-  etf: '#10b981',
-  crypto: '#f59e0b',
-  macro: '#8b5cf6',
-}
+const FRED_RESULTS: AssetResult[] = FRED_SERIES.map((item) => ({
+  ticker: item.ticker,
+  name: item.name,
+  type: item.type ?? 'macro',
+}))
 
 export default function AssetSearch() {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
-  const debouncedQ = useDebounce(query, 300)
-  const { data: results = [], isFetching } = useAssetSearch(debouncedQ)
-  const { addTicker, dateRange } = useMarketStore()
-  const containerRef = useRef<HTMLDivElement>(null)
+  const [activeIndex, setActiveIndex] = useState(-1)
 
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false)
+  const debouncedQuery = useDebounce(query.trim(), 250)
+  const { data: remoteResults = [], isFetching, isError } = useAssetSearch(debouncedQuery)
+  const selectedTickers = useMarketStore((s) => s.selectedTickers)
+  const addTicker = useMarketStore((s) => s.addTicker)
+
+  const containerRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([])
+
+  const listboxId = useId()
+  const isAtLimit = selectedTickers.length >= MAX_TICKERS
+
+  const options = useMemo<AssetResult[]>(() => {
+    const trimmed = query.trim().toLowerCase()
+    if (!trimmed) {
+      return FRED_RESULTS
+    }
+
+    const matchingFred = FRED_RESULTS.filter(
+      (item) =>
+        item.ticker.toLowerCase().includes(trimmed) ||
+        item.name.toLowerCase().includes(trimmed)
+    )
+
+    const merged: AssetResult[] = []
+    const seen = new Set<string>()
+    for (const item of [...remoteResults, ...matchingFred]) {
+      if (!seen.has(item.ticker)) {
+        seen.add(item.ticker)
+        merged.push(item)
       }
     }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
+    return merged
+  }, [query, remoteResults])
+
+  // Global "/" shortcut focuses search input
+  useEffect(() => {
+    const onGlobalKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return
+      const target = event.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      event.preventDefault()
+      inputRef.current?.focus()
+      setOpen(true)
+    }
+    document.addEventListener('keydown', onGlobalKeyDown)
+    return () => document.removeEventListener('keydown', onGlobalKeyDown)
   }, [])
 
-  async function handleSelect(asset: AssetResult) {
+  // Close dropdown on outside click
+  useEffect(() => {
+    const onMouseDown = (event: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setOpen(false)
+        setActiveIndex(-1)
+      }
+    }
+    document.addEventListener('mousedown', onMouseDown)
+    return () => document.removeEventListener('mousedown', onMouseDown)
+  }, [])
+
+  // Clamp activeIndex when options change
+  useEffect(() => {
+    if (!open || options.length === 0) {
+      setActiveIndex(-1)
+      return
+    }
+    setActiveIndex((prev) => (prev >= options.length ? 0 : prev))
+  }, [open, options.length])
+
+  // Scroll active option into view
+  useEffect(() => {
+    if (activeIndex >= 0 && optionRefs.current[activeIndex]) {
+      optionRefs.current[activeIndex]?.scrollIntoView({ block: 'nearest' })
+    }
+  }, [activeIndex])
+
+  const selectAsset = (asset: AssetResult) => {
     addTicker(asset.ticker, asset.name)
     setQuery('')
     setOpen(false)
-    try {
-      await fetch('/api/assets/load', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tickers: [asset.ticker], start: dateRange.start, end: dateRange.end }),
-      })
-    } catch {
-      // ingestion failure is non-blocking — data may already be in DB
+    setActiveIndex(-1)
+  }
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      if (!open) {
+        setOpen(true)
+        setActiveIndex(options.length > 0 ? 0 : -1)
+      } else if (options.length > 0) {
+        setActiveIndex((prev) => (prev + 1) % options.length)
+      }
+      return
+    }
+
+    if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      if (!open) {
+        setOpen(true)
+        setActiveIndex(options.length > 0 ? options.length - 1 : -1)
+      } else if (options.length > 0) {
+        setActiveIndex((prev) => (prev <= 0 ? options.length - 1 : prev - 1))
+      }
+      return
+    }
+
+    if (event.key === 'Enter') {
+      if (open && options.length > 0) {
+        event.preventDefault()
+        const target = activeIndex >= 0 ? options[activeIndex] : options[0]
+        if (target) selectAsset(target)
+      }
+      return
+    }
+
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      if (open) {
+        setOpen(false)
+        setActiveIndex(-1)
+      } else if (query) {
+        setQuery('')
+      }
     }
   }
 
+  const activeOptionId =
+    open && activeIndex >= 0 && activeIndex < options.length
+      ? `${listboxId}-opt-${activeIndex}`
+      : undefined
+
   return (
-    <div ref={containerRef} style={{ position: 'relative', minWidth: 260 }}>
-      <input
-        type="text"
-        placeholder="Search ticker or name…"
-        value={query}
-        onChange={(e) => { setQuery(e.target.value); setOpen(true) }}
-        onFocus={() => { if (query) setOpen(true) }}
-        style={styles.input}
-      />
-      {open && debouncedQ && (
-        <div style={styles.dropdown}>
-          {isFetching && <div style={styles.hint}>Searching…</div>}
-          {!isFetching && results.length === 0 && (
-            <div style={styles.hint}>No results for "{debouncedQ}"</div>
+    <div ref={containerRef} className="search-box">
+      <div className="search-input-wrap">
+        <input
+          ref={inputRef}
+          type="text"
+          role="combobox"
+          aria-label="Search ticker, asset name, or FRED macro series"
+          aria-autocomplete="list"
+          aria-expanded={open}
+          aria-controls={listboxId}
+          aria-activedescendant={activeOptionId}
+          placeholder={isAtLimit ? `Limit reached (${MAX_TICKERS} assets)` : 'Search ticker or FRED series…'}
+          value={query}
+          disabled={isAtLimit}
+          onChange={(e) => {
+            setQuery(e.target.value)
+            setOpen(true)
+            setActiveIndex(0)
+          }}
+          onFocus={() => setOpen(true)}
+          onKeyDown={handleKeyDown}
+          className="search-input"
+        />
+        <kbd className="search-kbd" aria-hidden="true">
+          /
+        </kbd>
+      </div>
+
+      {open && (
+        <div
+          id={listboxId}
+          role="listbox"
+          aria-label="Asset search results"
+          className="search-listbox"
+        >
+          <div className="search-section-label">
+            {query.trim() ? 'Search Results & FRED Series' : 'FRED Macro Series'}
+          </div>
+
+          {query.trim() && isFetching && (
+            <div className="search-hint" role="status">
+              Searching…
+            </div>
           )}
-          {results.map((asset) => (
-            <button
-              key={asset.ticker}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => handleSelect(asset)}
-              style={styles.item}
-            >
-              <span style={styles.ticker}>{asset.ticker}</span>
-              <span style={styles.name}>{asset.name}</span>
-              <span style={{ ...styles.badge, background: TYPE_COLOR[asset.type] ?? '#6b7280' }}>
-                {asset.type}
-              </span>
-            </button>
-          ))}
+
+          {query.trim() && isError && options.length === 0 && (
+            <div className="search-hint" role="alert">
+              Search service unavailable. Try typing a FRED series name.
+            </div>
+          )}
+
+          {!isFetching && query.trim() && options.length === 0 && !isError && (
+            <div className="search-hint">No results for &ldquo;{query.trim()}&rdquo;</div>
+          )}
+
+          {options.map((asset, index) => {
+            const isAdded = selectedTickers.includes(asset.ticker)
+            const isActive = index === activeIndex
+            const optionClasses = [
+              'search-option',
+              isActive ? 'is-active' : '',
+              isAdded ? 'is-added' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')
+
+            return (
+              <button
+                key={asset.ticker}
+                ref={(el) => {
+                  optionRefs.current[index] = el
+                }}
+                id={`${listboxId}-opt-${index}`}
+                type="button"
+                role="option"
+                aria-selected={isActive}
+                onMouseDown={(e) => e.preventDefault()}
+                onMouseEnter={() => setActiveIndex(index)}
+                onClick={() => selectAsset(asset)}
+                className={optionClasses}
+              >
+                <span className="search-option-ticker">{asset.ticker}</span>
+                <span className="search-option-name">{asset.name}</span>
+                {isAdded ? (
+                  <span className="search-option-added">Added</span>
+                ) : (
+                  <span className="search-option-tag">{asset.type}</span>
+                )}
+              </button>
+            )
+          })}
         </div>
       )}
     </div>
   )
-}
-
-const styles: Record<string, React.CSSProperties> = {
-  input: {
-    width: '100%',
-    padding: '7px 12px',
-    background: '#1e2130',
-    border: '1px solid #374151',
-    borderRadius: 6,
-    color: '#e6e8ed',
-    fontSize: 14,
-    outline: 'none',
-  },
-  dropdown: {
-    position: 'absolute',
-    top: 'calc(100% + 4px)',
-    left: 0,
-    right: 0,
-    background: '#1e2130',
-    border: '1px solid #374151',
-    borderRadius: 6,
-    zIndex: 200,
-    maxHeight: 320,
-    overflowY: 'auto',
-    boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
-  },
-  hint: {
-    padding: '10px 12px',
-    color: '#6b7280',
-    fontSize: 13,
-  },
-  item: {
-    display: 'flex',
-    alignItems: 'center',
-    width: '100%',
-    padding: '9px 12px',
-    background: 'none',
-    border: 'none',
-    color: '#e6e8ed',
-    cursor: 'pointer',
-    textAlign: 'left',
-    fontSize: 14,
-    gap: 8,
-    transition: 'background 0.1s',
-  },
-  ticker: {
-    fontWeight: 600,
-    fontFamily: 'monospace',
-    minWidth: 70,
-  },
-  name: {
-    color: '#9ca3af',
-    flex: 1,
-    fontSize: 13,
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  },
-  badge: {
-    padding: '2px 7px',
-    borderRadius: 4,
-    fontSize: 10,
-    color: '#fff',
-    fontWeight: 700,
-    textTransform: 'uppercase',
-    letterSpacing: '0.05em',
-    flexShrink: 0,
-  },
 }

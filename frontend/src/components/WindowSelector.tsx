@@ -1,32 +1,27 @@
 import React from 'react'
-import { useMarketStore } from '../store/useMarketStore'
+import { useMarketStore } from '../store/useMarketStore.ts'
 
-const OPTIONS = [30, 90, 180, 365]
+const WINDOW_OPTIONS = [30, 90, 180, 365] as const
 
 export default function WindowSelector() {
-  const { window, setWindow } = useMarketStore()
+  const windowDays = useMarketStore((s) => s.window)
+  const setWindow = useMarketStore((s) => s.setWindow)
 
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-      <span style={{ fontSize: 13, color: '#6b7280' }}>Window</span>
-      <div style={{ display: 'flex', gap: 4 }}>
-        {OPTIONS.map((w) => {
-          const active = window === w
+    <div className="control-group" role="group" aria-label="Rolling correlation window">
+      <span className="control-label" id="window-selector-label">
+        Window
+      </span>
+      <div className="segmented" role="group" aria-labelledby="window-selector-label">
+        {WINDOW_OPTIONS.map((w) => {
+          const active = windowDays === w
           return (
             <button
               key={w}
+              type="button"
+              className={active ? 'segmented-btn is-active' : 'segmented-btn'}
+              aria-pressed={active}
               onClick={() => setWindow(w)}
-              style={{
-                padding: '5px 10px',
-                background: active ? '#3b82f6' : '#1e2130',
-                border: `1px solid ${active ? '#3b82f6' : '#374151'}`,
-                borderRadius: 5,
-                color: active ? '#fff' : '#9ca3af',
-                cursor: 'pointer',
-                fontSize: 12,
-                fontWeight: active ? 700 : 400,
-                transition: 'all 0.1s',
-              }}
             >
               {w}d
             </button>

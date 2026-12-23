@@ -1,43 +1,73 @@
-import React from 'react'
-import { useMarketStore } from '../store/useMarketStore'
+import React, { useId } from 'react'
+import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
+import { DATE_PRESETS, todayIso } from '../utils/dates.ts'
 
 export default function DateRangePicker() {
-  const { dateRange, setDateRange } = useMarketStore()
-  const today = new Date().toISOString().split('T')[0]
+  const datePreset = useMarketStore((s) => s.datePreset)
+  const setDatePreset = useMarketStore((s) => s.setDatePreset)
+  const setCustomDateRange = useMarketStore((s) => s.setCustomDateRange)
+  const dateRange = useResolvedDateRange()
+
+  const startId = useId()
+  const endId = useId()
+  const today = todayIso()
+
+  const handleStartChange = (nextStart: string) => {
+    if (!nextStart) return
+    const nextEnd = nextStart > dateRange.end ? nextStart : dateRange.end
+    setCustomDateRange({ start: nextStart, end: nextEnd })
+  }
+
+  const handleEndChange = (nextEnd: string) => {
+    if (!nextEnd) return
+    const nextStart = nextEnd < dateRange.start ? nextEnd : dateRange.start
+    setCustomDateRange({ start: nextStart, end: nextEnd })
+  }
 
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-      <span style={styles.label}>From</span>
-      <input
-        type="date"
-        value={dateRange.start}
-        max={dateRange.end}
-        onChange={(e) => setDateRange({ ...dateRange, start: e.target.value })}
-        style={styles.input}
-      />
-      <span style={styles.label}>To</span>
-      <input
-        type="date"
-        value={dateRange.end}
-        min={dateRange.start}
-        max={today}
-        onChange={(e) => setDateRange({ ...dateRange, end: e.target.value })}
-        style={styles.input}
-      />
+    <div className="control-group" role="group" aria-label="Date range">
+      <div className="segmented" role="group" aria-label="Relative date presets">
+        {DATE_PRESETS.map((preset) => {
+          const active = datePreset === preset
+          return (
+            <button
+              key={preset}
+              type="button"
+              className={active ? 'segmented-btn is-active' : 'segmented-btn'}
+              aria-pressed={active}
+              onClick={() => setDatePreset(preset)}
+            >
+              {preset}
+            </button>
+          )
+        })}
+      </div>
+
+      <div className="date-inputs">
+        <label htmlFor={startId} className="control-label">
+          From
+        </label>
+        <input
+          id={startId}
+          type="date"
+          value={dateRange.start}
+          max={dateRange.end}
+          onChange={(e) => handleStartChange(e.target.value)}
+          className="date-input"
+        />
+        <label htmlFor={endId} className="control-label">
+          To
+        </label>
+        <input
+          id={endId}
+          type="date"
+          value={dateRange.end}
+          min={dateRange.start}
+          max={today}
+          onChange={(e) => handleEndChange(e.target.value)}
+          className="date-input"
+        />
+      </div>
     </div>
   )
-}
-
-const styles: Record<string, React.CSSProperties> = {
-  label: { fontSize: 13, color: '#6b7280', flexShrink: 0 },
-  input: {
-    padding: '6px 10px',
-    background: '#1e2130',
-    border: '1px solid #374151',
-    borderRadius: 6,
-    color: '#e6e8ed',
-    fontSize: 13,
-    outline: 'none',
-    colorScheme: 'dark',
-  },
 }
