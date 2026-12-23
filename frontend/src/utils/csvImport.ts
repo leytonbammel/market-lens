@@ -1,4 +1,5 @@
 import { invalidHostHint } from './apiErrors.ts'
+import type { SeriesKind } from './pairChart.ts'
 
 export const MAX_UPLOAD_BYTES = 1024 * 1024
 export const MAX_SERIES_NAME_LENGTH = 16
@@ -8,6 +9,7 @@ export interface UploadedSeries {
   first: string
   last: string
   rows: number
+  kind: SeriesKind
 }
 
 export interface UploadRowError {
@@ -30,6 +32,15 @@ export function suggestSeriesName(fileName: string): string {
     .replace(/^[_-]+/, '')
     .slice(0, MAX_SERIES_NAME_LENGTH)
     .replace(/[_-]+$/, '')
+}
+
+/** The user's choice, else a rate if the file looks like one or replaces a stored rate. */
+export function resolveSeriesKind(
+  chosen: SeriesKind | null,
+  suggested: SeriesKind,
+  stored: SeriesKind | undefined
+): SeriesKind {
+  return chosen ?? (suggested === 'rate' || stored === 'rate' ? 'rate' : 'price')
 }
 
 function isRowError(value: unknown): value is UploadRowError {

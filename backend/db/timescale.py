@@ -24,6 +24,13 @@ async def init_db():
     async with engine.begin() as conn:
         await conn.execute(text(f"SELECT pg_advisory_xact_lock({INIT_DB_LOCK_KEY})"))
         await conn.run_sync(Base.metadata.create_all)
+        # create_all never alters a table that exists: databases from before `kind` need this.
+        await conn.execute(
+            text(
+                "ALTER TABLE uploaded_series ADD COLUMN IF NOT EXISTS kind "
+                "VARCHAR NOT NULL DEFAULT 'price'"
+            )
+        )
 
     try:
         async with engine.begin() as conn:

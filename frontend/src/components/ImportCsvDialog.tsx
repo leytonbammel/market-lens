@@ -18,11 +18,26 @@ import {
   MAX_SERIES_NAME_LENGTH,
   MAX_UPLOAD_BYTES,
   rangesOverlap,
+  resolveSeriesKind,
   suggestSeriesName,
   UploadProblem,
 } from '../utils/csvImport.ts'
 import { todayIso } from '../utils/dates.ts'
+import type { SeriesKind } from '../utils/pairChart.ts'
 import { CSV_NAME_RE, CSV_SERIES_NAME, MAX_TICKERS } from '../utils/presets.ts'
+
+const KIND_OPTIONS: { value: SeriesKind; label: string; note: string }[] = [
+  {
+    value: 'price',
+    label: 'Price',
+    note: 'For prices, fund values and index levels. Measured by percentage returns.',
+  },
+  {
+    value: 'rate',
+    label: 'Rate or spread',
+    note: 'For yields, rates and spreads, which can reach zero. Measured by changes in level, and left out of Performance and Portfolio.',
+  },
+]
 
 export interface ImportCsvDialogProps {
   open: boolean
@@ -65,6 +80,7 @@ export default function ImportCsvDialog({ open, onClose }: ImportCsvDialogProps)
 
   const [file, setFile] = useState<File | null>(null)
   const [name, setName] = useState('')
+  const [chosenKind, setChosenKind] = useState<SeriesKind | null>(null)
   const [preview, setPreview] = useState<UploadPreview | null>(null)
   const [problem, setProblem] = useState<UploadProblem | null>(null)
   const [result, setResult] = useState<UploadResult | null>(null)
@@ -78,6 +94,8 @@ export default function ImportCsvDialog({ open, onClose }: ImportCsvDialogProps)
   const titleId = useId()
   const nameId = useId()
   const nameHintId = useId()
+  const kindName = useId()
+  const kindHintId = useId()
   const fileId = useId()
   const dialogRef = useRef<HTMLDialogElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -89,6 +107,7 @@ export default function ImportCsvDialog({ open, onClose }: ImportCsvDialogProps)
     previewControllerRef.current = null
     setFile(null)
     setPreview(null)
+    setChosenKind(null)
     setIsChecking(false)
   }, [])
 
@@ -153,6 +172,11 @@ export default function ImportCsvDialog({ open, onClose }: ImportCsvDialogProps)
 
   const isNameValid = CSV_NAME_RE.test(name)
   const existing = uploads.find((item) => item.ticker === `CSV:${name}`)
+  const kind = resolveSeriesKind(chosenKind, preview?.suggested_kind ?? 'price', existing?.kind)
+  const kindNote = KIND_OPTIONS.find((option) => option.value === kind)?.note
+  const warnings = preview
+    ? [...(kind === 'price' ? preview.price_warnings : []), ...preview.warnings]
+    : []
   const canSave = Boolean(file && preview && isNameValid && !isSaving)
 
   const handleSubmit = async (event: React.FormEvent) => {
@@ -161,7 +185,7 @@ export default function ImportCsvDialog({ open, onClose }: ImportCsvDialogProps)
     setIsSaving(true)
     setProblem(null)
     try {
-      const saved = await uploadSeries(file, name)
+      const saved = await uploadSeries(file, name, kind)
       refreshData()
       addTicker(saved.ticker, CSV_SERIES_NAME)
       setResult(saved)
@@ -342,7 +366,28 @@ export default function ImportCsvDialog({ open, onClose }: ImportCsvDialogProps)
                   </table>
                 </div>
 
-                {preview.warnings.map((warning) => (
+                <fieldset className="import-kind" aria-describedby={kindHintId} disabled={isSaving}>
+                  <legend className="import-label">Series type</legend>
+                  <div className="import-kind-options">
+                    {KIND_OPTIONS.map((option) => (
+                      <label key={option.value} className="import-kind-option">
+                        <input
+                          type="radio"
+                          name={kindName}
+                          value={option.value}
+                          checked={kind === option.value}
+                          onChange={() => setChosenKind(option.value)}
+                        />
+                        {option.label}
+                      </label>
+                    ))}
+                  </div>
+                  <p id={kindHintId} className="descriptive-note">
+                    {kindNote}
+                  </p>
+                </fieldset>
+
+                {warnings.map((warning) => (
                   <div key={warning} className="notice-banner" role="status">
                     <span className="notice-banner-tag">Note</span>
                     <span className="notice-banner-text">{warning}</span>
@@ -376,7 +421,7 @@ export default function ImportCsvDialog({ open, onClose }: ImportCsvDialogProps)
                   </div>
                   <p id={nameHintId} className="descriptive-note">
                     {existing
-                      ? `Replaces the stored ${existing.ticker} (${existing.rows.toLocaleString('en-US')} rows, ${existing.first} to ${existing.last}).`
+                      ? `Replaces the stored ${existing.ticker} (${existing.kind}, ${existing.rows.toLocaleString('en-US')} rows, ${existing.first} to ${existing.last}).`
                       : '1 to 16 letters, digits, hyphens or underscores.'}
                   </p>
                 </div>
@@ -389,7 +434,7 @@ export default function ImportCsvDialog({ open, onClose }: ImportCsvDialogProps)
                   {result.replaced ? 'Replaced' : 'Imported'}
                 </span>
                 <div className="notice-banner-text">
-                  <span className="mono">{result.ticker}</span>,{' '}
+                  <span className="mono">{result.ticker}</span>, a {result.kind} series with{' '}
                   {result.rows.toLocaleString('en-US')} rows from{' '}
                   <span className="mono">{result.first}</span> to{' '}
                   <span className="mono">{result.last}</span>.
@@ -452,6 +497,7 @@ export default function ImportCsvDialog({ open, onClose }: ImportCsvDialogProps)
                     <li key={item.ticker} className="import-list-row">
                       <div className="import-list-meta">
                         <span className="mono">{item.ticker}</span>
+                        {item.kind === 'rate' ? <span className="kind-badge">rate</span> : null}
                         <span className="import-list-range">
                           {item.first} to {item.last}, {item.rows.toLocaleString('en-US')} rows
                         </span>

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 CSV_PREFIX = "CSV:"
+KINDS = ("price", "rate")
 NAME_PATTERN = r"[A-Za-z0-9_\-]{1,16}"
 MAX_FILE_BYTES = 1024 * 1024
 MAX_ROWS = 10_000
@@ -38,6 +39,12 @@ class CsvImportError(ValueError):
 class ParsedSeries:
     rows: list[tuple[date, float]]
     warnings: list[str] = field(default_factory=list)
+    price_warnings: list[str] = field(default_factory=list)  # these do not matter for a rate
+
+    @property
+    def suggested_kind(self) -> str:
+        """Prices are above zero, but yields and spreads need not be."""
+        return "rate" if any(value <= 0 for _, value in self.rows) else "price"
 
 
 def is_csv_ticker(ticker: str) -> bool:
@@ -147,20 +154,20 @@ def parse_csv(data: bytes) -> ParsedSeries:
         raise CsvImportError("The file needs at least 2 data rows.")
 
     rows = [(day, value) for day, (_, value) in sorted(seen.items())]
-    warnings = []
+    warnings, price_warnings = [], []
     low = sum(value <= 0 for _, value in rows)
     if low:
-        warnings.append(
+        price_warnings.append(
             f"{low:,} {'value is' if low == 1 else 'values are'} zero or below. The series is "
             "treated as a price, so returns skip those dates and Portfolio excludes it."
         )
     if steps := _extreme_steps(rows):
         _, before, after = max(steps)
         noun = "1 step changes" if len(steps) == 1 else f"{len(steps):,} steps change"
-        warnings.append(
+        price_warnings.append(
             f"{noun} the value more than {EXTREME_STEP} times, the largest from {before} to "
             f"{after}. Check for a misplaced decimal point or a change of unit."
         )
     if len(rows) < FEW_ROWS:
         warnings.append("Fewer than 30 rows is too short for most statistics.")
-    return ParsedSeries(rows, warnings)
+    return ParsedSeries(rows, warnings, price_warnings)

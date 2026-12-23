@@ -18,7 +18,7 @@ async def _lock(session) -> None:
     await session.execute(text(f"SELECT pg_advisory_xact_lock({UPLOAD_LOCK_KEY})"))
 
 
-async def replace_series(ticker: str, rows: list[tuple[date, float]]) -> bool:
+async def replace_series(ticker: str, rows: list[tuple[date, float]], kind: str) -> bool:
     """Store the series in place of any earlier one; True when there was one."""
     async with AsyncSessionLocal() as session, session.begin():
         await _lock(session)
@@ -31,12 +31,16 @@ async def replace_series(ticker: str, rows: list[tuple[date, float]]) -> bool:
             if total >= MAX_SERIES:
                 raise TooManySeriesError
         await session.execute(
-            text("INSERT INTO uploaded_series (ticker, ts, close) VALUES (:ticker, :ts, :close)"),
+            text(
+                "INSERT INTO uploaded_series (ticker, ts, close, kind) "
+                "VALUES (:ticker, :ts, :close, :kind)"
+            ),
             [
                 {
                     "ticker": ticker,
                     "ts": datetime(day.year, day.month, day.day, tzinfo=timezone.utc),
                     "close": value,
+                    "kind": kind,
                 }
                 for day, value in rows
             ],
@@ -57,7 +61,7 @@ async def list_series() -> list[dict]:
     async with AsyncSessionLocal() as session:
         result = await session.execute(
             text(
-                "SELECT ticker, MIN(ts), MAX(ts), COUNT(*) FROM uploaded_series "
+                "SELECT ticker, MIN(ts), MAX(ts), COUNT(*), MIN(kind) FROM uploaded_series "
                 "GROUP BY ticker ORDER BY ticker"
             )
         )
@@ -67,6 +71,7 @@ async def list_series() -> list[dict]:
                 "first": first.date().isoformat(),
                 "last": last.date().isoformat(),
                 "rows": count,
+                "kind": kind,
             }
-            for ticker, first, last, count in result.fetchall()
+            for ticker, first, last, count, kind in result.fetchall()
         ]

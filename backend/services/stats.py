@@ -8,7 +8,7 @@ Conventions
 """
 import logging
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from itertools import combinations
 from statistics import NormalDist
 from typing import Any
@@ -46,12 +46,18 @@ MIN_ANNUALISE_DAYS = 30  # compounding a shorter span to a year is meaningless
 _EPS = 1e-10  # standard deviations below this are floating-point noise
 
 
-def kind_of(ticker: str) -> str:
+Kinds = Mapping[str, str]  # the stored kind of each imported series
+
+
+def kind_of(ticker: str, kinds: Kinds | None = None) -> str:
+    """"price" or "rate". `kinds` holds what is known only from the database."""
+    if kinds and ticker in kinds:
+        return kinds[ticker]
     return "rate" if ticker in RATE_TICKERS else "price"
 
 
-def is_investable(ticker: str) -> bool:
-    return kind_of(ticker) == "price" and ticker not in NON_INVESTABLE_TICKERS
+def is_investable(ticker: str, kinds: Kinds | None = None) -> bool:
+    return kind_of(ticker, kinds) == "price" and ticker not in NON_INVESTABLE_TICKERS
 
 
 def _num(value: Any, digits: int = 4) -> float | None:
@@ -170,7 +176,9 @@ def _cluster_order(tickers: list[str], rho: dict[str, dict[str, float | None]]) 
     return [tickers[i] for i in leaves_list(linkage(distances, method="average"))]
 
 
-def correlation_matrix(prices: pd.DataFrame, tickers: list[str], window: int) -> dict[str, Any]:
+def correlation_matrix(
+    prices: pd.DataFrame, tickers: list[str], window: int, kinds: Kinds | None = None
+) -> dict[str, Any]:
     tickers = list(dict.fromkeys(tickers))
     present = [t for t in tickers if t in prices.columns and prices[t].notna().any()]
     matrix: dict = {t: {} for t in present}
@@ -179,7 +187,8 @@ def correlation_matrix(prices: pd.DataFrame, tickers: list[str], window: int) ->
 
     for i, x in enumerate(present):
         for y in present[i:]:
-            joint = pair_changes(prices[x], prices[y], kind_of(x), kind_of(y)).dropna().to_numpy()
+            joint = pair_changes(prices[x], prices[y], kind_of(x, kinds), kind_of(y, kinds))
+            joint = joint.dropna().to_numpy()
             current, previous = joint[-window:], joint[-2 * window : -window]
             rho = _corr(current[:, 0], current[:, 1])
             before = None
@@ -207,7 +216,7 @@ def correlation_matrix(prices: pd.DataFrame, tickers: list[str], window: int) ->
 
 
 def stress_correlations(
-    prices: pd.DataFrame, tickers: list[str], benchmark: str
+    prices: pd.DataFrame, tickers: list[str], benchmark: str, kinds: Kinds | None = None
 ) -> dict[str, Any]:
     """Correlations on the benchmark's worst decile of days against all other days.
 
@@ -231,7 +240,7 @@ def stress_correlations(
     rise = benchmark in STRESS_ON_RISE_TICKERS
     result: dict[str, Any] = {
         "benchmark": benchmark,
-        "benchmark_kind": kind_of(benchmark),
+        "benchmark_kind": kind_of(benchmark, kinds),
         "benchmark_first": None,
         "benchmark_last": None,
         "stress_direction": "rise" if rise else "fall",
@@ -253,7 +262,7 @@ def stress_correlations(
     if bench.empty or _low_frequency(bench):
         result["reason"] = "benchmark_no_data" if bench.empty else "benchmark_low_frequency"
         return result
-    moves = _changes(bench, kind_of(benchmark)).dropna()
+    moves = _changes(bench, kind_of(benchmark, kinds)).dropna()
     if len(moves) and moves.std(ddof=0) < _EPS:
         result["reason"] = "benchmark_constant"
         return result
@@ -274,7 +283,7 @@ def stress_correlations(
 
     # On the benchmark's calendar a missing day leaves NaN on both sides of the gap.
     changes = pd.DataFrame(
-        {t: _changes(s.reindex(bench.index), kind_of(t)) for t, s in series.items()}
+        {t: _changes(s.reindex(bench.index), kind_of(t, kinds)) for t, s in series.items()}
     )
     matrices: dict = {k: {t: {} for t in series} for k in days}
     observations: dict = {k: {t: {} for t in series} for k in days}
@@ -397,7 +406,9 @@ def cross_correlation(
     }
 
 
-def lead_lag(prices: pd.DataFrame, tickers: list[str], max_lag: int) -> dict[str, Any]:
+def lead_lag(
+    prices: pd.DataFrame, tickers: list[str], max_lag: int, kinds: Kinds | None = None
+) -> dict[str, Any]:
     """Strongest lagged correlation of every unordered pair, both directions.
 
     Lags count common observations (months if either series is monthly). "tested"
@@ -408,7 +419,7 @@ def lead_lag(prices: pd.DataFrame, tickers: list[str], max_lag: int) -> dict[str
     lags = [lag for size in range(1, max_lag + 1) for lag in (size, -size)]
     found = []
     for x, y in combinations(present, 2):
-        joint = pair_changes(prices[x], prices[y], kind_of(x), kind_of(y))
+        joint = pair_changes(prices[x], prices[y], kind_of(x, kinds), kind_of(y, kinds))
         n, corrs = _lagged_correlations(joint, lags)
         defined = {lag: corr for lag, corr in corrs.items() if corr is not None}
         if defined:
@@ -576,8 +587,8 @@ def cointegration(a: pd.Series, b: pd.Series, kind_a: str, kind_b: str) -> dict[
 # --- single assets ---------------------------------------------------------
 
 
-def _asset_row(ticker: str, s: pd.Series) -> dict[str, Any]:
-    kind = kind_of(ticker)
+def _asset_row(ticker: str, s: pd.Series, kinds: Kinds | None) -> dict[str, Any]:
+    kind, investable = kind_of(ticker, kinds), is_investable(ticker, kinds)
     first, last, n = s.iloc[0], s.iloc[-1], len(s)
     span_days = (s.index[-1] - s.index[0]).days
     years = span_days / 365.25
@@ -600,13 +611,13 @@ def _asset_row(ticker: str, s: pd.Series) -> dict[str, Any]:
                     ann_return = math.expm1(math.log(last / first) / years)
                 except OverflowError:  # an extreme move over a short span
                     pass
-        if is_investable(ticker) and None not in (ann_return, ann_vol) and ann_vol > _EPS:
+        if investable and None not in (ann_return, ann_vol) and ann_vol > _EPS:
             sharpe = ann_return / ann_vol
 
     return {
         "ticker": ticker,
         "kind": kind,
-        "investable": is_investable(ticker),
+        "investable": investable,
         "observations": n,
         "start": s.index[0].strftime("%Y-%m-%d"),
         "end": s.index[-1].strftime("%Y-%m-%d"),
@@ -620,18 +631,22 @@ def _asset_row(ticker: str, s: pd.Series) -> dict[str, Any]:
     }
 
 
-def asset_stats(prices: pd.DataFrame, tickers: list[str]) -> list[dict[str, Any]]:
+def asset_stats(
+    prices: pd.DataFrame, tickers: list[str], kinds: Kinds | None = None
+) -> list[dict[str, Any]]:
     """Summary per ticker on its own calendar. Returns are fractions (0.1 = 10%)."""
     rows = []
     for ticker in dict.fromkeys(tickers):
         if ticker in prices.columns:
             s = _clean(prices[ticker])
             if len(s):
-                rows.append(_asset_row(ticker, s))
+                rows.append(_asset_row(ticker, s, kinds))
     return rows
 
 
-def asset_series(prices: pd.DataFrame, tickers: list[str]) -> dict[str, dict[str, Any]]:
+def asset_series(
+    prices: pd.DataFrame, tickers: list[str], kinds: Kinds | None = None
+) -> dict[str, dict[str, Any]]:
     """Per ticker on its own calendar: prices rebased to 100 with drawdown, rates raw.
 
     Non-positive prices are null: neither a rebased value nor a drawdown is meaningful.
@@ -641,7 +656,7 @@ def asset_series(prices: pd.DataFrame, tickers: list[str]) -> dict[str, dict[str
         s = _clean(prices[ticker]) if ticker in prices.columns else pd.Series(dtype=float)
         if s.empty:
             continue
-        kind = kind_of(ticker)
+        kind = kind_of(ticker, kinds)
         drawdown = None
         if kind == "rate":
             index = [_level(v) for v in s]
@@ -653,7 +668,7 @@ def asset_series(prices: pd.DataFrame, tickers: list[str]) -> dict[str, dict[str
             drawdown = [_num(v) for v in s / s.cummax() - 1]
         out[ticker] = {
             "kind": kind,
-            "investable": is_investable(ticker),
+            "investable": is_investable(ticker, kinds),
             "dates": _dates(s.index),
             "index": index,
             "drawdown": drawdown,
@@ -664,15 +679,17 @@ def asset_series(prices: pd.DataFrame, tickers: list[str]) -> dict[str, dict[str
 # --- portfolio -------------------------------------------------------------
 
 
-def diversification(prices: pd.DataFrame, tickers: list[str], window: int) -> dict[str, Any]:
+def diversification(
+    prices: pd.DataFrame, tickers: list[str], window: int, kinds: Kinds | None = None
+) -> dict[str, Any]:
     """Average correlation and effective number of independent bets.
 
     Covers investable assets with a measurable correlation, over the same window
     as the matrix. Effective bets = exp(entropy of the eigenvalue shares); when it
     is None, "reason" is too_few_assets, missing_overlap or too_few_observations.
     """
-    priced = [t for t in tickers if is_investable(t)]
-    out = correlation_matrix(prices, priced, window)
+    priced = [t for t in tickers if is_investable(t, kinds)]
+    out = correlation_matrix(prices, priced, window, kinds)
     matrix, observations = out["matrix"], out["observations"]
     names = [t for t in matrix if matrix[t][t] is not None]
     result: dict[str, Any] = {
@@ -721,7 +738,9 @@ def _end_limited_by(held: dict[str, pd.Series], common_end: pd.Timestamp) -> str
     return first if min(gaps).days > LIMITED_BY_MIN_DAYS else None
 
 
-def portfolio(prices: pd.DataFrame, tickers: list[str], weights: list[float]) -> dict[str, Any]:
+def portfolio(
+    prices: pd.DataFrame, tickers: list[str], weights: list[float], kinds: Kinds | None = None
+) -> dict[str, Any]:
     """Growth of 100 in a mix rebalanced every period, on the assets' common dates.
 
     Weights are renormalised over the usable assets. Risk contribution is each
@@ -734,7 +753,7 @@ def portfolio(prices: pd.DataFrame, tickers: list[str], weights: list[float]) ->
     series, raw, excluded = {}, {}, []
     for t, weight in zip(tickers, weights, strict=True):
         s = _clean(prices[t]) if t in prices.columns else pd.Series(dtype=float)
-        if not is_investable(t):
+        if not is_investable(t, kinds):
             reason = "not_investable"
         elif s.empty:
             reason = "no_data"

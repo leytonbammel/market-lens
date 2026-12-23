@@ -9,10 +9,27 @@ from sqlalchemy import text
 
 from db.timescale import AsyncSessionLocal
 from services import stats
+from services.csv_import import is_csv_ticker
 
 
-async def _load_prices(tickers: list[str], start: date, end: date) -> pd.DataFrame:
+async def _load_prices(
+    tickers: list[str], start: date, end: date
+) -> tuple[pd.DataFrame, dict[str, str]]:
+    """Prices in the range, and the kind of every imported series, even one without any there."""
+    kinds: dict[str, str] = {}
+    imported = [t for t in tickers if is_csv_ticker(t)]
     async with AsyncSessionLocal() as session:
+        if imported:
+            # One snapshot for both queries: a replacement may change values and kind together.
+            await session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+            stored = await session.execute(
+                text(
+                    "SELECT ticker, MIN(kind) FROM uploaded_series "
+                    "WHERE ticker = ANY(:tickers) GROUP BY ticker"
+                ),
+                {"tickers": imported},
+            )
+            kinds = {ticker: kind for ticker, kind in stored.fetchall()}
         result = await session.execute(
             text("""
                 SELECT ticker, ts, close
@@ -31,31 +48,33 @@ async def _load_prices(tickers: list[str], start: date, end: date) -> pd.DataFra
         rows = result.fetchall()
 
     if not rows:
-        return pd.DataFrame()
+        return pd.DataFrame(), kinds
 
     df = pd.DataFrame(rows, columns=["ticker", "ts", "close"])
     df["ts"] = pd.to_datetime(df["ts"], utc=True)
     pivot = df.pivot_table(index="ts", columns="ticker", values="close", aggfunc="last")
     pivot.columns.name = None
-    return pivot
+    return pivot, kinds
 
 
 async def rolling_correlation_matrix(
     tickers: list[str], start: date, end: date, window: int
 ) -> dict[str, Any]:
-    prices = await _load_prices(tickers, start, end)
-    return await asyncio.to_thread(stats.correlation_matrix, prices, tickers, window)
+    prices, kinds = await _load_prices(tickers, start, end)
+    return await asyncio.to_thread(stats.correlation_matrix, prices, tickers, window, kinds)
 
 
 async def asset_stats(tickers: list[str], start: date, end: date) -> list[dict[str, Any]]:
-    prices = await _load_prices(tickers, start, end)
-    return await asyncio.to_thread(stats.asset_stats, prices, tickers)
+    prices, kinds = await _load_prices(tickers, start, end)
+    return await asyncio.to_thread(stats.asset_stats, prices, tickers, kinds)
 
 
 async def asset_series(tickers: list[str], start: date, end: date) -> JSONResponse:
-    prices = await _load_prices(tickers, start, end)
+    prices, kinds = await _load_prices(tickers, start, end)
     # The payload is large, so it is serialised in the worker thread as well.
-    return await asyncio.to_thread(lambda: JSONResponse(stats.asset_series(prices, tickers)))
+    return await asyncio.to_thread(
+        lambda: JSONResponse(stats.asset_series(prices, tickers, kinds))
+    )
 
 
 async def asset_coverage(tickers: list[str]) -> list[dict[str, Any]]:
@@ -96,18 +115,19 @@ async def lead_lag(
     tickers: list[str], start: date, end: date, max_lag: int
 ) -> tuple[dict[str, Any], bool]:
     """The scan, and whether every ticker had data (so it is safe to cache)."""
-    prices = await _load_prices(tickers, start, end)
+    prices, kinds = await _load_prices(tickers, start, end)
     complete = all(t in prices.columns for t in tickers)
-    return await asyncio.to_thread(stats.lead_lag, prices, tickers, max_lag), complete
+    return await asyncio.to_thread(stats.lead_lag, prices, tickers, max_lag, kinds), complete
 
 
 async def diversification(
     tickers: list[str], start: date, end: date, window: int
 ) -> tuple[dict[str, Any], bool]:
     """The summary, and whether every ticker had data (so it is safe to cache)."""
-    prices = await _load_prices(tickers, start, end)
+    prices, kinds = await _load_prices(tickers, start, end)
     complete = all(t in prices.columns for t in tickers)
-    return await asyncio.to_thread(stats.diversification, prices, tickers, window), complete
+    result = await asyncio.to_thread(stats.diversification, prices, tickers, window, kinds)
+    return result, complete
 
 
 async def stress_correlations(
@@ -115,27 +135,33 @@ async def stress_correlations(
 ) -> tuple[dict[str, Any], bool]:
     """The split matrices, and whether every ticker had data (so it is safe to cache)."""
     wanted = list(dict.fromkeys([*tickers, benchmark]))
-    prices = await _load_prices(wanted, start, end)
+    prices, kinds = await _load_prices(wanted, start, end)
     complete = all(t in prices.columns for t in wanted)
-    return await asyncio.to_thread(stats.stress_correlations, prices, tickers, benchmark), complete
+    result = await asyncio.to_thread(
+        stats.stress_correlations, prices, tickers, benchmark, kinds
+    )
+    return result, complete
 
 
 async def portfolio(
     tickers: list[str], weights: list[float], start: date, end: date
 ) -> tuple[dict[str, Any], bool]:
     """The portfolio, and whether every ticker had data (so it is safe to cache)."""
-    prices = await _load_prices(tickers, start, end)
+    prices, kinds = await _load_prices(tickers, start, end)
     complete = all(t in prices.columns for t in tickers)
-    return await asyncio.to_thread(stats.portfolio, prices, tickers, weights), complete
+    result = await asyncio.to_thread(stats.portfolio, prices, tickers, weights, kinds)
+    return result, complete
 
 
 async def _run_pair(func, a: str, b: str, start: date, end: date, *args) -> dict[str, Any]:
-    prices = await _load_prices([a, b], start, end)
+    prices, kinds = await _load_prices([a, b], start, end)
     series = [
         prices[t] if t in prices.columns else pd.Series(dtype=float, index=pd.DatetimeIndex([]))
         for t in (a, b)
     ]
-    return await asyncio.to_thread(func, *series, stats.kind_of(a), stats.kind_of(b), *args)
+    return await asyncio.to_thread(
+        func, *series, stats.kind_of(a, kinds), stats.kind_of(b, kinds), *args
+    )
 
 
 async def pair_chart(a: str, b: str, start: date, end: date) -> dict[str, Any]:

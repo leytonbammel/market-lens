@@ -7,6 +7,7 @@ from starlette.requests import ClientDisconnect
 
 from services.cache import bump_ticker_version
 from services.csv_import import (
+    KINDS,
     MAX_FILE_BYTES,
     CsvImportError,
     ParsedSeries,
@@ -43,8 +44,8 @@ def _too_large() -> HTTPException:
     return HTTPException(status_code=413, detail="The file is larger than 1 MB.")
 
 
-async def _read_form(request: Request) -> tuple[bytes, str]:
-    """The uploaded file and the name field, without reading more than the limit.
+async def _read_form(request: Request) -> tuple[bytes, dict[str, object]]:
+    """The uploaded file and the other fields, without reading more than the limit.
 
     An UploadFile parameter would not do: FastAPI spools the whole body before the
     endpoint, or any dependency, runs.
@@ -64,11 +65,12 @@ async def _read_form(request: Request) -> tuple[bytes, str]:
         return message
 
     try:
-        form = await Request(request.scope, limited_receive).form(max_files=1, max_fields=1)
+        form = await Request(request.scope, limited_receive).form(max_files=1, max_fields=2)
     except (FormParserError, ClientDisconnect):
         raise HTTPException(status_code=400, detail="The upload could not be read.") from None
     try:
-        file, name = form.get("file"), form.get("name")
+        fields = dict(form)
+        file = fields.pop("file", None)
         if not isinstance(file, UploadFile):
             raise HTTPException(status_code=422, detail="A CSV file is required.")
         data = await file.read()
@@ -76,7 +78,7 @@ async def _read_form(request: Request) -> tuple[bytes, str]:
         await form.close()
     if len(data) > MAX_FILE_BYTES:
         raise _too_large()
-    return data, name if isinstance(name, str) else ""
+    return data, fields
 
 
 async def _parse(data: bytes) -> ParsedSeries:
@@ -98,8 +100,8 @@ def _summary(series: ParsedSeries) -> dict:
     }
 
 
-def _ticker(name: str) -> str:
-    ticker = csv_ticker(name)
+def _ticker(name: object) -> str:
+    ticker = csv_ticker(name) if isinstance(name, str) else None
     if ticker is None:
         raise HTTPException(
             status_code=422,
@@ -108,13 +110,23 @@ def _ticker(name: str) -> str:
     return ticker
 
 
-def _form_schema(*required: str) -> dict:
+def _kind(kind: object) -> str:
+    if kind not in KINDS:
+        raise HTTPException(status_code=422, detail='The kind must be "price" or "rate".')
+    return kind
+
+
+def _form_schema(*required: str, optional: tuple[str, ...] = ()) -> dict:
     """The body is read by hand, so the API docs need to be told about it."""
-    fields = {"file": {"type": "string", "format": "binary"}, "name": {"type": "string"}}
+    fields = {
+        "file": {"type": "string", "format": "binary"},
+        "name": {"type": "string"},
+        "kind": {"type": "string", "enum": list(KINDS), "default": "price"},
+    }
     schema = {
         "type": "object",
         "required": list(required),
-        "properties": {key: fields[key] for key in required},
+        "properties": {key: fields[key] for key in (*required, *optional)},
     }
     return {"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": schema}}}}
 
@@ -132,26 +144,34 @@ async def preview_upload(request: Request):
     points = [{"date": day.isoformat(), "value": value} for day, value in series.rows]
     return {
         **_summary(series),
+        "suggested_kind": series.suggested_kind,
+        "price_warnings": series.price_warnings,
         "head": points[:PREVIEW_ROWS],
         "tail": points[PREVIEW_ROWS:][-PREVIEW_ROWS:],
     }
 
 
-@router.post("", dependencies=guarded, openapi_extra=_form_schema("file", "name"))
+@router.post("", dependencies=guarded, openapi_extra=_form_schema("file", "name", optional=("kind",)))
 async def upload_series(request: Request):
-    """Store a CSV as CSV:<name>, in place of any earlier series of that name."""
-    data, name = await _read_form(request)
-    ticker = _ticker(name)
+    """Store a CSV as CSV:<name>, in place of any earlier series of that name.
+
+    kind "rate" is for yields and spreads, which are measured by differences, not returns.
+    """
+    data, fields = await _read_form(request)
+    ticker, kind = _ticker(fields.get("name")), _kind(fields.get("kind", "price"))
     series = await _parse(data)
     try:
-        replaced = await replace_series(ticker, series.rows)
+        replaced = await replace_series(ticker, series.rows, kind)
     except TooManySeriesError:
         raise HTTPException(
             status_code=409,
             detail=f"At most {MAX_SERIES} series can be stored. Delete one first.",
         ) from None
     await asyncio.to_thread(bump_ticker_version, ticker)  # drops cached results
-    return {"ticker": ticker, **_summary(series), "replaced": replaced}
+    summary = _summary(series)
+    if kind == "price":
+        summary["warnings"] = [*series.price_warnings, *series.warnings]
+    return {"ticker": ticker, "kind": kind, **summary, "replaced": replaced}
 
 
 @router.delete("/{name}", dependencies=guarded)

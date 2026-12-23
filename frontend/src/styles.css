@@ -2594,6 +2594,37 @@ dialog.import-dialog {
   color: var(--text-muted);
 }
 
+.import-kind {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.import-kind-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: var(--space-2) 0;
+}
+
+.import-kind-option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
+  font-size: var(--text-xs);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.import-kind-option input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 .import-name-row {
   display: flex;
   align-items: center;

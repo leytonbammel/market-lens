@@ -393,6 +393,9 @@ def test_init_db_runs_create_hypertable_in_separate_transaction(monkeypatch):
             if "pg_advisory_xact_lock" in sql:
                 tx_log.append(("advisory_lock", self.tx_id))
                 return
+            if "ALTER TABLE uploaded_series ADD COLUMN IF NOT EXISTS kind" in sql:
+                tx_log.append(("add_kind", self.tx_id))
+                return
             tx_log.append(("create_hypertable", self.tx_id))
             raise RuntimeError("TimescaleDB extension not installed")
 
@@ -420,6 +423,7 @@ def test_init_db_runs_create_hypertable_in_separate_transaction(monkeypatch):
         ("begin", 1),
         ("advisory_lock", 1),
         ("create_all", 1),
+        ("add_kind", 1),
         ("commit", 1),
         ("begin", 2),
         ("advisory_lock", 2),

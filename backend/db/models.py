@@ -24,6 +24,8 @@ class UploadedSeries(Base):
     ticker = Column(String, primary_key=True)
     ts = Column(DateTime(timezone=True), primary_key=True)
     close = Column(Float, nullable=False)
+    # "price" or "rate", the same on every row of a ticker. init_db adds it to older tables.
+    kind = Column(String, nullable=False, server_default="price")
 
 
 class FetchLog(Base):

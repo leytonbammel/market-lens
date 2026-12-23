@@ -287,12 +287,17 @@ export interface UploadPoint {
 }
 
 export interface UploadPreview extends UploadSummary {
+  /** "rate" when any value is zero or below. */
+  suggested_kind: SeriesKind
+  /** Apply only if the series is stored as a price. */
+  price_warnings: string[]
   head: UploadPoint[]
   tail: UploadPoint[]
 }
 
 export interface UploadResult extends UploadSummary {
   ticker: string
+  kind: SeriesKind
   replaced: boolean
 }
 
@@ -324,9 +329,10 @@ export function previewUpload(file: File, signal?: AbortSignal): Promise<UploadP
   return sendUpload('/preview', { method: 'POST', body, signal })
 }
 
-export function uploadSeries(file: File, name: string): Promise<UploadResult> {
+export function uploadSeries(file: File, name: string, kind: SeriesKind): Promise<UploadResult> {
   const body = new FormData()
   body.append('name', name)
+  body.append('kind', kind)
   body.append('file', file)
   return sendUpload('', { method: 'POST', body })
 }

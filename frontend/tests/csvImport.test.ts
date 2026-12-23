@@ -3,6 +3,7 @@ import {
   findUploads,
   parseUploadError,
   rangesOverlap,
+  resolveSeriesKind,
   suggestSeriesName,
 } from '../src/utils/csvImport.ts'
 import { inferLagUnit } from '../src/utils/ccf.ts'
@@ -12,7 +13,7 @@ import { buildStaticPaletteItems, filterPaletteItems } from '../src/utils/palett
 import { CSV_NAME_RE, isCsvTicker, sanitizeTickers } from '../src/utils/presets.ts'
 import { parseUrlState, serializeUrlState } from '../src/utils/urlState.ts'
 
-const UPLOADS = [{ ticker: 'CSV:My_fund', first: '2024-01-02', last: '2024-06-28', rows: 120 }]
+const UPLOADS = [{ ticker: 'CSV:My_fund', first: '2024-01-02', last: '2024-06-28', rows: 120, kind: 'price' as const }]
 
 describe('imported series tickers', () => {
   it('accepts exactly what the API accepts', () => {
@@ -77,6 +78,16 @@ describe('csv import helpers', () => {
     expect(findUploads(UPLOADS, 'FUND')).toEqual(UPLOADS)
     expect(findUploads(UPLOADS, 'csv')).toEqual(UPLOADS)
     expect(findUploads(UPLOADS, 'spy')).toEqual([])
+  })
+
+  it('pre-selects the series type without overriding a choice', () => {
+    expect(resolveSeriesKind(null, 'price', undefined)).toBe('price')
+    expect(resolveSeriesKind(null, 'rate', undefined)).toBe('rate')
+    expect(resolveSeriesKind(null, 'rate', 'price')).toBe('rate')
+    // A yield that never touches zero must not turn into a price when its file is updated.
+    expect(resolveSeriesKind(null, 'price', 'rate')).toBe('rate')
+    expect(resolveSeriesKind('price', 'rate', 'rate')).toBe('price')
+    expect(resolveSeriesKind('rate', 'price', 'price')).toBe('rate')
   })
 
   it('compares ranges', () => {

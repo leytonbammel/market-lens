@@ -21,11 +21,11 @@ def use_prices(monkeypatch):
     """Serve a synthetic price frame in place of the database."""
     import services.correlation as service
 
-    def install(columns: dict):
+    def install(columns: dict, kinds: dict | None = None):
         frame = pd.DataFrame(columns)
 
         async def fake_load(tickers, start, end):
-            return frame[[t for t in dict.fromkeys(tickers) if t in frame.columns]]
+            return frame[[t for t in dict.fromkeys(tickers) if t in frame.columns]], kinds or {}
 
         monkeypatch.setattr(service, "_load_prices", fake_load)
 

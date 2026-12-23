@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 import routers.assets as assets_router
 import routers.uploads as uploads_router
 import workers.tasks as tasks
+from conftest import walk
 from main import app
 from routers.params import is_valid_ticker
 from services.csv_import import MAX_ERRORS, MAX_ROWS, CsvImportError, is_csv_ticker, parse_csv
@@ -31,14 +32,24 @@ def errors(data: bytes) -> CsvImportError:
 def test_parses_sorts_and_summarises():
     out = parse_csv(b"\xef\xbb\xbfDate, Value\r\n2024-01-03,-1.5e1\r\n\r\n 2024-01-02 ,+10.\r\n")
     assert out.rows == [(date(2024, 1, 2), 10.0), (date(2024, 1, 3), -15.0)]
-    assert any("zero or below" in w for w in out.warnings)
+    assert any("zero or below" in w for w in out.price_warnings)
+    assert not any("zero or below" in w for w in out.warnings)  # fine for a rate
     assert parse_csv(b'"date","value"\n"2024-01-02","1"\n2024-01-03,.5').rows[1][1] == 0.5
+
+
+def test_suggests_a_rate_only_when_a_value_is_not_positive():
+    def kind(*values):
+        rows = "".join(f"2024-01-{i + 1:02},{v}\n" for i, v in enumerate(values))
+        return parse_csv(f"date,value\n{rows}".encode()).suggested_kind
+
+    assert kind(4.2, 4.3) == "price"
+    assert kind(4.2, 0) == kind(-0.1, 4) == kind(*[1] * 9, -1, *[1] * 9) == "rate"
 
 
 def test_warns_about_extreme_steps():
     def warnings(*values):
         rows = "".join(f"2024-01-{i + 1:02},{v}\n" for i, v in enumerate(values))
-        return " ".join(parse_csv(f"date,value\n{rows}".encode()).warnings)
+        return " ".join(parse_csv(f"date,value\n{rows}".encode()).price_warnings)
 
     assert "10 times" not in warnings(1, 10, 1, -500, 3)
     text = warnings(100, 101, 10150, 102)
@@ -110,13 +121,18 @@ def test_caps_reported_errors_and_rows():
 # --- endpoints ---
 
 
+kinds: dict[str, str] = {}  # what the fake storage below was last given
+
+
 @pytest.fixture
 def db(monkeypatch):
+    kinds.clear()
     stored, bumped = {}, []
 
-    async def replace(ticker, rows):
+    async def replace(ticker, rows, kind):
         replaced = ticker in stored
         stored[ticker] = rows
+        kinds[ticker] = kind
         return replaced
 
     async def delete(ticker):
@@ -135,21 +151,52 @@ def db(monkeypatch):
 client = TestClient(app)
 
 
-def upload(data=GOOD, name="fund", headers=HEADER, path="/assets/upload"):
-    fields = {} if name is None else {"name": name}
+def upload(data=GOOD, name="fund", headers=HEADER, path="/assets/upload", kind=None):
+    fields = {k: v for k, v in {"name": name, "kind": kind}.items() if v is not None}
     return client.post(path, data=fields, files={"file": ("=evil.csv", data)}, headers=headers)
 
 
 def test_upload_replace_list_delete(db):
     stored, bumped = db
     out = upload().json()
-    assert out == {"ticker": "CSV:fund", "rows": 2, "first": "2024-01-02", "last": "2024-01-03",
+    assert out == {"ticker": "CSV:fund", "rows": 2, "first": "2024-01-02", "last": "2024-01-03", "kind": "price",
                    "warnings": out["warnings"], "replaced": False}
     assert upload().json()["replaced"] is True
     assert client.get("/assets/upload").json() == [{"ticker": "CSV:fund", "rows": 2}]
     assert client.delete("/assets/upload/fund", headers=HEADER).status_code == 200
     assert client.delete("/assets/upload/fund", headers=HEADER).status_code == 404
     assert stored == {} and bumped == ["CSV:fund"] * 3
+
+
+def test_upload_stores_the_kind_and_warns_for_it(db):
+    negative = b"date,value\n2024-01-02,-1\n2024-01-03,1\n"
+    out = upload(negative, kind="rate").json()
+    assert out["kind"] == kinds["CSV:fund"] == "rate"
+    assert not any("price" in w for w in out["warnings"])
+    out = upload(negative).json()  # price unless told otherwise, and changing only the kind counts
+    assert out["kind"] == kinds["CSV:fund"] == "price" and out["replaced"] is True
+    assert any("treated as a price" in w for w in out["warnings"])
+    assert db[1] == ["CSV:fund"] * 2
+
+
+@pytest.mark.parametrize("kind", ["", "RATE", "yield", "rate\n"])
+def test_rejects_unknown_kinds(db, kind):
+    assert upload(kind=kind).status_code == 422
+    assert db == ({}, [])
+
+
+def test_rejects_a_kind_sent_as_a_file(db):
+    files = {"file": ("a.csv", GOOD), "kind": ("rate", b"rate")}
+    response = client.post("/assets/upload", data={"name": "fund"}, files=files, headers=HEADER)
+    assert response.status_code in (400, 422) and db == ({}, [])
+
+
+def test_preview_suggests_a_kind(db):
+    preview = lambda data: upload(data, name=None, path="/assets/upload/preview").json()
+    assert preview(GOOD)["suggested_kind"] == "price" and preview(GOOD)["price_warnings"] == []
+    out = preview(b"date,value\n2024-01-02,-1\n2024-01-03,1\n")
+    assert out["suggested_kind"] == "rate" and "zero or below" in out["price_warnings"][0]
+    assert not any("zero or below" in w for w in out["warnings"])
 
 
 def test_preview_stores_nothing(db):
@@ -284,14 +331,15 @@ def test_yahoo_cannot_supply_a_csv_ticker(monkeypatch):
     assert [r["ticker"] for r in client.get("/assets/search?q=zz").json()] == ["SPY"]
 
 
-def test_extreme_values_stay_json_safe(use_prices, monkeypatch):
+@pytest.mark.parametrize("kind", ["price", "rate"])
+def test_extreme_values_stay_json_safe(use_prices, monkeypatch, kind):
     """The parser's value bounds must keep every statistic finite or null."""
     days = pd.bdate_range("2022-01-03", periods=300, tz="UTC")
     wild = np.where(np.arange(300) % 2, 1e15, 1e-12)
     use_prices({
         "CSV:wild": pd.Series(wild, index=days), "CSV:flat": pd.Series(1.0, index=days),
         "CSV:neg": pd.Series(-wild, index=days), "SPY": pd.Series(np.linspace(1, 2, 300), index=days),
-    })
+    }, {t: kind for t in ("CSV:wild", "CSV:flat", "CSV:neg")})
     for router in ("correlations", "portfolio"):
         monkeypatch.setattr(f"routers.{router}.cache_get", lambda key: None)
         monkeypatch.setattr(f"routers.{router}.cache_set", lambda *a, **k: None)
@@ -308,3 +356,54 @@ def test_extreme_values_stay_json_safe(use_prices, monkeypatch):
         response = client.get(path, params=params)
         assert response.status_code == 200, path
         assert "NaN" not in response.text and "Infinity" not in response.text, path
+
+
+def test_an_imported_rate_is_treated_like_a_built_in_one(use_prices, monkeypatch):
+    """Same values, so every endpoint must answer for CSV:spread as it does for FRED:T10Y2Y."""
+    days = pd.bdate_range("2022-01-03", periods=400, tz="UTC")
+    level = np.cumsum(np.random.default_rng(5).normal(0, 0.05, 400))
+    assert level.min() < 0 < level.max()
+    twins = {t: pd.Series(level, index=days) for t in ("FRED:T10Y2Y", "CSV:spread", "CSV:price")}
+    use_prices({**twins, "SPY": walk(days, 1), "GLD": walk(days, 2)},
+               {"CSV:spread": "rate", "CSV:price": "price"})
+    for router in ("correlations", "portfolio"):
+        monkeypatch.setattr(f"routers.{router}.cache_get", lambda key: None)
+        monkeypatch.setattr(f"routers.{router}.cache_set", lambda *a, **k: None)
+
+    def answers(ticker, start="2022-01-01"):
+        window = {"start": start, "end": "2023-12-31"}
+        basket = {"tickers": f"SPY,{ticker},GLD", **window}
+        calls = [(f"/correlations/{p}", basket) for p in ("matrix", "leadlag", "diversification")]
+        calls += [("/assets/stats", basket), ("/assets/series", basket),
+                  ("/correlations/stress", {**basket, "benchmark": "SPY"}),
+                  ("/correlations/stress", {**basket, "benchmark": ticker}),
+                  ("/portfolio", {**basket, "weights": "1,1,1"})]
+        calls += [(f"/pairs/{p}", {"a": a, "b": b, **window})
+                  for p in ("chart", "ccf", "rolling", "cointegration", "scatter")
+                  for a, b in ((ticker, "SPY"), ("SPY", ticker))]
+        out = []
+        for path, params in calls:
+            response = client.get(path, params=params)
+            assert response.status_code == 200, path
+            out.append((path, response.text.replace(ticker, "X")))
+        return out
+
+    expected, imported, priced = map(answers, ("FRED:T10Y2Y", "CSV:spread", "CSV:price"))
+    for want, got, other in zip(expected, imported, priced, strict=True):
+        assert got == want, want[0]
+        if want[0] != "/correlations/diversification":  # a rate is out, a broken price is measured
+            assert other != want, want[0]
+
+
+def test_an_imported_rate_without_data_in_range_keeps_its_kind(use_prices, monkeypatch):
+    days = pd.bdate_range("2022-01-03", periods=60, tz="UTC")
+    use_prices({"SPY": walk(days, 1)}, {"CSV:spread": "rate"})
+    for router in ("correlations", "portfolio"):
+        monkeypatch.setattr(f"routers.{router}.cache_get", lambda key: None)
+    window = {"start": "2022-01-01", "end": "2022-12-31"}
+    get = lambda path, **params: client.get(path, params={**params, **window}).json()
+    assert get("/pairs/chart", a="CSV:spread", b="SPY")["a_kind"] == "rate"
+    stress = get("/correlations/stress", tickers="SPY,CSV:spread", benchmark="CSV:spread")
+    assert stress["benchmark_kind"] == "rate" and stress["reason"] == "benchmark_no_data"
+    portfolio = get("/portfolio", tickers="SPY,CSV:spread", weights="1,1")
+    assert portfolio["excluded"] == [{"ticker": "CSV:spread", "reason": "not_investable"}]
