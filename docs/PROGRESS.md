@@ -37,7 +37,9 @@ Note (final fixes): The ticker rule lives in `backend/routers/params.py` and `fr
 - Only `FRED:CPIAUCSL` is marked non-investable; other FRED index levels loaded by URL are still treated as prices.
 - A Yahoo error reported inside a successful timezone response still ends as `no_data`; the chip's Retry covers it.
 - An aborted browser request stops waiting, but the backend still finishes that computation.
-- [ ] Task 9 views and command palette
+- [x] Task 9 views and command palette
 - [ ] Task 10 portfolio/stress backend
 - [ ] Task 11 portfolio/stress UI
 - [ ] Task 12 CSV import
+
+Note (Task 9): Split the dashboard into four views (`overview`, `pair`, `scanner`, `stats`) behind a sticky WAI-ARIA tab bar (`ViewTabs.tsx`, `utils/views.ts`) docked below the sticky header via `--header-height` (`top: 0` on mobile `<= 699px`). `activeView` is persisted in `useMarketStore` (`marketlens-state-v1`) and synced to URL `view=` (`utils/urlState.ts`, `useUrlSync.ts`); `setFocusPair` switches to `pair` on any valid non-null pair selection; inactive views unmount and do not fetch (`PairChart` reads cached matrix data with `enabled=false` so `pair` never triggers `/correlations/matrix`), while `useIngestion` and `TickerChips` stay mounted at the top level. Added `PairSelectorBar.tsx`, keys `1`–`4` and `Ctrl/Cmd+K` (`utils/shortcuts.ts`), and `CommandPalette.tsx` (`utils/palette.ts` pure building/filtering/merging with live `useAssetSearch` results) with Vitest coverage in `tests/views.test.ts`, `tests/palette.test.ts`, `tests/urlState.test.ts`, and `tests/shortcuts.test.ts`.
