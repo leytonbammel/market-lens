@@ -8,7 +8,8 @@ Conventions
 """
 import logging
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from functools import cache
 from itertools import combinations
 from statistics import NormalDist
 from typing import Any
@@ -111,6 +112,13 @@ def _slowest(series: dict[str, pd.Series]) -> tuple[str, str] | None:
     return name, period
 
 
+def _per_period(s: pd.Series, period: str) -> pd.Series:
+    """The last value of each period, labelled with the period's first day."""
+    s = s.groupby(s.index.to_period(period)).last()
+    s.index = s.index.to_timestamp()
+    return s
+
+
 def _align(series: dict[str, pd.Series]) -> pd.DataFrame:
     """Raw levels of all series on their common dates, one column each.
 
@@ -119,11 +127,7 @@ def _align(series: dict[str, pd.Series]) -> pd.DataFrame:
     """
     series = {name: _clean(s) for name, s in series.items()}
     if slowest := _slowest(series):
-        period = slowest[1]
-        for name, s in series.items():
-            s = s.groupby(s.index.to_period(period)).last()
-            s.index = s.index.to_timestamp()
-            series[name] = s
+        series = {name: _per_period(s, slowest[1]) for name, s in series.items()}
     return pd.concat(series, axis=1, join="inner").sort_index()
 
 
@@ -147,6 +151,31 @@ def pair_changes(a: pd.Series, b: pd.Series, kind_a: str, kind_b: str) -> pd.Dat
     return pd.DataFrame(
         {"a": _changes(levels["a"], kind_a), "b": _changes(levels["b"], kind_b)}
     )
+
+
+def _all_pair_changes(
+    prices: pd.DataFrame, tickers: list[str], kinds: Kinds | None
+) -> Callable[[str, str], np.ndarray]:
+    """pair_changes for many pairs, as two-column arrays.
+
+    Cleaning a series and reducing it to a period is done once per ticker, not once per pair.
+    """
+    clean = {t: _clean(prices[t]) for t in tickers}
+    frequency = {t: _low_frequency(s) for t, s in clean.items()}
+
+    @cache
+    def transformed(ticker: str, period: str | None) -> tuple[np.ndarray, np.ndarray]:
+        s = _per_period(clean[ticker], period) if period else clean[ticker]
+        return s.index.to_numpy(), _log_levels(s, kind_of(ticker, kinds)).to_numpy()
+
+    def changes(x: str, y: str) -> np.ndarray:
+        slowest = max((f for f in (frequency[x], frequency[y]) if f), default=None)
+        period = slowest[1] if slowest else None
+        (days_x, levels_x), (days_y, levels_y) = transformed(x, period), transformed(y, period)
+        _, at_x, at_y = np.intersect1d(days_x, days_y, assume_unique=True, return_indices=True)
+        return np.diff(np.column_stack([levels_x[at_x], levels_y[at_y]]), axis=0)
+
+    return changes
 
 
 def _corr(x: np.ndarray, y: np.ndarray) -> float | None:
@@ -184,11 +213,12 @@ def correlation_matrix(
     matrix: dict = {t: {} for t in present}
     observations: dict = {t: {} for t in present}
     changes: dict = {t: {} for t in present}
+    pair = _all_pair_changes(prices, present, kinds)
 
     for i, x in enumerate(present):
         for y in present[i:]:
-            joint = pair_changes(prices[x], prices[y], kind_of(x, kinds), kind_of(y, kinds))
-            joint = joint.dropna().to_numpy()
+            joint = pair(x, y)
+            joint = joint[~np.isnan(joint).any(axis=1)]
             current, previous = joint[-window:], joint[-2 * window : -window]
             rho = _corr(current[:, 0], current[:, 1])
             before = None
@@ -289,13 +319,13 @@ def stress_correlations(
     observations: dict = {k: {t: {} for t in series} for k in days}
     for name, index in days.items():
         part = changes.reindex(index)
+        columns = {t: part[t].to_numpy() for t in series}
         for x in series:
             for y in series:
-                joint = part[[x, y]].dropna().to_numpy()
-                enough = len(joint) >= MIN_STRESS_OBSERVATIONS
-                rho = _corr(joint[:, 0], joint[:, 1]) if enough else None
+                xs, ys = _overlap(columns[x], columns[y], 0)
+                rho = _corr(xs, ys) if len(xs) >= MIN_STRESS_OBSERVATIONS else None
                 matrices[name][x][y] = _num(rho)
-                observations[name][x][y] = len(joint)
+                observations[name][x][y] = len(xs)
     return {**result, **matrices, "observations": observations}
 
 
@@ -419,8 +449,9 @@ def lead_lag(
     present = [t for t in dict.fromkeys(tickers) if t in prices.columns]
     lags = [lag for size in range(1, max_lag + 1) for lag in (size, -size)]
     found = []
+    pair = _all_pair_changes(prices, present, kinds)
     for x, y in combinations(present, 2):
-        joint = pair_changes(prices[x], prices[y], kind_of(x, kinds), kind_of(y, kinds))
+        joint = pd.DataFrame(pair(x, y), columns=["a", "b"])
         n, corrs = _lagged_correlations(joint, lags)
         defined = {lag: corr for lag, corr in corrs.items() if corr is not None}
         if defined:

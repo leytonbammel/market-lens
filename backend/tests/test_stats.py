@@ -402,3 +402,23 @@ def test_effective_bets_need_two_observations_per_asset(window, known):
     out = stats.diversification(frame, names, window)
     assert (out["effective_bets"] is not None) is known
     assert out["avg_corr"] is not None and out["n_assets"] == 6
+
+
+def test_all_pair_changes_match_each_pair_computed_alone():
+    days = pd.bdate_range("2024-01-01", periods=400, tz="UTC")
+    prices = {"A": walk(days, 1), "B": walk(days, 2).drop(days[50:60])}
+    prices["A"].iloc[100] = -1.0  # masked, and nothing may span it
+    prices["CRYPTO"] = walk(pd.date_range("2024-01-01", periods=500, tz="UTC"), 3)
+    prices["WEEKLY"] = walk(pd.date_range("2024-01-05", periods=80, freq="W-FRI", tz="UTC"), 4)
+    prices["MONTHLY"] = walk(pd.date_range("2024-01-01", periods=18, freq="MS", tz="UTC"), 5)
+    prices["RATE"] = walk(days, 6) - 100
+    prices["EMPTY"] = pd.Series(np.nan, index=days)
+    frame, kinds = pd.DataFrame(prices), {"RATE": "rate"}
+
+    pair = stats._all_pair_changes(frame, list(frame), kinds)
+    for x in frame:
+        for y in frame:
+            alone = stats.pair_changes(
+                frame[x], frame[y], stats.kind_of(x, kinds), stats.kind_of(y, kinds)
+            )
+            np.testing.assert_array_equal(pair(x, y), alone.to_numpy(), err_msg=f"{x} {y}")
