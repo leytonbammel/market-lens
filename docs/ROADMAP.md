@@ -133,3 +133,8 @@ Classify FRED series from their metadata (`units`/`frequency` via the FRED serie
 
 ### Task 22: Preset holdout, monthly returns, benchmark drawdown
 Holdout check: fit a preset on the first 70% of common returns and report return/volatility/Sharpe/drawdown on the remaining 30% beside equal weight (insufficient data => say so). Monthly (and yearly) returns table for the portfolio with benchmark column. Benchmark line on the Drawdown chart.
+
+## Wave 8
+
+### Task 23: Visual and UX polish pass
+Screenshot every view (Overview, Pair, Scanner, Stats, Portfolio), import dialog, command palette, More menu and empty state at 1440, 768 and 390 px in light and dark (run `docker compose -p mlverify up -d --build -V`, `down` afterwards, never -v). List concrete problems against docs/DESIGN.md (hierarchy, density, overly long explanatory text - the Portfolio view in particular has accumulated many notices and footnotes: collapse secondary explanations behind "How this is calculated" disclosures without hiding warnings, long pages that need section navigation, alignment, contrast, touch targets), then fix them. No change to numbers or wording of warnings' meaning. Keep e2e green.

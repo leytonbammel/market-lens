@@ -79,3 +79,5 @@ The branch is not merged or pushed.
 
 - [x] Task 21 FRED series kinds, review minors
 - [x] Task 22 preset holdout, monthly returns, benchmark drawdown
+
+- [ ] Task 23 visual polish pass
