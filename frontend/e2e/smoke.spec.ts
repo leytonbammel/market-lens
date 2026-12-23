@@ -642,4 +642,46 @@ test.describe('MarketLens smoke suite', () => {
     await page.clock.runFor(60_000)
     expect(posts).toBe(3)
   })
+
+  test('disclosures expand calculation details without hiding warnings, section links target cards, and More menu fits 390px', async ({
+    page,
+  }) => {
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=GLD,TLT,FRED:DGS10&view=portfolio')
+
+    // Section navigation targets exist in Portfolio view
+    const nav = page.getByRole('navigation', { name: 'Portfolio sections' })
+    await expect(nav.getByRole('link', { name: 'Weights' })).toBeVisible()
+    await expect(nav.getByRole('link', { name: 'Growth & Benchmark' })).toBeVisible()
+    await expect(nav.getByRole('link', { name: 'Calendar' })).toBeVisible()
+    await expect(nav.getByRole('link', { name: 'Risk' })).toBeVisible()
+    await expect(page.locator('#portfolio-weights')).toBeVisible()
+    await expect(page.locator('#portfolio-growth')).toBeVisible()
+    await expect(page.locator('#portfolio-calendar')).toBeVisible()
+    await expect(page.locator('#portfolio-risk')).toBeVisible()
+
+    // Disclosures start closed, then reveal secondary calculation text on click
+    const weightsCard = page.locator('#portfolio-weights')
+    const disclosure = weightsCard.locator('details.method-disclosure')
+    await expect(disclosure).not.toHaveAttribute('open', '')
+    await expect(weightsCard.getByText('Historical calculation, not investment advice.')).toBeVisible()
+    await disclosure.locator('summary').click()
+    await expect(disclosure).toHaveAttribute('open', '')
+    await expect(disclosure).toContainText('Zero-weight assets do not shorten the common history.')
+
+    // Applying a preset adds the Holdout link and renders Holdout check card below weights
+    await page.getByRole('button', { name: 'Minimum variance' }).click()
+    await expect(nav.getByRole('link', { name: 'Holdout' })).toBeVisible()
+    await expect(page.locator('#portfolio-holdout')).toBeVisible()
+
+    // More menu popover stays inside the 390px viewport
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.getByRole('button', { name: 'More actions' }).click()
+    const popover = page.locator('.more-menu-popover')
+    await expect(popover).toBeVisible()
+    const box = await popover.boundingBox()
+    expect(box).not.toBeNull()
+    expect(box!.x).toBeGreaterThanOrEqual(0)
+    expect(box!.x + box!.width).toBeLessThanOrEqual(390)
+  })
 })

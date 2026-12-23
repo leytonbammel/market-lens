@@ -6,6 +6,7 @@ import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts
 import { formatSigned, formatSmall } from '../utils/numbers.ts'
 import { shouldHideWeekends } from '../utils/pairChart.ts'
 import Card from './Card.tsx'
+import MethodDisclosure from './MethodDisclosure.tsx'
 import Plot from './Plot.tsx'
 
 function formatMetric(value: number | null | undefined, digits: number, suffix = ''): string {
@@ -147,6 +148,7 @@ export default function CointegrationCard() {
 
   return (
     <Card
+      id="pair-cointegration"
       title="Engle-Granger Cointegration"
       subtitle={focusPair ? `${focusPair.a} on ${focusPair.b}` : undefined}
       actions={
@@ -207,10 +209,14 @@ export default function CointegrationCard() {
                 revision={`spread-${focusPair?.a ?? ''}-${focusPair?.b ?? ''}-${data.spread.dates.length}`}
               />
               <p className="descriptive-note">
-                In-sample standardized residual from OLS fit on log prices (raw levels for rate
-                series): y<sub>A</sub> − (intercept + hedge × y<sub>B</sub>). Historical
-                statistical measure only, not a trading signal.
+                Historical statistical measure only, not a trading signal.
               </p>
+              <MethodDisclosure>
+                <p>
+                  In-sample standardized residual from OLS fit on log prices (raw levels for rate
+                  series): y<sub>A</sub> − (intercept + hedge × y<sub>B</sub>).
+                </p>
+              </MethodDisclosure>
             </div>
           ) : null}
         </>

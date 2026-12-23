@@ -145,6 +145,7 @@ export default function RollingPairCard() {
 
   return (
     <Card
+      id="pair-rolling"
       title={
         focusPair
           ? `Rolling ${windowDays}-Day Correlation & Beta: ${focusPair.a} on ${focusPair.b}`

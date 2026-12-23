@@ -15,6 +15,7 @@ export interface CardProps {
   updating?: boolean
   /** Prices are still being loaded, so an empty result is not final. */
   awaitingData?: boolean
+  id?: string
   className?: string
   children?: React.ReactNode
 }
@@ -30,6 +31,7 @@ export default function Card({
   onRetry,
   updating = false,
   awaitingData = false,
+  id,
   className,
   children,
 }: CardProps) {
@@ -38,7 +40,7 @@ export default function Card({
   const loadingMessage = isAwaiting ? 'Fetching price history…' : requestedMessage
 
   return (
-    <section className={className ? `card ${className}` : 'card'} aria-label={title}>
+    <section id={id} className={className ? `card ${className}` : 'card'} aria-label={title}>
       <header className="card-header">
         <div className="card-heading">
           <h2 className="card-title">{title}</h2>

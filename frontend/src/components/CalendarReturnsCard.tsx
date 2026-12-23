@@ -4,6 +4,7 @@ import { formatSignedPercent, getSignedTone } from '../utils/assetStats.ts'
 import { formatSigned } from '../utils/numbers.ts'
 import { buildCalendarReturnRows, type CalendarPeriod } from '../utils/portfolio.ts'
 import Card, { type CardProps } from './Card.tsx'
+import MethodDisclosure from './MethodDisclosure.tsx'
 
 function numberClass(value: number | null): string {
   return `is-num mono tone-${getSignedTone(value)}`
@@ -11,7 +12,7 @@ function numberClass(value: number | null): string {
 
 type CardState = Pick<
   CardProps,
-  'status' | 'loadingMessage' | 'emptyMessage' | 'errorMessage' | 'onRetry' | 'updating'
+  'id' | 'status' | 'loadingMessage' | 'emptyMessage' | 'errorMessage' | 'onRetry' | 'updating'
 >
 
 export default function CalendarReturnsCard({
@@ -105,14 +106,24 @@ export default function CalendarReturnsCard({
           </tbody>
         </table>
       </div>
-      <p className="table-footnote">
-        Each return runs from the last value of the previous {noun} to the last value of this one. Partial: the data covers only part of it.
-        {data?.frequency === 'weekly' ? ' With weekly data, a period ends with its last week.' : ''}
-        {hasGap ? ` A dash means ${benchmark} has no return for about the same dates.` : ''}
-        {hasOtherDates
-          ? ` In some rows ${benchmark} starts or ends on other dates than the portfolio. Diff compares both between ${benchmark}'s dates, so it can differ from the gap between the columns.`
-          : ''}
-      </p>
+      {(hasGap || hasOtherDates) && (
+        <p className="table-footnote">
+          {hasGap ? `A dash means ${benchmark} has no return for about the same dates.` : ''}
+          {hasGap && hasOtherDates ? ' ' : ''}
+          {hasOtherDates
+            ? `In some rows ${benchmark} starts or ends on other dates than the portfolio. Diff compares both between ${benchmark}'s dates, so it can differ from the gap between the columns.`
+            : ''}
+        </p>
+      )}
+      <MethodDisclosure>
+        <p>
+          Each return runs from the last value of the previous {noun} to the last value of this
+          one. Partial: the data covers only part of it.
+          {data?.frequency === 'weekly'
+            ? ' With weekly data, a period ends with its last week.'
+            : ''}
+        </p>
+      </MethodDisclosure>
     </Card>
   )
 }

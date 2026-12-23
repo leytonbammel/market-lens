@@ -161,6 +161,7 @@ export default function CCFChart() {
 
   return (
     <Card
+      id="pair-ccf"
       title={focusPair ? `Cross-Correlation: ${focusPair.a} × ${focusPair.b}` : 'Cross-Correlation'}
       subtitle={subtitle}
       status={status}

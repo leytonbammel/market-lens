@@ -121,6 +121,7 @@ export default function PairScatterCard() {
 
   return (
     <Card
+      id="pair-scatter"
       title={focusPair ? `Return Scatter: ${focusPair.a} vs ${focusPair.b}` : 'Return Scatter'}
       subtitle={
         focusPair && data && data.points.length > 0

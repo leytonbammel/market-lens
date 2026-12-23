@@ -168,6 +168,7 @@ export default function PerformanceCard() {
 
   return (
     <Card
+      id="overview-performance"
       title={mode === 'drawdown' ? 'Drawdown Comparison' : 'Normalized Performance'}
       subtitle={subtitle}
       actions={

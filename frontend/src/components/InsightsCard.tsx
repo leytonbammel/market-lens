@@ -127,6 +127,7 @@ export default function InsightsCard() {
 
   return (
     <Card
+      id="overview-insights"
       title="Pair Insights"
       subtitle={
         hasMatrix

@@ -19,6 +19,7 @@ import PerformanceCard from '../components/PerformanceCard.tsx'
 import PortfolioView from '../components/PortfolioView.tsx'
 import PresetsMenu from '../components/PresetsMenu.tsx'
 import RollingPairCard from '../components/RollingPairCard.tsx'
+import SectionNav from '../components/SectionNav.tsx'
 import ShortcutsHelpModal from '../components/ShortcutsHelpModal.tsx'
 import SummaryCard from '../components/SummaryCard.tsx'
 import TickerChips from '../components/TickerChips.tsx'
@@ -31,6 +32,7 @@ import { useResolvedTheme } from '../hooks/useTheme.ts'
 import { useUrlSync } from '../hooks/useUrlSync.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import { getPortfolioBenchmarkToLoad } from '../utils/portfolio.ts'
+import { getOverviewSections, getPairSections } from '../utils/sections.ts'
 import { matchGlobalShortcut } from '../utils/shortcuts.ts'
 import { getStressBenchmarkToLoad } from '../utils/stress.ts'
 
@@ -224,6 +226,11 @@ export default function Dashboard() {
       }
       return (
         <div className="workspace-stack">
+          <SectionNav
+            sections={getOverviewSections()}
+            className="section-nav--compact-only"
+            label="Overview sections"
+          />
           <SummaryCard />
           <div className="overview-grid">
             <div className="heatmap-column">
@@ -297,6 +304,7 @@ export default function Dashboard() {
       return (
         <div className="workspace-stack">
           <PairSelectorBar />
+          <SectionNav sections={getPairSections()} label="Pair analysis sections" />
 
           <div className="workspace-pair-row">
             <PairChart />

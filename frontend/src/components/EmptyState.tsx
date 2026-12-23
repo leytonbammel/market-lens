@@ -25,7 +25,7 @@ export default function EmptyState({ onImportCsv }: EmptyStateProps) {
             : 'Select a themed asset basket below or search for equities, ETFs, crypto, and FRED macro series to inspect rolling correlations, lead-lag cross-correlation, and cointegration.'}
         </p>
         <p className="onboarding-hint">
-          Tip: press <kbd className="mono">/</kbd> anywhere to jump straight to asset search, or{' '}
+          Tip: press <kbd className="kbd-key">/</kbd> anywhere to jump straight to asset search, or{' '}
           <button type="button" className="link-btn" onClick={onImportCsv}>
             import your own series from a CSV file
           </button>

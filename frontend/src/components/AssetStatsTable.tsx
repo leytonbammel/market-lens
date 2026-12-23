@@ -17,6 +17,7 @@ import {
 } from '../utils/assetStats.ts'
 import { buildAssetStatsCsv, triggerCsvDownload } from '../utils/csv.ts'
 import Card from './Card.tsx'
+import MethodDisclosure from './MethodDisclosure.tsx'
 
 interface ColumnDef {
   key: AssetStatSortKey
@@ -142,7 +143,7 @@ export default function AssetStatsTable() {
       )}
 
       <div className="table-scroll">
-        <table className="stats-table">
+        <table className="stats-table stats-table--sticky-col">
           <thead>
             <tr>
               {COLUMNS.map((col) => {
@@ -219,23 +220,26 @@ export default function AssetStatsTable() {
         </table>
       </div>
 
-      {hasRateSeries ? (
-        <p className="table-footnote">
-          Rates, spreads and levels that reach zero or below (tagged{' '}
-          <span className="kind-badge">rate</span>) report level changes and annualized difference
-          volatility instead of percentage returns.
-          {isGroupedByKind
-            ? ' Price and rate series are grouped separately when sorting by Last, Change, or Ann. Vol.'
-            : ''}
-        </p>
-      ) : null}
-
-      {sortedRows.some(isIndexLevel) ? (
-        <p className="table-footnote">
-          Indexes and economic levels such as money supply (tagged{' '}
-          <span className="kind-badge">index</span>) cannot be held as an investment, so they have
-          no Sharpe ratio.
-        </p>
+      {(hasRateSeries || sortedRows.some(isIndexLevel)) ? (
+        <MethodDisclosure>
+          {hasRateSeries ? (
+            <p>
+              Rates, spreads and levels that reach zero or below (tagged{' '}
+              <span className="kind-badge">rate</span>) report level changes and annualized
+              difference volatility instead of percentage returns.
+              {isGroupedByKind
+                ? ' Price and rate series are grouped separately when sorting by Last, Change, or Ann. Vol.'
+                : ''}
+            </p>
+          ) : null}
+          {sortedRows.some(isIndexLevel) ? (
+            <p>
+              Indexes and economic levels such as money supply (tagged{' '}
+              <span className="kind-badge">index</span>) cannot be held as an investment, so they
+              have no Sharpe ratio.
+            </p>
+          ) : null}
+        </MethodDisclosure>
       ) : null}
     </Card>
   )

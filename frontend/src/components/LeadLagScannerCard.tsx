@@ -9,6 +9,7 @@ import {
 } from '../utils/leadLag.ts'
 import { formatSigned } from '../utils/numbers.ts'
 import Card from './Card.tsx'
+import MethodDisclosure from './MethodDisclosure.tsx'
 
 const MAX_LAG_OPTIONS = [5, 10, 20, 30] as const
 
@@ -213,10 +214,15 @@ export default function LeadLagScannerCard() {
       ) : null}
 
       <p className="table-footnote">
-        Historical, not predictive. Click any row to inspect the pair. Lags count common
-        observations (months when either series is monthly); 1-obs leads can reflect differing
-        market close times rather than a genuine lead.
+        Historical, not predictive. Click any row to inspect the pair.
       </p>
+
+      <MethodDisclosure>
+        <p>
+          Lags count common observations (months when either series is monthly); 1-obs leads can
+          reflect differing market close times rather than a genuine lead.
+        </p>
+      </MethodDisclosure>
     </Card>
   )
 }

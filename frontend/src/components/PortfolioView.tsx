@@ -59,10 +59,13 @@ import {
   type TickerIngestionStatus,
 } from '../utils/ingestion.ts'
 import { getStressBenchmarkOptions, getStressBenchmarkProblem } from '../utils/stress.ts'
+import { getPortfolioSections } from '../utils/sections.ts'
 import CalendarReturnsCard from './CalendarReturnsCard.tsx'
 import Card from './Card.tsx'
 import HoldoutCheck from './HoldoutCheck.tsx'
+import MethodDisclosure from './MethodDisclosure.tsx'
 import Plot from './Plot.tsx'
+import SectionNav from './SectionNav.tsx'
 
 const WEIGHT_DEBOUNCE_MS = 350
 
@@ -618,499 +621,524 @@ export default function PortfolioView({
       ? `Actual period: ${actualStart} to ${actualEnd} (${data.dates.length} ${periodLabels.dates})`
       : `Requested: ${dateRange.start} to ${dateRange.end}`
 
+  const showHoldout = Boolean(
+    activePreset && presetSampleStatus !== 'other_range' && activePreset.holdout
+  )
+  const portfolioSections = useMemo(() => getPortfolioSections(showHoldout), [showHoldout])
+
+  const hasTopNotices = Boolean(
+    excludedList.length > 0 ||
+      (hasSeries && !isPlaceholderData && data?.frequency_limited_by) ||
+      (hasSeries && !isPlaceholderData && data?.limited_by && actualStart) ||
+      (hasSeries && !isPlaceholderData && data?.end_limited_by && actualEnd) ||
+      (hasSeries && !isPlaceholderData && staleAssets.length > 0)
+  )
+
   return (
-    <div className="portfolio-grid">
-      <div className="portfolio-weights-column">
-        <Card
-          title="Portfolio Weights"
-          subtitle={`${periodLabels.adverb} rebalanced · renormalised across usable assets`}
-          status={selectedTickers.length === 0 ? 'empty' : 'ready'}
-          emptyMessage="Add assets above to configure portfolio weights."
-        >
-          <div className="weight-presets" role="group" aria-label="Weight presets">
-            <button type="button" className="btn btn-sm" onClick={handleEqualWeight}>
-              Equal weight
-            </button>
-            {WEIGHT_PRESETS.map(({ method, label, hint }) => (
-              <button
-                key={method}
-                type="button"
-                className="btn btn-sm"
-                title={isAnyLoading ? 'Available once all price history has loaded' : hint}
-                disabled={isAnyLoading || presetLoading !== null}
-                aria-busy={presetLoading === method || undefined}
-                onClick={() => void handlePreset(method)}
-              >
-                {presetLoading === method ? 'Calculating…' : label}
+    <div className="portfolio-view">
+      {selectedTickers.length > 0 && (
+        <SectionNav sections={portfolioSections} label="Portfolio sections" />
+      )}
+
+      <div className="portfolio-grid">
+        <div className="portfolio-weights-column">
+          <Card
+            id="portfolio-weights"
+            title="Portfolio Weights"
+            subtitle={`${periodLabels.adverb} rebalanced · renormalised across usable assets`}
+            status={selectedTickers.length === 0 ? 'empty' : 'ready'}
+            emptyMessage="Add assets above to configure portfolio weights."
+          >
+            <div className="weight-presets" role="group" aria-label="Weight presets">
+              <button type="button" className="btn btn-sm" onClick={handleEqualWeight}>
+                Equal weight
               </button>
-            ))}
-          </div>
-
-          {presetProblem && (
-            <div className="notice-banner notice-banner--error" role="alert">
-              <span className="notice-banner-tag notice-banner-tag--critical">Preset</span>
-              <span className="notice-banner-text">{presetProblem}</span>
+              {WEIGHT_PRESETS.map(({ method, label, hint }) => (
+                <button
+                  key={method}
+                  type="button"
+                  className={activePreset?.method === method ? 'btn btn-sm btn-active' : 'btn btn-sm'}
+                  title={isAnyLoading ? 'Available once all price history has loaded' : hint}
+                  disabled={isAnyLoading || presetLoading !== null}
+                  aria-busy={presetLoading === method || undefined}
+                  onClick={() => void handlePreset(method)}
+                >
+                  {presetLoading === method ? 'Calculating…' : label}
+                </button>
+              ))}
             </div>
-          )}
 
-          {activePreset && presetSampleStatus && (
-            <div className="notice-banner" role="status">
-              <span className="notice-banner-tag">
-                {getPresetSampleTag(presetSampleStatus)}
+            {presetProblem && (
+              <div className="notice-banner notice-banner--error" role="alert">
+                <span className="notice-banner-tag notice-banner-tag--critical">Preset</span>
+                <span className="notice-banner-text">{presetProblem}</span>
+              </div>
+            )}
+
+            {activePreset && presetSampleStatus && (
+              <div className="notice-banner" role="status">
+                <span className="notice-banner-tag">
+                  {getPresetSampleTag(presetSampleStatus)}
+                </span>
+                <span className="notice-banner-text">{formatPresetBasis(activePreset)}</span>
+              </div>
+            )}
+
+            {activePreset && isPresetStale && (
+              <div className="notice-banner" role="status">
+                <span className="notice-banner-tag">Stale weights</span>
+                <span className="notice-banner-text">
+                  Data changed since these weights were fitted - reapply.
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={isAnyLoading || presetLoading !== null}
+                  onClick={() => void handlePreset(activePreset.method)}
+                >
+                  Reapply
+                </button>
+              </div>
+            )}
+
+            <div className="weight-table-head" aria-hidden="true">
+              <span>Asset</span>
+              <span className="weight-col-num">Weight</span>
+              <span className="weight-col-num">Share</span>
+            </div>
+
+            <div className="weight-list">
+              {selectedTickers.map((ticker) => {
+                const inputId = `${baseId}-w-${ticker}`
+                const excludedReason = excludedMap.get(ticker)
+                const isExcluded = Boolean(excludedReason)
+                const isLoadingData = excludedList.some(
+                  (item) => item.ticker === ticker && isExclusionPending(item, awaitingTickers)
+                )
+                const isInvalid = Boolean(invalidTickers[ticker])
+                const effectiveShare = isExcluded
+                  ? null
+                  : previewShares[ticker] ?? data?.weights?.[ticker] ?? 0
+                const name = tickerNames[ticker]
+
+                return (
+                  <div
+                    key={ticker}
+                    className={isExcluded ? 'weight-row is-excluded' : 'weight-row'}
+                  >
+                    <div className="weight-asset-meta">
+                      <label htmlFor={inputId} className="weight-ticker mono">
+                        {ticker}
+                      </label>
+                      {isExcluded ? (
+                        <span
+                          className="weight-excluded-pill"
+                          title={isLoadingData ? 'Price history is still loading' : excludedReason}
+                        >
+                          {isLoadingData ? 'Loading' : 'Excluded'}
+                        </span>
+                      ) : name ? (
+                        <span className="weight-asset-name" title={name}>
+                          {name}
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <input
+                      id={inputId}
+                      type="text"
+                      inputMode="decimal"
+                      className={
+                        isInvalid ? 'weight-input mono is-invalid' : 'weight-input mono'
+                      }
+                      value={drafts[ticker] ?? '0'}
+                      aria-label={`Weight for ${ticker}`}
+                      aria-invalid={isInvalid || undefined}
+                      onChange={(e) => handleWeightChange(ticker, e.target.value)}
+                      onBlur={() => handleWeightBlur(ticker)}
+                    />
+
+                    <span className="weight-share mono">
+                      {isExcluded ? '—' : formatPercent(effectiveShare, 1)}
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+
+            {hasAnyInvalidDraft && (
+              <div className="notice-banner notice-banner--error" role="alert">
+                <span className="notice-banner-tag notice-banner-tag--critical">Invalid</span>
+                <span>{invalidHint ?? 'Weights must be non-negative numbers.'}</span>
+              </div>
+            )}
+
+            {!hasAnyInvalidDraft && previewTotal <= 0 && (
+              <div className="notice-banner" role="status">
+                <span className="notice-banner-tag">Zero total</span>
+                <span>Enter at least one positive weight or reset to equal weight.</span>
+              </div>
+            )}
+
+            <div className="weight-footer">
+              <span className="mono">
+                Input sum: {formatWeightForInput(previewTotal)}
               </span>
-              <span className="notice-banner-text">{formatPresetBasis(activePreset)}</span>
+              <span>{formatWeightFooterStatus(previewTotal)}</span>
             </div>
-          )}
+
+            <p className="descriptive-note">
+              Historical calculation, not investment advice.
+            </p>
+
+            <MethodDisclosure>
+              <p>
+                Inverse volatility and Minimum variance (long-only) are in-sample: they are fitted
+                to the past returns of the selected range, so results over that same range look
+                better than anyone could have achieved.
+              </p>
+              <p>
+                Zero-weight assets do not shorten the common history. Weights persist locally and
+                sync to the URL (<span className="mono">w_p=</span>).
+              </p>
+            </MethodDisclosure>
+          </Card>
 
           {activePreset && presetSampleStatus !== 'other_range' && (
             <HoldoutCheck preset={activePreset} />
           )}
+        </div>
 
-          {activePreset && isPresetStale && (
-            <div className="notice-banner" role="status">
-              <span className="notice-banner-tag">Stale weights</span>
-              <span className="notice-banner-text">
-                Data changed since these weights were fitted - reapply.
-              </span>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={isAnyLoading || presetLoading !== null}
-                onClick={() => void handlePreset(activePreset.method)}
-              >
-                Reapply
-              </button>
-            </div>
-          )}
-
-          <p className="descriptive-note">
-            Inverse volatility and Minimum variance (long-only) are in-sample: they are fitted to the
-            past returns of the selected range, so results over that same range look better than
-            anyone could have achieved. Historical calculation, not investment advice.
-          </p>
-
-          <div className="weight-table-head" aria-hidden="true">
-            <span>Asset</span>
-            <span className="weight-col-num">Weight</span>
-            <span className="weight-col-num">Share</span>
-          </div>
-
-          <div className="weight-list">
-            {selectedTickers.map((ticker) => {
-              const inputId = `${baseId}-w-${ticker}`
-              const excludedReason = excludedMap.get(ticker)
-              const isExcluded = Boolean(excludedReason)
-              const isLoadingData = excludedList.some(
-                (item) => item.ticker === ticker && isExclusionPending(item, awaitingTickers)
-              )
-              const isInvalid = Boolean(invalidTickers[ticker])
-              const effectiveShare = isExcluded
-                ? null
-                : previewShares[ticker] ?? data?.weights?.[ticker] ?? 0
-              const name = tickerNames[ticker]
-
-              return (
-                <div
-                  key={ticker}
-                  className={isExcluded ? 'weight-row is-excluded' : 'weight-row'}
-                >
-                  <div className="weight-asset-meta">
-                    <label htmlFor={inputId} className="weight-ticker mono">
-                      {ticker}
-                    </label>
-                    {isExcluded ? (
-                      <span
-                        className="weight-excluded-pill"
-                        title={isLoadingData ? 'Price history is still loading' : excludedReason}
-                      >
-                        {isLoadingData ? 'Loading' : 'Excluded'}
-                      </span>
-                    ) : name ? (
-                      <span className="weight-asset-name" title={name}>
-                        {name}
-                      </span>
-                    ) : null}
-                  </div>
-
-                  <input
-                    id={inputId}
-                    type="text"
-                    inputMode="decimal"
-                    className={
-                      isInvalid ? 'weight-input mono is-invalid' : 'weight-input mono'
-                    }
-                    value={drafts[ticker] ?? '0'}
-                    aria-label={`Weight for ${ticker}`}
-                    aria-invalid={isInvalid || undefined}
-                    onChange={(e) => handleWeightChange(ticker, e.target.value)}
-                    onBlur={() => handleWeightBlur(ticker)}
-                  />
-
-                  <span className="weight-share mono">
-                    {isExcluded ? '—' : formatPercent(effectiveShare, 1)}
-                  </span>
-                </div>
-              )
-            })}
-          </div>
-
-          {hasAnyInvalidDraft && (
-            <div className="notice-banner notice-banner--error" role="alert">
-              <span className="notice-banner-tag notice-banner-tag--critical">Invalid</span>
-              <span>{invalidHint ?? 'Weights must be non-negative numbers.'}</span>
-            </div>
-          )}
-
-          {!hasAnyInvalidDraft && previewTotal <= 0 && (
-            <div className="notice-banner" role="status">
-              <span className="notice-banner-tag">Zero total</span>
-              <span>Enter at least one positive weight or reset to equal weight.</span>
-            </div>
-          )}
-
-          <div className="weight-footer">
-            <span className="mono">
-              Input sum: {formatWeightForInput(previewTotal)}
-            </span>
-            <span>{formatWeightFooterStatus(previewTotal)}</span>
-          </div>
-
-          <p className="descriptive-note">
-            Zero-weight assets do not shorten the common history. Weights persist locally and sync
-            to the URL (<span className="mono">w_p=</span>).
-          </p>
-        </Card>
-      </div>
-
-      <div className="portfolio-charts-column">
-        {excludedList.length > 0 && (
-          <div className="notice-banner" role="status">
-            <span className="notice-banner-tag">Excluded</span>
-            <span className="notice-banner-text">
-              Omitted from portfolio:{' '}
-              {excludedList.map((item, idx) => (
-                <React.Fragment key={item.ticker}>
-                  {idx > 0 ? ', ' : ''}
-                  <span className="mono">{item.ticker}</span> (
-                  {isExclusionPending(item, awaitingTickers)
-                    ? 'price history still loading'
-                    : formatPortfolioExclusionReason(item.reason)}
-                  )
-                </React.Fragment>
-              ))}
-              . Remaining weights are renormalised.
-            </span>
-          </div>
-        )}
-
-        {hasSeries && data?.frequency_limited_by && !isPlaceholderData && (
-          <div className="notice-banner" role="status">
-            <span className="notice-banner-tag">{periodLabels.adverb} values</span>
-            <span className="notice-banner-text">
-              Every asset is reduced to one value per period, because{' '}
-              <span className="mono">{data.frequency_limited_by}</span> only has {data.frequency}{' '}
-              data. Moves and drawdowns within a period do not show. Set its weight to 0 to use more
-              frequent data.
-            </span>
-          </div>
-        )}
-
-        {hasSeries && data?.limited_by && actualStart && !isPlaceholderData && (
-          <div className="notice-banner" role="status">
-            <span className="notice-banner-tag">History Cut</span>
-            <span className="notice-banner-text">
-              Actual start is <span className="mono">{actualStart}</span> (requested{' '}
-              <span className="mono">{dateRange.start}</span>) — limited by{' '}
-              <span className="mono">{data.limited_by}</span>, whose data starts latest.
-            </span>
-          </div>
-        )}
-
-        {hasSeries && data?.end_limited_by && actualEnd && !isPlaceholderData && (
-          <div className="notice-banner" role="status">
-            <span className="notice-banner-tag">End Cut</span>
-            <span className="notice-banner-text">
-              The last value is from <span className="mono">{actualEnd}</span> (requested{' '}
-              <span className="mono">{dateRange.end}</span>) — limited by{' '}
-              <span className="mono">{data.end_limited_by}</span>, whose data stops earliest. Newer
-              data of the other assets is not used.
-            </span>
-          </div>
-        )}
-
-        {hasSeries && staleAssets.length > 0 && !isPlaceholderData && (
-          <div className="notice-banner" role="status">
-            <span className="notice-banner-tag">Stale data</span>
-            <span className="notice-banner-text">
-              The value for <span className="mono">{actualEnd}</span> uses older prices:{' '}
-              {staleAssets.map((item, idx) => (
-                <React.Fragment key={item.ticker}>
-                  {idx > 0 ? ', ' : ''}
-                  <span className="mono">{item.ticker}</span> (last{' '}
-                  <span className="mono">{item.last}</span>)
-                </React.Fragment>
-              ))}
-              .
-            </span>
-          </div>
-        )}
-
-        <Card
-          title={
-            chartMode === 'drawdown' ? 'Portfolio Drawdown' : 'Portfolio Growth of 100'
-          }
-          subtitle={valueSubtitle}
-          actions={
-            valueCardStatus === 'ready' ? (
-              <div className="segmented" role="group" aria-label="Portfolio chart mode">
-                <button
-                  type="button"
-                  className="segmented-btn"
-                  aria-pressed={chartMode === 'index'}
-                  onClick={() => setChartMode('index')}
-                >
-                  Growth of 100
-                </button>
-                <button
-                  type="button"
-                  className="segmented-btn"
-                  aria-pressed={chartMode === 'drawdown'}
-                  onClick={() => setChartMode('drawdown')}
-                >
-                  Drawdown
-                </button>
-              </div>
-            ) : null
-          }
-          status={valueCardStatus}
-          loadingMessage={loadingMessage}
-          emptyMessage={valueEmptyMessage}
-          errorMessage={
-            error instanceof Error ? error.message : 'Failed to load portfolio data.'
-          }
-          onRetry={() => void refetch()}
-          updating={isPlaceholderData}
-        >
-          {data && hasSeries && (
-            <>
-              <div className="metrics-grid portfolio-metrics-grid">
-                <div className="metric-box">
-                  <span className="metric-label">Ann. Return</span>
-                  <span className={`metric-value ${toneClass(data.ann_return)}`}>
-                    {formatSignedPercent(data.ann_return)}
-                  </span>
-                </div>
-                <div className="metric-box">
-                  <span className="metric-label">Ann. Volatility</span>
-                  <span className="metric-value">{formatPercent(data.ann_vol)}</span>
-                </div>
-                <div className="metric-box">
-                  <span className="metric-label">Sharpe (rf = 0)</span>
-                  <span className={`metric-value ${toneClass(data.sharpe)}`}>
-                    {formatSignedRatio(data.sharpe)}
-                  </span>
-                </div>
-                <div className="metric-box">
-                  <span className="metric-label">Max Drawdown</span>
-                  <span className={`metric-value ${toneClass(data.max_drawdown)}`}>
-                    {formatSignedPercent(data.max_drawdown)}
-                  </span>
-                </div>
-              </div>
-
-              <div className="portfolio-span-strip">
-                <span>
-                  Actual start: <strong className="mono">{actualStart}</strong>
-                </span>
-                <span>
-                  End: <strong className="mono">{actualEnd}</strong>
-                </span>
-                <span>
-                  {periodLabels.dates[0].toUpperCase() + periodLabels.dates.slice(1)}:{' '}
-                  <strong className="mono">{data.dates.length}</strong>
-                </span>
-                {data.limited_by ? (
-                  <span>
-                    Start limited by: <strong className="mono">{data.limited_by}</strong>
-                  </span>
-                ) : null}
-                {data.end_limited_by ? (
-                  <span>
-                    End limited by: <strong className="mono">{data.end_limited_by}</strong>
-                  </span>
-                ) : null}
-              </div>
-
-              <div className="stress-control-bar">
-                <span className="pair-field">
-                  <label htmlFor={`${baseId}-benchmark`} className="control-label">
-                    Benchmark
-                  </label>
-                  <select
-                    id={`${baseId}-benchmark`}
-                    className="select-input"
-                    value={benchmark}
-                    onChange={(e) => setBenchmark(e.target.value)}
-                  >
-                    {benchmarkOptions.selected.length > 0 && (
-                      <optgroup label="Selected basket">
-                        {benchmarkOptions.selected.map((ticker) => (
-                          <option key={ticker} value={ticker}>
-                            {ticker}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    {benchmarkOptions.common.length > 0 && (
-                      <optgroup label="Common benchmarks">
-                        {benchmarkOptions.common.map((ticker) => (
-                          <option key={ticker} value={ticker}>
-                            {ticker}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                  </select>
-                </span>
-                {comparison && hasComparison && (
-                  <span className="stress-definition mono">
-                    vs {comparison.ticker} · {formatBenchmarkPeriod(comparison, data.frequency)}
-                  </span>
-                )}
-                {isBenchmarkLoading && (
-                  <span className="chip-status chip-status--loading" role="status">
-                    <span className="spinner" aria-hidden="true" />
-                    Loading {outsideBenchmark}
-                  </span>
-                )}
-              </div>
-
-              {outsideBenchmark && benchmarkProblem ? (
-                <div className="notice-banner notice-banner--error" role="alert">
-                  <span className="notice-banner-tag notice-banner-tag--critical">Benchmark</span>
-                  <span className="notice-banner-text">{benchmarkProblem}</span>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => onRetryTicker(outsideBenchmark)}
-                  >
-                    Retry
-                  </button>
-                </div>
-              ) : comparison?.reason && !isBenchmarkAwaited ? (
+        <div className="portfolio-charts-column">
+          {hasTopNotices && (
+            <div className="notices-stack">
+              {excludedList.length > 0 && (
                 <div className="notice-banner" role="status">
-                  <span className="notice-banner-tag">Benchmark</span>
-                  <span className="notice-banner-text">{formatBenchmarkReason(comparison)}</span>
-                </div>
-              ) : null}
-
-              {comparison && hasComparison && (
-                <div className="metrics-grid portfolio-metrics-grid">
-                  <div className="metric-box">
-                    <span className="metric-label">Beta to {comparison.ticker}</span>
-                    <span className="metric-value">
-                      {comparison.beta === null ? '—' : formatFixed(comparison.beta, 2)}
-                    </span>
-                  </div>
-                  <div className="metric-box">
-                    <span className="metric-label">{comparison.ticker} Ann. Return</span>
-                    <span className={`metric-value ${toneClass(comparison.ann_return)}`}>
-                      {formatSignedPercent(comparison.ann_return)}
-                    </span>
-                  </div>
-                  <div
-                    className="metric-box"
-                    title="Annualised portfolio return minus annualised benchmark return, on common dates"
-                  >
-                    <span className="metric-label">Tracking Diff. (ann.)</span>
-                    <span className={`metric-value ${toneClass(comparison.tracking_difference)}`}>
-                      {formatSignedPercent(comparison.tracking_difference)}
-                    </span>
-                  </div>
-                  <div
-                    className="metric-box"
-                    title="Annualised volatility of the portfolio's return minus the benchmark's"
-                  >
-                    <span className="metric-label">Tracking Error (ann.)</span>
-                    <span className="metric-value">{formatPercent(comparison.tracking_error)}</span>
-                  </div>
+                  <span className="notice-banner-tag">Excluded</span>
+                  <span className="notice-banner-text">
+                    Omitted from portfolio:{' '}
+                    {excludedList.map((item, idx) => (
+                      <React.Fragment key={item.ticker}>
+                        {idx > 0 ? ', ' : ''}
+                        <span className="mono">{item.ticker}</span> (
+                        {isExclusionPending(item, awaitingTickers)
+                          ? 'price history still loading'
+                          : formatPortfolioExclusionReason(item.reason)}
+                        )
+                      </React.Fragment>
+                    ))}
+                    . Remaining weights are renormalised.
+                  </span>
                 </div>
               )}
 
-              {hasComparison && comparisonStale.length > 0 && !isPlaceholderData && (
+              {hasSeries && data?.frequency_limited_by && !isPlaceholderData && (
+                <div className="notice-banner" role="status">
+                  <span className="notice-banner-tag">{periodLabels.adverb} values</span>
+                  <span className="notice-banner-text">
+                    Every asset is reduced to one value per period, because{' '}
+                    <span className="mono">{data.frequency_limited_by}</span> only has{' '}
+                    {data.frequency} data. Moves and drawdowns within a period do not show. Set its
+                    weight to 0 to use more frequent data.
+                  </span>
+                </div>
+              )}
+
+              {hasSeries && data?.limited_by && actualStart && !isPlaceholderData && (
+                <div className="notice-banner" role="status">
+                  <span className="notice-banner-tag">History Cut</span>
+                  <span className="notice-banner-text">
+                    Actual start is <span className="mono">{actualStart}</span> (requested{' '}
+                    <span className="mono">{dateRange.start}</span>) — limited by{' '}
+                    <span className="mono">{data.limited_by}</span>, whose data starts latest.
+                  </span>
+                </div>
+              )}
+
+              {hasSeries && data?.end_limited_by && actualEnd && !isPlaceholderData && (
+                <div className="notice-banner" role="status">
+                  <span className="notice-banner-tag">End Cut</span>
+                  <span className="notice-banner-text">
+                    The last value is from <span className="mono">{actualEnd}</span> (requested{' '}
+                    <span className="mono">{dateRange.end}</span>) — limited by{' '}
+                    <span className="mono">{data.end_limited_by}</span>, whose data stops earliest.
+                    Newer data of the other assets is not used.
+                  </span>
+                </div>
+              )}
+
+              {hasSeries && staleAssets.length > 0 && !isPlaceholderData && (
                 <div className="notice-banner" role="status">
                   <span className="notice-banner-tag">Stale data</span>
                   <span className="notice-banner-text">
-                    The last compared period uses older prices:{' '}
-                    {comparisonStale.map((item) => `${item.ticker} (last ${item.last})`).join(', ')}.
+                    The value for <span className="mono">{actualEnd}</span> uses older prices:{' '}
+                    {staleAssets.map((item, idx) => (
+                      <React.Fragment key={item.ticker}>
+                        {idx > 0 ? ', ' : ''}
+                        <span className="mono">{item.ticker}</span> (last{' '}
+                        <span className="mono">{item.last}</span>)
+                      </React.Fragment>
+                    ))}
+                    .
                   </span>
                 </div>
               )}
-
-              <Plot
-                data={valuePlotData}
-                layout={valuePlotLayout}
-                className="ml-plot-wrap--portfolio"
-                revision={`port-val-${chartMode}-${actualStart}-${actualEnd}-${data.dates.length}-${committedWeights.join(',')}-${hasComparison && comparison ? `${comparison.ticker}:${comparison.dates[0]}:${comparison.dates.length}:${comparison.index[comparison.index.length - 1]}` : ''}`}
-              />
-
-              <p className="descriptive-note">
-                {periodLabels.adverb} rebalanced historical simulation on common dates, before trading costs,
-                financing, or cash; Sharpe uses rf = 0. Analytical summary only, not investment
-                advice.
-                {presetSampleStatus ? getPresetSampleFootnote(presetSampleStatus) : ''}
-                {hasComparison && comparison
-                  ? chartMode === 'drawdown'
-                    ? ` The ${comparison.ticker} drawdown counts from its highest value since ${formatPortfolioDate(comparison.dates[0], data.frequency)}, the first common date${comparison.frequency !== data.frequency ? `, and uses ${comparison.frequency} values, so falls within a period do not show` : ''}.`
-                    : ` The ${comparison.ticker} line starts at the portfolio's value on ${formatPortfolioDate(comparison.dates[0], data.frequency)}, their first common date.`
-                  : ''}
-              </p>
-            </>
+            </div>
           )}
-        </Card>
 
-        <CalendarReturnsCard
-          data={hasSeries ? data : undefined}
-          status={valueCardStatus}
-          loadingMessage={loadingMessage}
-          emptyMessage={valueEmptyMessage}
-          errorMessage={error instanceof Error ? error.message : 'Failed to load portfolio data.'}
-          onRetry={() => void refetch()}
-          updating={isPlaceholderData}
-        />
+          <Card
+            id="portfolio-growth"
+            title={
+              chartMode === 'drawdown' ? 'Portfolio Drawdown' : 'Portfolio Growth of 100'
+            }
+            subtitle={valueSubtitle}
+            actions={
+              valueCardStatus === 'ready' ? (
+                <div className="segmented" role="group" aria-label="Portfolio chart mode">
+                  <button
+                    type="button"
+                    className="segmented-btn"
+                    aria-pressed={chartMode === 'index'}
+                    onClick={() => setChartMode('index')}
+                  >
+                    Growth of 100
+                  </button>
+                  <button
+                    type="button"
+                    className="segmented-btn"
+                    aria-pressed={chartMode === 'drawdown'}
+                    onClick={() => setChartMode('drawdown')}
+                  >
+                    Drawdown
+                  </button>
+                </div>
+              ) : null
+            }
+            status={valueCardStatus}
+            loadingMessage={loadingMessage}
+            emptyMessage={valueEmptyMessage}
+            errorMessage={
+              error instanceof Error ? error.message : 'Failed to load portfolio data.'
+            }
+            onRetry={() => void refetch()}
+            updating={isPlaceholderData}
+          >
+            {data && hasSeries && (
+              <>
+                <div className="metrics-grid portfolio-metrics-grid">
+                  <div className="metric-box">
+                    <span className="metric-label">Ann. Return</span>
+                    <span className={`metric-value ${toneClass(data.ann_return)}`}>
+                      {formatSignedPercent(data.ann_return)}
+                    </span>
+                  </div>
+                  <div className="metric-box">
+                    <span className="metric-label">Ann. Volatility</span>
+                    <span className="metric-value">{formatPercent(data.ann_vol)}</span>
+                  </div>
+                  <div className="metric-box">
+                    <span className="metric-label">Sharpe (rf = 0)</span>
+                    <span className={`metric-value ${toneClass(data.sharpe)}`}>
+                      {formatSignedRatio(data.sharpe)}
+                    </span>
+                  </div>
+                  <div className="metric-box">
+                    <span className="metric-label">Max Drawdown</span>
+                    <span className={`metric-value ${toneClass(data.max_drawdown)}`}>
+                      {formatSignedPercent(data.max_drawdown)}
+                    </span>
+                  </div>
+                </div>
 
-        <Card
-          title="Risk Contribution vs. Weight"
-          subtitle="Share of portfolio return variance compared with asset weight"
-          status={riskCardStatus}
-          loadingMessage={isLoading ? 'Computing risk contributions…' : loadingMessage}
-          emptyMessage={riskEmptyMessage}
-          errorMessage={
-            error instanceof Error ? error.message : 'Failed to load risk contributions.'
-          }
-          onRetry={() => void refetch()}
-          updating={isPlaceholderData}
-        >
-          {hasSeries && hasRiskData && (
-            <>
-              <div style={{ height: `${riskChartHeight}px` }}>
+                <div className="benchmark-panel">
+                  <div className="benchmark-panel-header">
+                    <span className="pair-field">
+                      <label htmlFor={`${baseId}-benchmark`} className="control-label">
+                        Benchmark
+                      </label>
+                      <select
+                        id={`${baseId}-benchmark`}
+                        className="select-input"
+                        value={benchmark}
+                        onChange={(e) => setBenchmark(e.target.value)}
+                      >
+                        {benchmarkOptions.selected.length > 0 && (
+                          <optgroup label="Selected basket">
+                            {benchmarkOptions.selected.map((ticker) => (
+                              <option key={ticker} value={ticker}>
+                                {ticker}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {benchmarkOptions.common.length > 0 && (
+                          <optgroup label="Common benchmarks">
+                            {benchmarkOptions.common.map((ticker) => (
+                              <option key={ticker} value={ticker}>
+                                {ticker}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                    </span>
+                    {comparison && hasComparison && (
+                      <span className="stress-definition mono">
+                        vs {comparison.ticker} · {formatBenchmarkPeriod(comparison, data.frequency)}
+                      </span>
+                    )}
+                    {isBenchmarkLoading && (
+                      <span className="chip-status chip-status--loading" role="status">
+                        <span className="spinner" aria-hidden="true" />
+                        Loading {outsideBenchmark}
+                      </span>
+                    )}
+                  </div>
+
+                  {outsideBenchmark && benchmarkProblem ? (
+                    <div className="notice-banner notice-banner--error" role="alert">
+                      <span className="notice-banner-tag notice-banner-tag--critical">Benchmark</span>
+                      <span className="notice-banner-text">{benchmarkProblem}</span>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => onRetryTicker(outsideBenchmark)}
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  ) : comparison?.reason && !isBenchmarkAwaited ? (
+                    <div className="notice-banner" role="status">
+                      <span className="notice-banner-tag">Benchmark</span>
+                      <span className="notice-banner-text">{formatBenchmarkReason(comparison)}</span>
+                    </div>
+                  ) : null}
+
+                  {comparison && hasComparison && (
+                    <div className="metrics-grid portfolio-metrics-grid">
+                      <div className="metric-box">
+                        <span className="metric-label">Beta to {comparison.ticker}</span>
+                        <span className="metric-value">
+                          {comparison.beta === null ? '—' : formatFixed(comparison.beta, 2)}
+                        </span>
+                      </div>
+                      <div className="metric-box">
+                        <span className="metric-label">{comparison.ticker} Ann. Return</span>
+                        <span className={`metric-value ${toneClass(comparison.ann_return)}`}>
+                          {formatSignedPercent(comparison.ann_return)}
+                        </span>
+                      </div>
+                      <div
+                        className="metric-box"
+                        title="Annualised portfolio return minus annualised benchmark return, on common dates"
+                      >
+                        <span className="metric-label">Tracking Diff. (ann.)</span>
+                        <span
+                          className={`metric-value ${toneClass(comparison.tracking_difference)}`}
+                        >
+                          {formatSignedPercent(comparison.tracking_difference)}
+                        </span>
+                      </div>
+                      <div
+                        className="metric-box"
+                        title="Annualised volatility of the portfolio's return minus the benchmark's"
+                      >
+                        <span className="metric-label">Tracking Error (ann.)</span>
+                        <span className="metric-value">
+                          {formatPercent(comparison.tracking_error)}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {hasComparison && comparisonStale.length > 0 && !isPlaceholderData && (
+                    <div className="notice-banner" role="status">
+                      <span className="notice-banner-tag">Stale data</span>
+                      <span className="notice-banner-text">
+                        The last compared period uses older prices:{' '}
+                        {comparisonStale
+                          .map((item) => `${item.ticker} (last ${item.last})`)
+                          .join(', ')}
+                        .
+                      </span>
+                    </div>
+                  )}
+                </div>
+
                 <Plot
-                  data={riskPlotData}
-                  layout={riskPlotLayout}
-                  className="ml-plot-wrap--risk"
-                  revision={`port-risk-${riskRows.map((r) => `${r.ticker}:${r.weightPct.toFixed(2)}:${r.riskPct?.toFixed(2) ?? 'n'}`).join(',')}`}
+                  data={valuePlotData}
+                  layout={valuePlotLayout}
+                  className="ml-plot-wrap--portfolio"
+                  revision={`port-val-${chartMode}-${actualStart}-${actualEnd}-${data.dates.length}-${committedWeights.join(',')}-${hasComparison && comparison ? `${comparison.ticker}:${comparison.dates[0]}:${comparison.dates.length}:${comparison.index[comparison.index.length - 1]}` : ''}`}
                 />
-              </div>
-              <p className="descriptive-note">
-                Variance risk share equals wᵢ · Cov(rᵢ, rₚ) / Var(rₚ) and sums to 100%.
-                {hasNegativeRisk
-                  ? ' Negative bars mark assets that historically offset portfolio moves over this period.'
-                  : ' Values can be negative when an asset historically offsets portfolio moves.'}{' '}
-                Historical observation only.
-              </p>
-            </>
-          )}
-        </Card>
+
+                <p className="descriptive-note">
+                  Analytical summary only, not investment advice.
+                  {presetSampleStatus ? getPresetSampleFootnote(presetSampleStatus) : ''}
+                  {hasComparison && comparison
+                    ? chartMode === 'drawdown'
+                      ? ` The ${comparison.ticker} drawdown counts from its highest value since ${formatPortfolioDate(comparison.dates[0], data.frequency)}, the first common date${comparison.frequency !== data.frequency ? `, and uses ${comparison.frequency} values, so falls within a period do not show` : ''}.`
+                      : ` The ${comparison.ticker} line starts at the portfolio's value on ${formatPortfolioDate(comparison.dates[0], data.frequency)}, their first common date.`
+                    : ''}
+                </p>
+
+                <MethodDisclosure>
+                  <p>
+                    {periodLabels.adverb} rebalanced historical simulation on common dates, before
+                    trading costs, financing, or cash; Sharpe uses rf = 0.
+                  </p>
+                </MethodDisclosure>
+              </>
+            )}
+          </Card>
+
+          <CalendarReturnsCard
+            id="portfolio-calendar"
+            data={hasSeries ? data : undefined}
+            status={valueCardStatus}
+            loadingMessage={loadingMessage}
+            emptyMessage={valueEmptyMessage}
+            errorMessage={error instanceof Error ? error.message : 'Failed to load portfolio data.'}
+            onRetry={() => void refetch()}
+            updating={isPlaceholderData}
+          />
+
+          <Card
+            id="portfolio-risk"
+            title="Risk Contribution vs. Weight"
+            subtitle="Share of portfolio return variance compared with asset weight"
+            status={riskCardStatus}
+            loadingMessage={isLoading ? 'Computing risk contributions…' : loadingMessage}
+            emptyMessage={riskEmptyMessage}
+            errorMessage={
+              error instanceof Error ? error.message : 'Failed to load risk contributions.'
+            }
+            onRetry={() => void refetch()}
+            updating={isPlaceholderData}
+          >
+            {hasSeries && hasRiskData && (
+              <>
+                <div style={{ height: `${riskChartHeight}px` }}>
+                  <Plot
+                    data={riskPlotData}
+                    layout={riskPlotLayout}
+                    className="ml-plot-wrap--risk"
+                    revision={`port-risk-${riskRows.map((r) => `${r.ticker}:${r.weightPct.toFixed(2)}:${r.riskPct?.toFixed(2) ?? 'n'}`).join(',')}`}
+                  />
+                </div>
+                <p className="descriptive-note">Historical observation only.</p>
+                <MethodDisclosure>
+                  <p>
+                    Variance risk share equals wᵢ · Cov(rᵢ, rₚ) / Var(rₚ) and sums to 100%.
+                    {hasNegativeRisk
+                      ? ' Negative bars mark assets that historically offset portfolio moves over this period.'
+                      : ' Values can be negative when an asset historically offsets portfolio moves.'}
+                  </p>
+                </MethodDisclosure>
+              </>
+            )}
+          </Card>
+        </div>
       </div>
     </div>
   )

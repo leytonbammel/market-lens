@@ -536,6 +536,7 @@ export default function CorrelationHeatmap({
 
   return (
     <Card
+      id="overview-matrix"
       title={cardTitle}
       subtitle={cardSubtitle}
       actions={
@@ -595,24 +596,26 @@ export default function CorrelationHeatmap({
               </div>
             )}
 
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={handleExportCsv}
-              disabled={activePlaceholder || !canRenderPlot}
-              aria-label="Export matrix as CSV"
-            >
-              CSV
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={isExportingPng || activePlaceholder || !canRenderPlot}
-              onClick={() => void handleExportPng()}
-              aria-label="Export heatmap as PNG image"
-            >
-              {isExportingPng ? 'Saving…' : 'PNG'}
-            </button>
+            <div className="heatmap-export-group">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={handleExportCsv}
+                disabled={activePlaceholder || !canRenderPlot}
+                aria-label="Export matrix as CSV"
+              >
+                CSV
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={isExportingPng || activePlaceholder || !canRenderPlot}
+                onClick={() => void handleExportPng()}
+                aria-label="Export heatmap as PNG image"
+              >
+                {isExportingPng ? 'Saving…' : 'PNG'}
+              </button>
+            </div>
           </div>
         ) : null
       }

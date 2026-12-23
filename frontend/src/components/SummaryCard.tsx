@@ -110,6 +110,7 @@ export default function SummaryCard() {
 
   return (
     <Card
+      id="overview-summary"
       title="Summary"
       subtitle={`${dateRange.start} to ${dateRange.end} · ${windowDays}-observation window · Click any pair to inspect`}
       status={status}

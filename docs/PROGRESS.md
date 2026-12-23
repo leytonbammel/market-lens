@@ -1,8 +1,8 @@
 # Progress
 
 ## Status
-Branch `improvements` (local, never pushed, not merged). Tasks 1-20 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23: 501 backend tests, 201 frontend tests, 19 Playwright E2E tests, build; FRED kinds, calendar returns and holdout checked live.
+Branch `improvements` (local, never pushed, not merged). Tasks 1-23 of `docs/ROADMAP.md` are done.
+Verified 2026-12-23: 501 backend tests, 205 frontend tests, 20 Playwright E2E tests, build; all views, dialogs, More menu and empty state audited and verified live at 1440/768/390px in light and dark themes.
 
 - [x] Task 1 statistics
 - [x] Task 2 ingestion/backend
@@ -80,4 +80,4 @@ The branch is not merged or pushed.
 - [x] Task 21 FRED series kinds, review minors
 - [x] Task 22 preset holdout, monthly returns, benchmark drawdown
 
-- [ ] Task 23 visual polish pass
+- [x] Task 23 visual polish pass

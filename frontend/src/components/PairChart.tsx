@@ -173,6 +173,7 @@ export default function PairChart() {
 
   return (
     <Card
+      id="pair-series"
       title={focusPair ? `Pair Series: ${focusPair.a} vs ${focusPair.b}` : 'Pair Series'}
       subtitle={subtitle}
       actions={
