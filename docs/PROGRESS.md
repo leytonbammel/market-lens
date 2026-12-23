@@ -21,7 +21,7 @@ Verified 2026-12-23: 404 backend tests, 197 frontend tests, 17 Playwright E2E te
 Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 
 ## Run and verify
-- Tests: `.venv/bin/python -m pytest backend/tests -q`; `cd frontend && npm test && npm run build`.
+- Tests: `.venv/bin/python -m pytest backend/tests -q`; `cd frontend && npm test && npm run build && npm run test:e2e`.
 - Live: `docker compose -p mlverify up -d --build`, then `docker compose -p mlverify down` as soon as you finish (it holds ports 5432/6379/8000/5173 and its beat calls Yahoo/FRED).
 - Snap Docker cannot see `/tmp`; put test worktrees under the home directory.
 - Never `down -v` on the user's `market-lens` project. Never run plain `docker compose config`, `docker inspect` or `exec ... env`: they print the FRED key.
@@ -35,6 +35,16 @@ Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 - AssetSearch Enter fix folded into Task 4 dispatch — tiny, saves a round — verify in Task 4 review
 - stopped first Task 8 run (prompt asked for plain compose config); key scan clean
 - Task 9 fix (frontend) and Task 10 fix (backend) ran concurrently — disjoint dirs — cost if wrong: a mixed commit to untangle
+
+Judgment calls (cost if wrong):
+- API upload without `kind` stores a price even when it replaces a rate (a script re-upload silently flips it).
+- Fetched data is fresh for 12h (quotes up to 12h old until Retry).
+- Daily refresh covers only tickers requested in the last 30 days (idle ones refetch on next open).
+- Rate-file outlier warning at 50x the median non-zero step (subtle decimal typos pass).
+- Yahoo worker concurrency is 4, `YAHOO_CONCURRENCY` (could draw 429s on much larger loads).
+- The no-cookie cooldown wraps a private yfinance method (breaks silently on upgrade; version pinned).
+- FRED has its own `worker-fred` service (about 215 MB more memory).
+- Network errors and 502/503/504 are retried without limit (a dead backend shows loading, not an error).
 
 ## Open items
 - Scanner returns the top 25 rows (`significant_total` counts all).
@@ -50,7 +60,9 @@ Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 - Preset messages (what the weights were fitted to) are not kept over a reload; the weights are.
 
 ## Next steps
-The roadmap is complete; the branch is not merged or pushed.
+In flight (wave 7): final integration review; upgrade test from `main`; classify FRED series kinds from metadata
+(index/level non-investable, percent as rates); preset holdout check; benchmark on the Drawdown chart; monthly returns table.
+The branch is not merged or pushed.
 
 - [x] Task 13 fresh-data skip
 - [x] Task 14 rate-kind CSV imports
