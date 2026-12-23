@@ -57,8 +57,15 @@ def test_allowed_hosts_accept_pasted_addresses():
     assert main_mod.parse_allowed_hosts(raw)[3:] == ["lens.example", "192.168.1.20", "my_box"]
 
 
+def test_wildcards_need_a_domain_or_a_private_suffix():
+    """Anyone can register a name under "*.com", which is all DNS rebinding needs."""
+    good = ["*.lens.example", "*.local", "*.lan", "*.internal", "*.home.arpa"]
+    assert main_mod.parse_allowed_hosts(",".join(good))[3:] == good
+
+
 @pytest.mark.parametrize(
-    "bad", ["lens.*", "*.", "*lan", "*:8000", "https://*", "*/", "a.*.b", "[::1]", "a b", "https://", "a..b"]
+    "bad", ["lens.*", "*.", "*lan", "*:8000", "https://*", "*/", "a.*.b", "[::1]", "a b", "https://", "a..b",
+            "*.com", "https://*.com:80/", "*.arpa"]
 )
 def test_unusable_allowed_hosts_are_skipped_with_a_warning(bad, caplog):
     """Starlette fails on some of these at start-up, and "*" would switch the check off."""

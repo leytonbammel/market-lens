@@ -15,6 +15,8 @@ DEFAULT_CORS_ORIGINS = "http://localhost:5173"
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "backend")
 # A name or IPv4 address, or "*." and a name for its subdomains.
 HOST_RE = re.compile(r"(?:\*\.)?[a-z0-9_-]+(?:\.[a-z0-9_-]+)*")
+# Nobody can register a name under these, so "*." may stand directly before them.
+PRIVATE_SUFFIXES = {"local", "lan", "internal", "home.arpa"}
 
 
 def _split(name: str, raw: str | None) -> list[str]:
@@ -29,17 +31,29 @@ def parse_cors_origins(raw: str | None) -> list[str]:
     return _split("CORS_ORIGINS", raw) or [DEFAULT_CORS_ORIGINS]
 
 
+def _is_usable_host(host: str) -> bool:
+    """A valid name, whose "*." does not cover names that anyone can register.
+
+    Public suffixes of several labels, such as "*.co.uk", are not recognised.
+    """
+    if not HOST_RE.fullmatch(host):
+        return False
+    parent = host.removeprefix("*.")
+    return parent == host or parent in PRIVATE_SUFFIXES or "." in parent
+
+
 def parse_allowed_hosts(raw: str | None) -> list[str]:
     """Host names the API answers to: the local ones plus any configured.
 
     A pasted address loses its scheme, port and path. What is left is checked, because
-    "https://*" would allow every host and "lens.*" stops the server from starting.
+    "https://*" would allow every host, "*.com" any website, and "lens.*" stops the server
+    from starting.
     """
     extra = []
     for entry in _split("ALLOWED_HOSTS", raw):
         netloc = re.split(r"[/?#]", re.sub(r"^[a-z]+://", "", entry.lower()))[0]
         host = re.sub(r":\d*$", "", netloc)
-        if HOST_RE.fullmatch(host):
+        if _is_usable_host(host):
             extra.append(host)
         else:
             logger.warning(

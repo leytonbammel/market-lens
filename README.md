@@ -69,7 +69,7 @@ BIND_ADDRESS=0.0.0.0                     # publish the web app on every interfac
 ALLOWED_HOSTS=192.168.1.20,lens.example  # names or addresses typed in the browser
 ```
 
-- The production nginx passes the browser's host on to the API, so `ALLOWED_HOSTS` must contain it. Otherwise the page loads but every request is refused, and the app says which name to add. Entries that cannot be used (such as `lens.*`) are skipped with a warning in the backend log; `*.example.com` allows subdomains.
+- The production nginx passes the browser's host on to the API, so `ALLOWED_HOSTS` must contain it. Otherwise the page loads but every request is refused, and the app says which name to add. Entries that cannot be used (such as `lens.*`) are skipped with a warning in the backend log; `*.example.com` allows subdomains. A `*.` entry needs a domain you control: `*.com` is refused, but shared suffixes with several labels (`*.co.uk`, `*.github.io`) are not recognised, and would let any website under them reach the API. Only `*.local`, `*.lan`, `*.internal` and `*.home.arpa` may stand without a domain.
 - The development server checks hosts itself: IP addresses work with `BIND_ADDRESS` alone, other names also need Vite's `server.allowedHosts`.
 - The database, Redis and the development API port stay on `127.0.0.1`. Behind a reverse proxy on the same computer, leave `BIND_ADDRESS` alone and set only `ALLOWED_HOSTS`.
 
