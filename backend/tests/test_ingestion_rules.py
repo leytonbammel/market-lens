@@ -2,6 +2,7 @@
 from datetime import date, timedelta
 from types import SimpleNamespace
 
+import httpx
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
@@ -208,3 +209,25 @@ def test_search_drops_option_contracts_labels_types_and_finds_share_classes(
     ]
     client.get("/assets/search", params={"q": "VOD.L"})
     assert asked == ["BRK-B", "VOD.L"]
+
+
+@pytest.mark.parametrize(
+    "failure, query, expected",
+    [
+        (httpx.ConnectError("down"), "toyota", 503),
+        (429, "toyota", 503),
+        (502, "toyota", 503),
+        (400, "日本", 200),  # Yahoo refuses the characters: there really is no match
+        (502, "treasury", 200),  # the FRED matches are still useful
+    ],
+)
+def test_a_search_outage_is_not_reported_as_no_results(
+    client, cache, monkeypatch, failure, query, expected
+):
+    async def fake_get(self, url, **kwargs):
+        if isinstance(failure, Exception):
+            raise failure
+        return httpx.Response(failure, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr("httpx.AsyncClient.get", fake_get)
+    assert client.get("/assets/search", params={"q": query}).status_code == expected

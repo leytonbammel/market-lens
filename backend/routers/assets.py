@@ -80,9 +80,12 @@ async def search_assets(q: str = Query(..., min_length=1)):
             type_str = YAHOO_TYPES.get(quote_type, "stock")
             results.append({"ticker": symbol, "name": name, "type": type_str})
         yahoo_ok = True
-    except Exception:
-        # Yahoo Finance search unavailable — return only FRED matches without caching
-        pass
+    except Exception as exc:
+        # Yahoo refuses some queries (such as "日本") with a 400: those have no match.
+        refused = isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 400
+        if not results and not refused:
+            raise HTTPException(status_code=503, detail="Yahoo Finance search is unavailable.")
+        # Otherwise the FRED matches are returned, without caching.
 
     if yahoo_ok:
         cache_set(cache_key, results, ttl=86400)
