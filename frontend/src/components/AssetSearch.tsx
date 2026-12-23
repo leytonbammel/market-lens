@@ -2,6 +2,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { AssetResult, useAssetSearch } from '../api/marketApi.ts'
 import { useMarketStore } from '../store/useMarketStore.ts'
 import { FRED_SERIES, MAX_TICKERS } from '../utils/presets.ts'
+import { getHighlightedOptionIndex } from '../utils/search.ts'
 
 function useDebounce<T>(value: T, delay: number): T {
   const [debounced, setDebounced] = useState(value)
@@ -100,21 +101,28 @@ export default function AssetSearch() {
     return () => document.removeEventListener('mousedown', onMouseDown)
   }, [])
 
+  const highlightedIndex = getHighlightedOptionIndex(
+    activeIndex,
+    options.length,
+    trimmedQuery.length > 0,
+    isRemoteSettled
+  )
+
   // Clamp activeIndex when options change
   useEffect(() => {
     if (!open || options.length === 0) {
       setActiveIndex(-1)
       return
     }
-    setActiveIndex((prev) => (prev >= options.length ? 0 : prev))
+    setActiveIndex((prev) => (prev >= options.length ? -1 : prev))
   }, [open, options.length])
 
-  // Scroll active option into view
+  // Scroll highlighted option into view
   useEffect(() => {
-    if (activeIndex >= 0 && optionRefs.current[activeIndex]) {
-      optionRefs.current[activeIndex]?.scrollIntoView({ block: 'nearest' })
+    if (highlightedIndex >= 0 && optionRefs.current[highlightedIndex]) {
+      optionRefs.current[highlightedIndex]?.scrollIntoView({ block: 'nearest' })
     }
-  }, [activeIndex])
+  }, [highlightedIndex])
 
   const selectAsset = (asset: AssetResult) => {
     addTicker(asset.ticker, asset.name)
@@ -138,7 +146,7 @@ export default function AssetSearch() {
         setOpen(true)
         setActiveIndex(options.length > 0 ? 0 : -1)
       } else if (options.length > 0) {
-        setActiveIndex((prev) => (prev + 1) % options.length)
+        setActiveIndex((highlightedIndex + 1) % options.length)
       }
       return
     }
@@ -149,30 +157,16 @@ export default function AssetSearch() {
         setOpen(true)
         setActiveIndex(options.length > 0 ? options.length - 1 : -1)
       } else if (options.length > 0) {
-        setActiveIndex((prev) => (prev <= 0 ? options.length - 1 : prev - 1))
+        setActiveIndex(highlightedIndex <= 0 ? options.length - 1 : highlightedIndex - 1)
       }
       return
     }
 
     if (event.key === 'Enter') {
       if (!open || options.length === 0) return
-      // With empty query, require an explicitly arrowed option before adding.
-      if (!trimmedQuery) {
-        if (activeIndex >= 0 && options[activeIndex]) {
-          event.preventDefault()
-          selectAsset(options[activeIndex])
-        }
-        return
-      }
-      const target =
-        activeIndex >= 0 && options[activeIndex]
-          ? options[activeIndex]
-          : isRemoteSettled
-            ? options[0]
-            : null
-      if (target) {
+      if (highlightedIndex >= 0 && options[highlightedIndex]) {
         event.preventDefault()
-        selectAsset(target)
+        selectAsset(options[highlightedIndex])
       }
       return
     }
@@ -189,8 +183,8 @@ export default function AssetSearch() {
   }
 
   const activeOptionId =
-    open && activeIndex >= 0 && activeIndex < options.length
-      ? `${listboxId}-opt-${activeIndex}`
+    open && highlightedIndex >= 0 && highlightedIndex < options.length
+      ? `${listboxId}-opt-${highlightedIndex}`
       : undefined
 
   return (
@@ -211,10 +205,9 @@ export default function AssetSearch() {
           value={query}
           disabled={isAtLimit}
           onChange={(e) => {
-            const nextVal = e.target.value
-            setQuery(nextVal)
+            setQuery(e.target.value)
             setOpen(true)
-            setActiveIndex(nextVal.trim() ? 0 : -1)
+            setActiveIndex(-1)
           }}
           onFocus={() => setOpen(true)}
           onKeyDown={handleKeyDown}
@@ -254,7 +247,7 @@ export default function AssetSearch() {
 
           {options.map((asset, index) => {
             const isAdded = selectedTickers.includes(asset.ticker)
-            const isActive = index === activeIndex
+            const isActive = index === highlightedIndex
             const optionClasses = [
               'search-option',
               isActive ? 'is-active' : '',
