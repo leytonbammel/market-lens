@@ -3,7 +3,7 @@ from datetime import date
 from fastapi import APIRouter, Query
 
 from routers.params import parse_tickers
-from services.cache import cache_get, cache_set
+from services.cache import cache_get, cache_set, get_ticker_versions
 from services.correlation import rolling_correlation_matrix
 
 router = APIRouter()
@@ -17,8 +17,10 @@ async def get_correlation_matrix(
     window: int = Query(90, ge=10, le=365),
 ):
     ticker_list = parse_tickers(tickers)
+    versions = get_ticker_versions(ticker_list)
+    ver_part = "|".join(f"{t}@{versions.get(t, 0)}" for t in ticker_list)
     # v2: response shape changed, and it now follows the requested order.
-    cache_key = f"corr:v2:{'|'.join(ticker_list)}:{start}:{end}:{window}"
+    cache_key = f"corr:v2:{ver_part}:{start}:{end}:{window}"
     cached = cache_get(cache_key)
     if cached is not None:
         return cached

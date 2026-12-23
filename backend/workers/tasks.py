@@ -1,6 +1,9 @@
 import os
 import asyncio
 from datetime import date
+
+from services.cache import bump_ticker_version
+from services.data_fetch import FredNonRetryableError, sanitize_error_detail
 from workers.celery_app import celery_app
 
 DATABASE_URL_SYNC = os.getenv(
@@ -63,6 +66,7 @@ def ingest_ticker(self, ticker: str, start: str, end: str):
     except Exception as exc:
         raise self.retry(exc=exc, countdown=30)
 
+    bump_ticker_version(ticker)
     return {"status": "ok", "ticker": ticker, "rows": len(rows)}
 
 
@@ -75,8 +79,13 @@ def ingest_fred(self, series_id: str, start: str, end: str):
 
     try:
         df = asyncio.run(fetch_fred_series(series_id, start_date, end_date))
+    except FredNonRetryableError:
+        raise
     except Exception as exc:
-        raise self.retry(exc=exc, countdown=60)
+        raise self.retry(
+            exc=RuntimeError(sanitize_error_detail(str(exc))),
+            countdown=60,
+        )
 
     if df.empty:
         return {"status": "no_data", "series_id": series_id}
@@ -96,4 +105,5 @@ def ingest_fred(self, series_id: str, start: str, end: str):
     except Exception as exc:
         raise self.retry(exc=exc, countdown=60)
 
+    bump_ticker_version(series_id)
     return {"status": "ok", "series_id": series_id, "rows": len(rows)}

@@ -20,13 +20,15 @@ async def get_db():
 async def init_db():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        try:
+
+    try:
+        async with engine.begin() as conn:
             await conn.execute(
                 text(
                     "SELECT create_hypertable('price_data', 'ts', "
                     "if_not_exists => TRUE, migrate_data => TRUE);"
                 )
             )
-        except Exception:
-            # TimescaleDB extension not available or already a hypertable
-            pass
+    except Exception:
+        # TimescaleDB extension not available or already a hypertable
+        pass

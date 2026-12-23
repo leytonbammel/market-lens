@@ -1,13 +1,20 @@
+import re
 from datetime import date
 
+from celery.result import AsyncResult
 from fastapi import APIRouter, Query
-from pydantic import BaseModel
 import httpx
-from routers.params import parse_tickers
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from routers.params import MAX_TICKERS, parse_tickers
 from services.cache import cache_get, cache_set
 from services.correlation import asset_stats
+from services.data_fetch import sanitize_error_detail
+from workers.celery_app import celery_app
 
 router = APIRouter()
+
+TICKER_RE = re.compile(r"^(FRED:)?[A-Za-z0-9.\-=^]{1,20}$")
 
 FRED_TICKERS = [
     {"ticker": "FRED:DGS10", "name": "10-Year Treasury Yield", "type": "macro"},
@@ -33,6 +40,7 @@ async def search_assets(q: str = Query(..., min_length=1)):
         if q_lower in ft["ticker"].lower() or q_lower in ft["name"].lower():
             results.append(ft)
 
+    yahoo_ok = False
     try:
         async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "Mozilla/5.0"}) as client:
             resp = await client.get(
@@ -54,11 +62,13 @@ async def search_assets(q: str = Query(..., min_length=1)):
             else:
                 type_str = "stock"
             results.append({"ticker": symbol, "name": name, "type": type_str})
+        yahoo_ok = True
     except Exception:
-        # Yahoo Finance search unavailable — return only FRED matches
+        # Yahoo Finance search unavailable — return only FRED matches without caching
         pass
 
-    cache_set(cache_key, results, ttl=86400)
+    if yahoo_ok:
+        cache_set(cache_key, results, ttl=86400)
     return results
 
 
@@ -73,20 +83,93 @@ async def get_asset_stats(
 
 class LoadRequest(BaseModel):
     tickers: list[str]
-    start: str = "2020-01-01"
-    end: str = "2024-12-31"
+    start: date = date(2020, 1, 1)
+    end: date = Field(default_factory=date.today)
+
+    @field_validator("tickers")
+    @classmethod
+    def validate_tickers(cls, v: list[str]) -> list[str]:
+        if not v or len(v) > MAX_TICKERS:
+            raise ValueError(f"Between 1 and {MAX_TICKERS} tickers are required.")
+        cleaned: list[str] = []
+        for raw in v:
+            t = raw.strip()
+            if not TICKER_RE.match(t):
+                raise ValueError(f"Invalid ticker symbol: {raw!r}")
+            if t not in cleaned:
+                cleaned.append(t)
+        return cleaned
+
+    @model_validator(mode="after")
+    def validate_date_order(self) -> "LoadRequest":
+        if self.start > self.end:
+            raise ValueError("start must be on or before end.")
+        return self
 
 
 @router.post("/load")
 async def load_assets(body: LoadRequest):
     from workers.tasks import ingest_ticker, ingest_fred
 
+    start_str = body.start.isoformat()
+    end_str = body.end.isoformat()
+
     job_ids = []
     for ticker in body.tickers:
         if ticker.startswith("FRED:"):
-            task = ingest_fred.delay(ticker, body.start, body.end)
+            task = ingest_fred.delay(ticker, start_str, end_str)
         else:
-            task = ingest_ticker.delay(ticker, body.start, body.end)
+            task = ingest_ticker.delay(ticker, start_str, end_str)
         job_ids.append({"ticker": ticker, "job_id": task.id})
 
     return {"jobs": job_ids}
+
+
+def _job_status(job_id: str) -> dict:
+    try:
+        res = AsyncResult(job_id, app=celery_app)
+        celery_state = res.state
+        result = res.result
+    except Exception as exc:
+        return {
+            "job_id": job_id,
+            "state": "error",
+            "detail": sanitize_error_detail(str(exc)),
+        }
+
+    if celery_state in ("PENDING", "RECEIVED"):
+        return {"job_id": job_id, "state": "pending", "detail": None}
+
+    if celery_state in ("STARTED", "RETRY"):
+        return {"job_id": job_id, "state": "running", "detail": None}
+
+    if celery_state == "SUCCESS":
+        if isinstance(result, dict):
+            status = result.get("status")
+            if status == "no_data":
+                detail = result.get("detail")
+                return {
+                    "job_id": job_id,
+                    "state": "no_data",
+                    "detail": sanitize_error_detail(str(detail)) if detail else None,
+                }
+            if status == "error":
+                detail = result.get("detail") or "Task failed"
+                return {
+                    "job_id": job_id,
+                    "state": "error",
+                    "detail": sanitize_error_detail(str(detail)),
+                }
+        return {"job_id": job_id, "state": "ok", "detail": None}
+
+    if celery_state in ("FAILURE", "REVOKED"):
+        detail = sanitize_error_detail(str(result)) if result is not None else "Task failed"
+        return {"job_id": job_id, "state": "error", "detail": detail}
+
+    return {"job_id": job_id, "state": "pending", "detail": None}
+
+
+@router.get("/jobs")
+async def get_jobs(ids: str = Query(..., min_length=1, description="Comma-separated job IDs")):
+    job_ids = list(dict.fromkeys(j.strip() for j in ids.split(",") if j.strip()))
+    return [_job_status(jid) for jid in job_ids]
