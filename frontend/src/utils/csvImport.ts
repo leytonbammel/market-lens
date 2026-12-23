@@ -1,3 +1,5 @@
+import { invalidHostHint } from './apiErrors.ts'
+
 export const MAX_UPLOAD_BYTES = 1024 * 1024
 export const MAX_SERIES_NAME_LENGTH = 16
 
@@ -55,7 +57,7 @@ export function parseUploadError(status: number, body: string): UploadProblem {
     }
   }
 
-  let message = 'The request was rejected.'
+  let message = invalidHostHint(status, body) ?? 'The request was rejected.'
   if (status === 413) message = 'The file is larger than 1 MB.'
   else if (status >= 500) message = 'The server could not process the request. Try again.'
   return { message, errors: [], errorCount: 0 }

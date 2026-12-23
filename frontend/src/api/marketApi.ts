@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { describeHttpError } from '../utils/apiErrors.ts'
 import type { CCFBest, CCFPoint } from '../utils/ccf.ts'
 import { parseUploadError, type UploadedSeries, type UploadProblem } from '../utils/csvImport.ts'
 import type { JobState } from '../utils/ingestion.ts'
@@ -26,7 +27,7 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
     } catch {
       detail = ''
     }
-    throw new ApiError(res.status, detail ? `HTTP ${res.status}: ${detail}` : `HTTP ${res.status}`)
+    throw new ApiError(res.status, describeHttpError(res.status, detail))
   }
   return res.json() as Promise<T>
 }

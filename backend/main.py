@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,6 +13,8 @@ logger = logging.getLogger("uvicorn.error")
 DEFAULT_CORS_ORIGINS = "http://localhost:5173"
 # "backend" is the name the development server's proxy uses; the health check uses localhost.
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "backend")
+# A name or IPv4 address, or "*." and a name for its subdomains.
+HOST_RE = re.compile(r"(?:\*\.)?[a-z0-9_-]+(?:\.[a-z0-9_-]+)*")
 
 
 def _split(name: str, raw: str | None) -> list[str]:
@@ -27,8 +30,21 @@ def parse_cors_origins(raw: str | None) -> list[str]:
 
 
 def parse_allowed_hosts(raw: str | None) -> list[str]:
-    """Host names the API answers to: the local ones plus any configured, without ports."""
-    extra = [h.lower().split(":")[0] for h in _split("ALLOWED_HOSTS", raw)]
+    """Host names the API answers to: the local ones plus any configured.
+
+    A pasted address loses its scheme, port and path. What is left is checked, because
+    "https://*" would allow every host and "lens.*" stops the server from starting.
+    """
+    extra = []
+    for entry in _split("ALLOWED_HOSTS", raw):
+        netloc = re.split(r"[/?#]", re.sub(r"^[a-z]+://", "", entry.lower()))[0]
+        host = re.sub(r":\d*$", "", netloc)
+        if HOST_RE.fullmatch(host):
+            extra.append(host)
+        else:
+            logger.warning(
+                "ALLOWED_HOSTS: skipping %r. Use a name, an IPv4 address or *.example.com.", entry
+            )
     return list(dict.fromkeys([*LOCAL_HOSTS, *extra]))
 
 

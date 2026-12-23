@@ -106,6 +106,9 @@ export function formatIngestionError(err: unknown): string {
     if (maybe.name === 'AbortError') {
       return 'Request timed out while loading market data.'
     }
+    if (typeof maybe.message === 'string' && maybe.message.includes('ALLOWED_HOSTS')) {
+      return maybe.message // already says what to do
+    }
     if (typeof maybe.status === 'number') {
       if (maybe.status >= 500) {
         return 'Market data service is temporarily unavailable.'

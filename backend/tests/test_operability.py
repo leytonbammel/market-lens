@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 from celery.schedules import crontab
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.testclient import TestClient
 from yfinance.exceptions import (
     YFDataException,
@@ -49,6 +50,22 @@ def test_allowed_hosts_extend_the_local_ones(caplog):
         *local, "lens.example", "*.lan"]
     assert main_mod.parse_allowed_hosts("*") == local
     assert "ALLOWED_HOSTS" in caplog.text
+
+
+def test_allowed_hosts_accept_pasted_addresses():
+    raw = "https://lens.example/app, HTTP://192.168.1.20:5173, my_box:80, lens.example?x=1"
+    assert main_mod.parse_allowed_hosts(raw)[3:] == ["lens.example", "192.168.1.20", "my_box"]
+
+
+@pytest.mark.parametrize(
+    "bad", ["lens.*", "*.", "*lan", "*:8000", "https://*", "*/", "a.*.b", "[::1]", "a b", "https://", "a..b"]
+)
+def test_unusable_allowed_hosts_are_skipped_with_a_warning(bad, caplog):
+    """Starlette fails on some of these at start-up, and "*" would switch the check off."""
+    hosts = main_mod.parse_allowed_hosts(f"{bad}, ok.example")
+    assert hosts == ["localhost", "127.0.0.1", "backend", "ok.example"]
+    assert "ALLOWED_HOSTS" in caplog.text and repr(bad) in caplog.text
+    TrustedHostMiddleware(main_mod.app, allowed_hosts=hosts)
 
 
 def test_foreign_hosts_are_refused():

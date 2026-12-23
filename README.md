@@ -66,10 +66,10 @@ Both stacks publish their ports on `127.0.0.1`, and the API refuses requests who
 
 ```bash
 BIND_ADDRESS=0.0.0.0                     # publish the web app on every interface
-ALLOWED_HOSTS=192.168.1.20,lens.example  # names or addresses typed in the browser, without ports
+ALLOWED_HOSTS=192.168.1.20,lens.example  # names or addresses typed in the browser
 ```
 
-- The production nginx passes the browser's host on to the API, so `ALLOWED_HOSTS` must contain it. Otherwise the page loads but every request fails with `400 Invalid host header`.
+- The production nginx passes the browser's host on to the API, so `ALLOWED_HOSTS` must contain it. Otherwise the page loads but every request is refused, and the app says which name to add. Entries that cannot be used (such as `lens.*`) are skipped with a warning in the backend log; `*.example.com` allows subdomains.
 - The development server checks hosts itself: IP addresses work with `BIND_ADDRESS` alone, other names also need Vite's `server.allowedHosts`.
 - The database, Redis and the development API port stay on `127.0.0.1`. Behind a reverse proxy on the same computer, leave `BIND_ADDRESS` alone and set only `ALLOWED_HOSTS`.
 
