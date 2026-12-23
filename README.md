@@ -118,8 +118,8 @@ FastAPI serves interactive OpenAPI docs at [localhost:8000/docs](http://localhos
 | `DELETE /assets/upload/{name}` | Delete an imported series |
 | `GET /correlations/leadlag?tickers=...&start=...&end=...&max_lag=10` | Strongest lagged correlation per pair, with a Bonferroni-corrected significance flag and a `significant_total` over all pairs |
 | `GET /correlations/diversification?tickers=...&start=...&end=...&window=90` | Average correlation and effective number of independent bets across investable assets (`reason` explains a null `effective_bets`) |
-| `GET /correlations/stress?tickers=...&start=...&end=...&benchmark=SPY` | Correlations on the benchmark's worst decile of days against all other days, with a `note` on the bias of such splits (`reason` explains null matrices) |
-| `GET /portfolio?tickers=...&weights=...&start=...&end=...` | Growth of 100, drawdown, annualised statistics and risk contributions of a daily rebalanced mix of investable assets |
+| `GET /correlations/stress?tickers=...&start=...&end=...&benchmark=SPY` | Correlations on the benchmark's worst decile of days against all other days, with a `note` on the bias of such splits (`reason` explains null matrices; `benchmark_first`/`benchmark_last` are the dates its data covers) |
+| `GET /portfolio?tickers=...&weights=...&start=...&end=...` | Growth of 100, drawdown, annualised statistics and risk contributions of a mix of investable assets, rebalanced every period. The period (`frequency`) is a day, or that of the slowest held asset (`frequency_limited_by`); `limited_by` and `end_limited_by` name an asset that cuts the start or end by over a week |
 | `GET /correlations/matrix?tickers=...&start=...&end=...&window=90` | Rolling correlation matrix, prior-window changes, observation counts, and clustered order |
 | `GET /pairs/chart?a=...&b=...&start=...&end=...` | Aligned pair series (base-100 for prices, raw level for rates) |
 | `GET /pairs/ccf?a=...&b=...&start=...&end=...&max_lag=30` | Cross-correlation function with significance bound and peak lag |

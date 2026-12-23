@@ -108,6 +108,46 @@ def test_portfolio_names_the_asset_that_limits_its_history():
     assert portfolio({"OLD": old.iloc[3:], "FRED:M": months}, [1, 1])["limited_by"] is None
 
 
+def test_portfolio_reports_the_frequency_it_was_reduced_to():
+    months = walk(pd.date_range("2020-01-01", periods=15, freq="MS"), 2)
+    weeks = walk(pd.date_range("2020-01-06", periods=70, freq="7D"), 3)
+    day = walk(DAYS, 1)
+
+    def frequency(columns, weights):
+        out = portfolio(columns, weights)
+        return out["frequency"], out["frequency_limited_by"]
+
+    assert frequency({"A": day, "B": walk(DAYS, 4)}, [1, 1]) == ("daily", None)
+    assert frequency({"A": day, "CSV:M": months}, [1, 1]) == ("monthly", "CSV:M")
+    assert frequency({"A": day, "CSV:M": months}, [1, 0]) == ("daily", None)  # not held
+    assert frequency({"A": day, "W": weeks}, [1, 1]) == ("weekly", "W")
+    assert frequency({"W": weeks, "CSV:M": months}, [1, 1]) == ("monthly", "CSV:M")
+    assert frequency({"M": months, "N": months * 2}, [1, 1]) == ("monthly", None)  # nothing lost
+    assert frequency({"FRED:DGS10": day}, [1]) == (None, None)
+
+
+def test_portfolio_names_the_asset_that_cuts_the_end():
+    full, short = walk(DAYS, 1), walk(DAYS[:300], 2)
+    out = portfolio({"A": full, "OLD": short}, [1, 1])
+    assert out["end_limited_by"] == "OLD" and out["limited_by"] is None
+    assert portfolio({"A": full, "OLD": short}, [1, 0])["end_limited_by"] is None
+    for gap in (1, 4):  # up to a week is a holiday or a late update
+        assert portfolio({"A": full, "B": walk(DAYS[:-gap], 2)}, [1, 1])["end_limited_by"] is None
+    assert portfolio({"A": full, "B": walk(DAYS[:-8], 2)}, [1, 1])["end_limited_by"] == "B"
+
+
+def test_monthly_labels_do_not_look_like_a_cut_end():
+    """A month is labelled with its first day, but covers the daily data up to its last."""
+    days = pd.bdate_range("2020-01-01", "2021-06-29")
+    day, other = walk(days, 1), walk(days[:-12], 3)
+    covered = walk(pd.date_range("2020-01-01", "2021-06-01", freq="MS"), 2)
+    assert portfolio({"A": day, "M": covered}, [1, 1])["end_limited_by"] is None
+    # Two weeks missing in the last common month cut nothing from monthly data.
+    assert portfolio({"A": day, "B": other, "M": covered}, [1, 1, 1])["end_limited_by"] is None
+    assert portfolio({"A": day, "M": covered[:-2]}, [1, 1])["end_limited_by"] == "M"
+    assert portfolio({"A": day[:-60], "M": covered}, [1, 1])["end_limited_by"] == "A"
+
+
 def test_portfolio_without_usable_data():
     empty = portfolio({"FRED:DGS10": walk(DAYS, 1)}, [1])
     assert empty["reason"] == "no_assets" and empty["dates"] == [] and empty["sharpe"] is None
@@ -134,6 +174,7 @@ def test_stress_separates_the_two_regimes():
     assert out["stress"]["X"]["Y"] == 1 and abs(out["calm"]["Y"]["X"]) < 0.15
     assert out["tickers"] == ["X", "Y"]  # the benchmark is not added
     assert out["observations"]["stress"]["X"]["Y"] == 40
+    assert (out["benchmark_first"], out["benchmark_last"]) == ("2020-01-01", "2021-07-13")
 
 
 def test_splitting_alone_lowers_a_constant_gaussian_correlation():
@@ -198,6 +239,9 @@ def test_stress_is_null_when_the_benchmark_cannot_be_split(bench, reason):
     out = stress(columns, ["A"])
     assert out["reason"] == reason and out["stress"] is None and out["calm"] is None
     assert (out["n_stress"] == 15) == (reason == "too_few_stress_days")
+    # A benchmark that starts late or ends early is a common cause, so its dates are always given.
+    dates = (None, None) if bench is None else tuple(bench.index[[0, -1]].strftime("%Y-%m-%d"))
+    assert (out["benchmark_first"], out["benchmark_last"]) == dates
 
 
 def test_rate_benchmark_uses_differences():
@@ -266,6 +310,7 @@ def test_portfolio_endpoint(client, cache):
     assert set(out) == {
         "dates", "index", "drawdown", "ann_return", "ann_vol", "sharpe", "max_drawdown",
         "risk_contribution", "excluded", "weights", "reason", "limited_by",
+        "end_limited_by", "frequency", "frequency_limited_by",
     }
     assert out["weights"] == {"SPY": 0.6, "GLD": 0.4}
     assert list(cache.values()) == [out]
@@ -292,7 +337,7 @@ def test_bad_weights_are_422(client, tickers, weights):
 def test_stress_endpoint(client, cache, versions):
     out = get(client, "/correlations/stress", tickers="GLD,FRED:DGS10", **RANGE)
     assert set(out) == {
-        "benchmark", "benchmark_kind", "stress_direction", "threshold", "n_stress", "n_calm", "tickers", "excluded",
+        "benchmark", "benchmark_kind", "benchmark_first", "benchmark_last", "stress_direction", "threshold", "n_stress", "n_calm", "tickers", "excluded",
         "stress", "calm", "observations", "reason", "note",
     }
     assert out["benchmark"] == "SPY" and out["n_stress"] == 40

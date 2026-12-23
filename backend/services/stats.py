@@ -30,6 +30,7 @@ NON_INVESTABLE_TICKERS = frozenset({"FRED:CPIAUCSL"})
 # Fear gauges: stress is a sharp rise, not a fall.
 STRESS_ON_RISE_TICKERS = frozenset({"FRED:BAMLH0A0HYM2", "^VIX"})
 MIN_OBSERVATIONS = 10
+FREQUENCIES = {"W": "weekly", "M": "monthly", "Q": "quarterly", "Y": "yearly"}
 LIMITED_BY_MIN_DAYS = 7  # smaller gaps are weekends and holidays, not a shorter history
 MIN_COINT_OBSERVATIONS = 30
 MAX_LEAD_LAG_ROWS = 25
@@ -95,6 +96,15 @@ def _low_frequency(s: pd.Series) -> tuple[float, str] | None:
     return gap, period
 
 
+def _slowest(series: dict[str, pd.Series]) -> tuple[str, str] | None:
+    """(name, pandas period) of the lowest-frequency series, or None if all are daily."""
+    low = [(*f, name) for name, f in ((n, _low_frequency(s)) for n, s in series.items()) if f]
+    if not low:
+        return None
+    _, period, name = max(low)
+    return name, period
+
+
 def _align(series: dict[str, pd.Series]) -> pd.DataFrame:
     """Raw levels of all series on their common dates, one column each.
 
@@ -102,9 +112,8 @@ def _align(series: dict[str, pd.Series]) -> pd.DataFrame:
     period, labelled with the period's first day (the FRED convention).
     """
     series = {name: _clean(s) for name, s in series.items()}
-    low = [f for f in map(_low_frequency, series.values()) if f]
-    if low:
-        period = max(low)[1]
+    if slowest := _slowest(series):
+        period = slowest[1]
         for name, s in series.items():
             s = s.groupby(s.index.to_period(period)).last()
             s.index = s.index.to_timestamp()
@@ -208,7 +217,8 @@ def stress_correlations(
     the same span. A 7-day benchmark (crypto) therefore drops the Mondays of 5-day
     assets, whose change spans the weekend. "threshold" is a log return (price benchmark) or a level change
     (rate). A pair with too few days of its own is null; both matrices are None when
-    the benchmark cannot be split, and "reason" says why.
+    the benchmark cannot be split, and "reason" says why. "benchmark_first" and
+    "benchmark_last" are the dates its data really covers.
     """
     series, excluded = {}, []
     for t in dict.fromkeys(tickers):
@@ -222,6 +232,8 @@ def stress_correlations(
     result: dict[str, Any] = {
         "benchmark": benchmark,
         "benchmark_kind": kind_of(benchmark),
+        "benchmark_first": None,
+        "benchmark_last": None,
         "stress_direction": "rise" if rise else "fall",
         "threshold": None,
         "n_stress": 0,
@@ -236,6 +248,8 @@ def stress_correlations(
     }
 
     bench = _clean(prices[benchmark]) if benchmark in prices.columns else pd.Series(dtype=float)
+    if not bench.empty:
+        result["benchmark_first"], result["benchmark_last"] = _dates(bench.index[[0, -1]])
     if bench.empty or _low_frequency(bench):
         result["reason"] = "benchmark_no_data" if bench.empty else "benchmark_low_frequency"
         return result
@@ -689,12 +703,32 @@ def diversification(prices: pd.DataFrame, tickers: list[str], window: int) -> di
     return result
 
 
+def _end_limited_by(held: dict[str, pd.Series], common_end: pd.Timestamp) -> str | None:
+    """The series whose end, over a week before the latest, cuts the common history."""
+    slowest = _slowest(held)
+
+    def covered(day: pd.Timestamp, period: str | None) -> pd.Timestamp:
+        """The last day a value stands for: a month's label is its first day."""
+        return day.to_period(period).end_time.normalize() if period else day
+
+    latest = max(s.index[-1] for s in held.values())
+    ends = {}
+    for name, s in held.items():
+        low = _low_frequency(s)
+        ends[name] = min(latest, covered(s.index[-1], low[1] if low else None))
+    first = min(ends, key=ends.get)
+    gaps = (latest - covered(common_end, slowest[1] if slowest else None), latest - ends[first])
+    return first if min(gaps).days > LIMITED_BY_MIN_DAYS else None
+
+
 def portfolio(prices: pd.DataFrame, tickers: list[str], weights: list[float]) -> dict[str, Any]:
-    """Growth of 100 in a daily rebalanced mix, on the assets' common dates.
+    """Growth of 100 in a mix rebalanced every period, on the assets' common dates.
 
     Weights are renormalised over the usable assets. Risk contribution is each
     asset's share of portfolio variance; it is negative for an asset that offsets
-    the others. "limited_by" is the asset whose start, over a week later, cuts the common history.
+    the others. "limited_by" is the asset whose start, over a week later, cuts the common history;
+    "end_limited_by" is the same for the end. "frequency" is the period between values: daily,
+    or that of the slowest held asset, which "frequency_limited_by" names if others are faster.
     With no result, "reason" is no_assets or no_common_dates.
     """
     series, raw, excluded = {}, {}, []
@@ -726,6 +760,9 @@ def portfolio(prices: pd.DataFrame, tickers: list[str], weights: list[float]) ->
         "weights": {t: _num(w / total, 6) if total > 0 else 0.0 for t, w in raw.items()},
         "reason": None,
         "limited_by": None,
+        "end_limited_by": None,
+        "frequency": None,
+        "frequency_limited_by": None,
     }
     if total <= 0:
         result["reason"] = "no_assets"
@@ -733,7 +770,12 @@ def portfolio(prices: pd.DataFrame, tickers: list[str], weights: list[float]) ->
 
     # An asset with no weight must not shorten the common history.
     held = {t: w / total for t, w in raw.items() if w > 0}
-    levels = _align({t: series[t] for t in held})
+    used = {t: series[t] for t in held}
+    slowest = _slowest(used)
+    result["frequency"] = FREQUENCIES[slowest[1]] if slowest else "daily"
+    if slowest and any((_low_frequency(s) or (0, "D"))[1] != slowest[1] for s in used.values()):
+        result["frequency_limited_by"] = slowest[0]
+    levels = _align(used)
     if len(levels) < 2:
         result["reason"] = "no_common_dates"
         return result
@@ -742,6 +784,7 @@ def portfolio(prices: pd.DataFrame, tickers: list[str], weights: list[float]) ->
     first, last = min(starts.values()), max(starts.values())
     if levels.index[0] > first and (last - first).days > LIMITED_BY_MIN_DAYS:
         result["limited_by"] = max(starts, key=starts.get)
+    result["end_limited_by"] = _end_limited_by(used, levels.index[-1])
 
     returns = (levels / levels.shift() - 1).iloc[1:]
     mix = returns.mul(pd.Series(held)).sum(axis=1)
