@@ -46,7 +46,7 @@ Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 - `ALLOWED_HOSTS` cannot hold IPv6 addresses (Starlette splits the Host header at the first colon).
 
 ## Next steps
-1. Let CSV imports be marked price or rate.
+1. None: every task in the roadmap is done.
 
 - [x] Task 13 fresh-data skip
-- [ ] Task 14 rate-kind CSV imports
+- [x] Task 14 rate-kind CSV imports
