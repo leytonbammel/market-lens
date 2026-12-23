@@ -73,6 +73,27 @@ export interface CointegrationResult {
   }
 }
 
+export interface RollingPairResponse {
+  dates: string[]
+  corr: (number | null)[]
+  beta: (number | null)[]
+}
+
+export interface AssetStatRow {
+  ticker: string
+  kind: 'price' | 'rate'
+  observations: number
+  start: string
+  end: string
+  last: number
+  total_return: number | null
+  ann_return: number | null
+  ann_vol: number | null
+  sharpe: number | null
+  max_drawdown: number | null
+  change: number
+}
+
 export interface LoadJobEntry {
   ticker: string
   job_id: string
@@ -184,5 +205,33 @@ export function useCointegration(
         `${BASE}/pairs/cointegration?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`
       ),
     enabled: Boolean(a && b),
+  })
+}
+
+export function useRollingPair(
+  a: string | null,
+  b: string | null,
+  start: string,
+  end: string,
+  window: number
+) {
+  return useQuery<RollingPairResponse>({
+    queryKey: ['rollingPair', a, b, start, end, window],
+    queryFn: () =>
+      fetchJson(
+        `${BASE}/pairs/rolling?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&window=${window}`
+      ),
+    enabled: Boolean(a && b),
+  })
+}
+
+export function useAssetStats(tickers: string[], start: string, end: string) {
+  return useQuery<AssetStatRow[]>({
+    queryKey: ['assetStats', tickers, start, end],
+    queryFn: () =>
+      fetchJson(
+        `${BASE}/assets/stats?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`
+      ),
+    enabled: tickers.length >= 1,
   })
 }

@@ -1,16 +1,21 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useCorrelationMatrix } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
+import { buildMatrixCsv, triggerCsvDownload } from '../utils/csv.ts'
 import {
+  formatHeatmapCellText,
   getHeatmapCellTextColor,
   getHeatmapLabelSpec,
+  getHeatmapMatrixValues,
   getOrderedTickers,
+  hasAnyOffDiagonalValue,
   HeatmapCellCoord,
+  HeatmapViewMode,
   moveHeatmapCursor,
 } from '../utils/heatmap.ts'
 import Card from './Card.tsx'
-import Plot from './Plot.tsx'
+import Plot, { downloadPlotPng } from './Plot.tsx'
 
 export interface CorrelationHeatmapProps {
   isAnyLoading: boolean
@@ -31,15 +36,28 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
     windowDays
   )
 
+  const [clustered, setClustered] = useState(true)
+  const [viewMode, setViewMode] = useState<HeatmapViewMode>('corr')
+  const [isExportingPng, setIsExportingPng] = useState(false)
   const [cursor, setCursor] = useState<HeatmapCellCoord | null>(null)
   const [hasKeyboardFocus, setHasKeyboardFocus] = useState(false)
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 })
   const containerRef = useRef<HTMLDivElement>(null)
+  const graphDivRef = useRef<HTMLElement | null>(null)
+
+  const handleGraphDiv = useCallback((div: HTMLElement | null) => {
+    graphDivRef.current = div
+  }, [])
 
   const selectAId = useId()
   const selectBId = useId()
 
-  const orderedTickers = useMemo(() => getOrderedTickers(data), [data])
+  const orderedTickers = useMemo(() => getOrderedTickers(data, clustered), [data, clustered])
+  const activeValues = useMemo(() => getHeatmapMatrixValues(data, viewMode), [data, viewMode])
+  const hasChangesData = useMemo(
+    () => (viewMode === 'change' ? hasAnyOffDiagonalValue(orderedTickers, activeValues) : true),
+    [viewMode, orderedTickers, activeValues]
+  )
 
   // Measure container width/height so cell labels hide or shrink cleanly on narrow viewports (e.g. 390px)
   useEffect(() => {
@@ -102,7 +120,7 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
     if (!data || orderedTickers.length < 2) return []
 
     const z: (number | null)[][] = orderedTickers.map((rowTicker) =>
-      orderedTickers.map((colTicker) => data.matrix[rowTicker]?.[colTicker] ?? null)
+      orderedTickers.map((colTicker) => activeValues[rowTicker]?.[colTicker] ?? null)
     )
 
     const hoverText: string[][] = orderedTickers.map((rowTicker) =>
@@ -118,6 +136,11 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
         return `${rowTicker} × ${colTicker}<br>ρ = ${rhoStr}<br>Δ vs prior = ${deltaStr}<br>n = ${obs}`
       })
     )
+
+    const tickText =
+      viewMode === 'change'
+        ? ['-1.0', '-0.5', '0', '+0.5', '+1.0']
+        : ['-1', '-0.5', '0', '0.5', '1']
 
     return [
       {
@@ -142,6 +165,7 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
           len: 0.85,
           outlinewidth: 0,
           tickvals: [-1, -0.5, 0, 0.5, 1],
+          ticktext: tickText,
           tickfont: {
             family: tokens.fontMono,
             size: containerSize.width > 0 && containerSize.width < 480 ? 10 : 11,
@@ -150,7 +174,7 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
         },
       },
     ]
-  }, [data, orderedTickers, tokens, containerSize.width])
+  }, [data, orderedTickers, activeValues, viewMode, tokens, containerSize.width])
 
   const plotLayout = useMemo(() => {
     if (!data || orderedTickers.length < 2) return {}
@@ -167,11 +191,11 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
         const rowTicker = orderedTickers[r]
         for (let c = 0; c < orderedTickers.length; c += 1) {
           const colTicker = orderedTickers[c]
-          const val = data.matrix[rowTicker]?.[colTicker] ?? null
+          const val = activeValues[rowTicker]?.[colTicker] ?? null
           annotations.push({
             x: colTicker,
             y: rowTicker,
-            text: val !== null ? val.toFixed(2) : '—',
+            text: formatHeatmapCellText(val, viewMode),
             showarrow: false,
             font: {
               family: tokens.fontMono,
@@ -238,6 +262,8 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
   }, [
     data,
     orderedTickers,
+    activeValues,
+    viewMode,
     tokens,
     labelSpec,
     selectedCoord,
@@ -245,6 +271,30 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
     cursor,
     containerSize.width,
   ])
+
+  const handleExportCsv = () => {
+    if (orderedTickers.length < 2) return
+    const csv = buildMatrixCsv(orderedTickers, activeValues, viewMode)
+    const modeSlug = viewMode === 'change' ? 'changes' : 'correlations'
+    triggerCsvDownload(
+      `marketlens-${modeSlug}-${windowDays}d-${dateRange.start}-to-${dateRange.end}.csv`,
+      csv
+    )
+  }
+
+  const handleExportPng = async () => {
+    if (!graphDivRef.current || isExportingPng) return
+    setIsExportingPng(true)
+    try {
+      const modeSlug = viewMode === 'change' ? 'changes' : 'correlations'
+      await downloadPlotPng(
+        graphDivRef.current,
+        `marketlens-${modeSlug}-${windowDays}d-${dateRange.start}-to-${dateRange.end}`
+      )
+    } finally {
+      setIsExportingPng(false)
+    }
+  }
 
   const handleHeatmapKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (orderedTickers.length < 2) return
@@ -290,21 +340,91 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
       ? (() => {
           const a = orderedTickers[cursor.row]
           const b = orderedTickers[cursor.col]
-          const val = data?.matrix?.[a]?.[b]
-          const corrLabel = val !== null && val !== undefined ? val.toFixed(2) : 'unavailable'
+          const val = activeValues[a]?.[b]
+          const valLabel =
+            val !== null && val !== undefined ? formatHeatmapCellText(val, viewMode) : 'unavailable'
+          const metricName = viewMode === 'change' ? 'change versus prior window' : 'correlation'
           return a === b
-            ? `${a} diagonal cell (1.00). Move to an off-diagonal cell and press Enter to inspect a pair.`
-            : `${a} versus ${b}, correlation ${corrLabel}. Press Enter to inspect pair.`
+            ? `${a} diagonal cell. Move to an off-diagonal cell and press Enter to inspect a pair.`
+            : `${a} versus ${b}, ${metricName} ${valLabel}. Press Enter to inspect pair.`
         })()
       : ''
 
+  const orderLabel = clustered ? 'Clustered order' : 'Selected order'
+  const viewLabel = viewMode === 'change' ? 'Δ vs prior window' : 'Correlation (ρ)'
+
   return (
     <Card
-      title={`Rolling ${windowDays}-Day Correlation Matrix`}
+      title={
+        viewMode === 'change'
+          ? `Correlation Shift vs Prior ${windowDays}-Day Window`
+          : `Rolling ${windowDays}-Day Correlation Matrix`
+      }
       subtitle={
         orderedTickers.length >= 2
-          ? `Clustered order · ${dateRange.start} to ${dateRange.end}${!labelSpec.showLabels ? ' · hover cells for values' : ''}`
+          ? `${orderLabel} · ${viewLabel} · ${dateRange.start} to ${dateRange.end}${!labelSpec.showLabels ? ' · hover cells for values' : ''}`
           : undefined
+      }
+      actions={
+        cardStatus === 'ready' ? (
+          <div className="heatmap-toolbar" role="toolbar" aria-label="Heatmap display and export controls">
+            <div className="segmented" role="group" aria-label="Matrix axis order">
+              <button
+                type="button"
+                className="segmented-btn"
+                aria-pressed={clustered}
+                onClick={() => setClustered(true)}
+              >
+                Clustered
+              </button>
+              <button
+                type="button"
+                className="segmented-btn"
+                aria-pressed={!clustered}
+                onClick={() => setClustered(false)}
+              >
+                Selected
+              </button>
+            </div>
+
+            <div className="segmented" role="group" aria-label="Heatmap value view">
+              <button
+                type="button"
+                className="segmented-btn"
+                aria-pressed={viewMode === 'corr'}
+                onClick={() => setViewMode('corr')}
+              >
+                ρ
+              </button>
+              <button
+                type="button"
+                className="segmented-btn"
+                aria-pressed={viewMode === 'change'}
+                onClick={() => setViewMode('change')}
+              >
+                Δ Prior
+              </button>
+            </div>
+
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={handleExportCsv}
+              aria-label="Export matrix as CSV"
+            >
+              CSV
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={isExportingPng}
+              onClick={() => void handleExportPng()}
+              aria-label="Export heatmap as PNG image"
+            >
+              {isExportingPng ? 'Saving…' : 'PNG'}
+            </button>
+          </div>
+        ) : null
       }
       status={cardStatus}
       loadingMessage="Computing correlation matrix…"
@@ -323,6 +443,16 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
         </div>
       )}
 
+      {viewMode === 'change' && !hasChangesData && (
+        <div className="notice-banner" role="status">
+          <span className="notice-banner-tag">Prior Window</span>
+          <span>
+            Not enough history in the selected date range to compute a preceding {windowDays}-day
+            comparison window. Try a longer date range or shorter rolling window.
+          </span>
+        </div>
+      )}
+
       <div
         ref={containerRef}
         className="heatmap-interactive"
@@ -337,7 +467,8 @@ export default function CorrelationHeatmap({ isAnyLoading }: CorrelationHeatmapP
           data={plotData}
           layout={plotLayout}
           className="ml-plot-wrap--heatmap"
-          revision={`${orderedTickers.join(',')}-${focusPair?.a ?? ''}-${focusPair?.b ?? ''}-${labelSpec.showLabels}-${labelSpec.fontSize}-${hasKeyboardFocus ? `${cursor?.row},${cursor?.col}` : ''}`}
+          onGraphDiv={handleGraphDiv}
+          revision={`${orderedTickers.join(',')}-${viewMode}-${clustered}-${focusPair?.a ?? ''}-${focusPair?.b ?? ''}-${labelSpec.showLabels}-${labelSpec.fontSize}-${hasKeyboardFocus ? `${cursor?.row},${cursor?.col}` : ''}`}
           onClick={(event) => {
             const pt = (event as { points?: Array<{ x?: unknown; y?: unknown }> })?.points?.[0]
             if (

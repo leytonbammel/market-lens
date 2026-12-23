@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react'
+import React, { useEffect, useMemo } from 'react'
 // @ts-ignore react-plotly.js factory has no bundled TS declarations
 import createPlotlyComponent from 'react-plotly.js/factory'
 // @ts-ignore plotly.js-dist-min has no bundled TS declarations
@@ -6,6 +6,23 @@ import Plotly from 'plotly.js-dist-min'
 import { ChartTokens, useChartTokens } from '../hooks/useTheme.ts'
 
 const PlotlyPlot = createPlotlyComponent(Plotly)
+
+export async function downloadPlotPng(
+  graphDiv: HTMLElement,
+  filename: string,
+  dimensions?: { width?: number; height?: number }
+): Promise<void> {
+  const rect = graphDiv.getBoundingClientRect()
+  const width = Math.max(640, Math.round(dimensions?.width ?? rect.width))
+  const height = Math.max(480, Math.round(dimensions?.height ?? rect.height))
+  await Plotly.downloadImage(graphDiv, {
+    format: 'png',
+    filename,
+    width,
+    height,
+    scale: 2,
+  })
+}
 
 const EMPTY_LAYOUT: Record<string, unknown> = {}
 const DEFAULT_PLOT_CONFIG: Record<string, unknown> = {
@@ -19,6 +36,7 @@ export interface PlotProps {
   config?: Record<string, unknown>
   className?: string
   onClick?: (event: unknown) => void
+  onGraphDiv?: (div: HTMLElement | null) => void
   revision?: string | number
 }
 
@@ -50,9 +68,16 @@ export default function Plot({
   config,
   className,
   onClick,
+  onGraphDiv,
   revision,
 }: PlotProps) {
   const tokens = useChartTokens()
+
+  useEffect(() => {
+    return () => {
+      onGraphDiv?.(null)
+    }
+  }, [onGraphDiv])
 
   const mergedLayout = useMemo(() => {
     const baseFont =
@@ -66,8 +91,8 @@ export default function Plot({
 
     const nextLayout: Record<string, unknown> = {
       autosize: true,
-      paper_bgcolor: 'transparent',
-      plot_bgcolor: 'transparent',
+      paper_bgcolor: tokens.surface,
+      plot_bgcolor: tokens.surface,
       ...layout,
       font: {
         family: tokens.fontSans,
@@ -115,6 +140,12 @@ export default function Plot({
         useResizeHandler={true}
         className="ml-plot"
         onClick={onClick}
+        onInitialized={(_figure: unknown, graphDiv: HTMLElement) => {
+          onGraphDiv?.(graphDiv)
+        }}
+        onUpdate={(_figure: unknown, graphDiv: HTMLElement) => {
+          onGraphDiv?.(graphDiv)
+        }}
       />
     </div>
   )

@@ -3,10 +3,13 @@ export interface HeatmapCellCoord {
   col: number
 }
 
+export type HeatmapViewMode = 'corr' | 'change'
+
 export interface MatrixLike {
   tickers: string[]
   order?: string[]
   matrix: Record<string, Record<string, number | null>>
+  changes?: Record<string, Record<string, number | null>>
 }
 
 export interface HeatmapColorScale {
@@ -21,14 +24,57 @@ export interface HeatmapLabelSpec {
   margins: { l: number; r: number; t: number; b: number }
 }
 
-export function getOrderedTickers(data: MatrixLike | null | undefined): string[] {
+export function getOrderedTickers(
+  data: MatrixLike | null | undefined,
+  clustered = true
+): string[] {
   if (!data) return []
   const present = new Set(data.tickers)
-  if (Array.isArray(data.order) && data.order.length > 0) {
+  if (clustered && Array.isArray(data.order) && data.order.length > 0) {
     const ordered = data.order.filter((t) => present.has(t) && Boolean(data.matrix[t]))
     if (ordered.length > 0) return ordered
   }
   return data.tickers.filter((t) => Boolean(data.matrix[t]))
+}
+
+export function getHeatmapMatrixValues(
+  data: MatrixLike | null | undefined,
+  mode: HeatmapViewMode
+): Record<string, Record<string, number | null>> {
+  if (!data) return {}
+  if (mode === 'change') {
+    return data.changes ?? {}
+  }
+  return data.matrix ?? {}
+}
+
+export function hasAnyOffDiagonalValue(
+  tickers: string[],
+  values: Record<string, Record<string, number | null>>
+): boolean {
+  for (let i = 0; i < tickers.length; i += 1) {
+    const a = tickers[i]
+    for (let j = i + 1; j < tickers.length; j += 1) {
+      const b = tickers[j]
+      const val = values[a]?.[b]
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+export function formatHeatmapCellText(
+  value: number | null | undefined,
+  mode: HeatmapViewMode
+): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—'
+  if (mode === 'change') {
+    const prefix = value > 0 ? '+' : ''
+    return `${prefix}${value.toFixed(2)}`
+  }
+  return value.toFixed(2)
 }
 
 export function parseHexColor(hex: string): [number, number, number] | null {

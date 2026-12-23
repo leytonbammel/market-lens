@@ -1,13 +1,17 @@
 import React, { useEffect, useState } from 'react'
 import AssetSearch from '../components/AssetSearch.tsx'
+import AssetStatsTable from '../components/AssetStatsTable.tsx'
 import CCFChart from '../components/CCFChart.tsx'
 import CointegrationCard from '../components/CointegrationCard.tsx'
 import CorrelationHeatmap from '../components/CorrelationHeatmap.tsx'
 import DateRangePicker from '../components/DateRangePicker.tsx'
 import EmptyState from '../components/EmptyState.tsx'
+import InsightsCard from '../components/InsightsCard.tsx'
 import PairChart from '../components/PairChart.tsx'
 import PresetsMenu from '../components/PresetsMenu.tsx'
+import RollingPairCard from '../components/RollingPairCard.tsx'
 import TickerChips from '../components/TickerChips.tsx'
+import WatchlistsMenu from '../components/WatchlistsMenu.tsx'
 import WindowSelector from '../components/WindowSelector.tsx'
 import { useIngestion } from '../hooks/useIngestion.ts'
 import { useResolvedTheme } from '../hooks/useTheme.ts'
@@ -68,6 +72,7 @@ export default function Dashboard() {
 
           <div className="header-actions">
             <PresetsMenu />
+            <WatchlistsMenu />
             <button
               type="button"
               className="btn"
@@ -106,9 +111,12 @@ export default function Dashboard() {
           <div className="workspace-grid">
             <div className="heatmap-column">
               <CorrelationHeatmap isAnyLoading={isAnyLoading} />
+              <InsightsCard />
+              <AssetStatsTable />
             </div>
             <div className="pair-column">
               <PairChart />
+              <RollingPairCard />
               <CCFChart />
               <CointegrationCard />
             </div>

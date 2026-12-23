@@ -2,9 +2,12 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   contrastRatio,
+  formatHeatmapCellText,
   getHeatmapCellTextColor,
   getHeatmapLabelSpec,
+  getHeatmapMatrixValues,
   getOrderedTickers,
+  hasAnyOffDiagonalValue,
   interpolateCellRgb,
   moveHeatmapCursor,
   parseHexColor,
@@ -24,13 +27,45 @@ describe('heatmap utilities', () => {
     assert.deepEqual(ordered, ['TLT', 'SPY', 'GLD'])
   })
 
-  it('falls back to tickers when order is empty', () => {
+  it('falls back to tickers when order is empty or clustering is disabled', () => {
     const ordered = getOrderedTickers({
       tickers: ['SPY', 'GLD'],
       order: [],
       matrix: { SPY: {}, GLD: {} },
     })
     assert.deepEqual(ordered, ['SPY', 'GLD'])
+
+    const unclustered = getOrderedTickers(
+      {
+        tickers: ['SPY', 'GLD', 'TLT'],
+        order: ['TLT', 'SPY', 'GLD'],
+        matrix: { SPY: {}, GLD: {}, TLT: {} },
+      },
+      false
+    )
+    assert.deepEqual(unclustered, ['SPY', 'GLD', 'TLT'])
+  })
+
+  it('selects correlation vs change matrix values and formats cells cleanly', () => {
+    const sample = {
+      tickers: ['SPY', 'GLD'],
+      matrix: { SPY: { SPY: 1, GLD: 0.42 }, GLD: { SPY: 0.42, GLD: 1 } },
+      changes: { SPY: { SPY: 0, GLD: -0.18 }, GLD: { SPY: -0.18, GLD: 0 } },
+    }
+    assert.equal(getHeatmapMatrixValues(sample, 'corr').SPY.GLD, 0.42)
+    assert.equal(getHeatmapMatrixValues(sample, 'change').SPY.GLD, -0.18)
+    assert.equal(hasAnyOffDiagonalValue(['SPY', 'GLD'], sample.changes), true)
+    assert.equal(
+      hasAnyOffDiagonalValue(['SPY', 'GLD'], {
+        SPY: { SPY: 0, GLD: null },
+        GLD: { SPY: null, GLD: 0 },
+      }),
+      false
+    )
+    assert.equal(formatHeatmapCellText(0.42, 'corr'), '0.42')
+    assert.equal(formatHeatmapCellText(0.18, 'change'), '+0.18')
+    assert.equal(formatHeatmapCellText(-0.18, 'change'), '-0.18')
+    assert.equal(formatHeatmapCellText(null, 'change'), '—')
   })
 
   it('picks readable cell text from interpolated luminance across dark and light scales', () => {

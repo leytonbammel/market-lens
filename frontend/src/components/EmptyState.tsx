@@ -1,10 +1,13 @@
 import React from 'react'
+import { useWatchlistsStore } from '../hooks/useWatchlists.ts'
 import { useMarketStore } from '../store/useMarketStore.ts'
 import { THEMED_PRESETS } from '../utils/presets.ts'
+import { watchlistToPresetAssets } from '../utils/watchlists.ts'
 
 export default function EmptyState() {
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
   const replaceTickers = useMarketStore((s) => s.replaceTickers)
+  const watchlists = useWatchlistsStore((s) => s.watchlists)
 
   const hasOne = selectedTickers.length === 1
 
@@ -42,6 +45,31 @@ export default function EmptyState() {
           </button>
         ))}
       </div>
+
+      {watchlists.length > 0 ? (
+        <div className="onboarding-section">
+          <h2 className="onboarding-section-title">Saved watchlists</h2>
+          <div className="preset-grid" aria-label="Saved watchlists">
+            {watchlists.map((wl) => (
+              <button
+                key={wl.id}
+                type="button"
+                className="preset-card"
+                onClick={() => replaceTickers(watchlistToPresetAssets(wl))}
+              >
+                <span className="preset-card-title">{wl.name}</span>
+                <div className="preset-card-tickers">
+                  {wl.tickers.map((ticker) => (
+                    <span key={ticker} className="preset-pill">
+                      {ticker}
+                    </span>
+                  ))}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
     </section>
   )
 }

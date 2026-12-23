@@ -1,16 +1,29 @@
-import React from 'react'
+import React, { useMemo } from 'react'
 import { useCointegration } from '../api/marketApi.ts'
+import { useChartTokens } from '../hooks/useTheme.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
+import { shouldHideWeekends } from '../utils/pairChart.ts'
 import Card from './Card.tsx'
+import Plot from './Plot.tsx'
 
 function formatMetric(value: number | null | undefined, digits: number, suffix = ''): string {
   if (value === null || value === undefined || Number.isNaN(value)) return '—'
   return `${value.toFixed(digits)}${suffix}`
 }
 
+function latestFinite(values: (number | null)[] | undefined): number | null {
+  if (!values) return null
+  for (let i = values.length - 1; i >= 0; i -= 1) {
+    const v = values[i]
+    if (typeof v === 'number' && Number.isFinite(v)) return v
+  }
+  return null
+}
+
 export default function CointegrationCard() {
   const focusPair = useMarketStore((s) => s.focusPair)
   const dateRange = useResolvedDateRange()
+  const tokens = useChartTokens()
 
   const { data, isLoading, isError, error, refetch } = useCointegration(
     focusPair?.a ?? null,
@@ -18,6 +31,83 @@ export default function CointegrationCard() {
     dateRange.start,
     dateRange.end
   )
+
+  const latestZ = useMemo(() => latestFinite(data?.spread?.z), [data?.spread?.z])
+  const hasSpread = Boolean(data?.spread && data.spread.dates.length > 0)
+
+  const { spreadPlotData, spreadPlotLayout } = useMemo(() => {
+    if (!focusPair || !data?.spread || data.spread.dates.length === 0) {
+      return { spreadPlotData: [], spreadPlotLayout: {} }
+    }
+
+    const dates = data.spread.dates
+    const zValues = data.spread.z
+    const hideWeekends = shouldHideWeekends(dates)
+
+    const xaxis: Record<string, unknown> = {
+      type: 'date',
+      showgrid: true,
+      zeroline: false,
+    }
+    if (hideWeekends) {
+      xaxis.rangebreaks = [{ bounds: ['sat', 'mon'] }]
+    }
+
+    const finiteVals = zValues.filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+    const maxAbs = finiteVals.reduce((acc, v) => Math.max(acc, Math.abs(v)), 2.2)
+    const yLimit = Math.max(2.6, Math.ceil((maxAbs + 0.3) * 2) / 2)
+
+    return {
+      spreadPlotData: [
+        {
+          x: dates,
+          y: zValues,
+          name: 'Spread z-score',
+          type: 'scatter',
+          mode: 'lines',
+          line: { color: tokens.series[0], width: 2 },
+          connectgaps: false,
+          showlegend: false,
+          hovertemplate: 'z = %{y:.2f}σ<extra></extra>',
+        },
+      ],
+      spreadPlotLayout: {
+        margin: { l: 48, r: 16, t: 10, b: 32 },
+        xaxis,
+        yaxis: {
+          range: [-yLimit, yLimit],
+          title: {
+            text: 'z (σ)',
+            font: { size: 11, color: tokens.textMuted },
+          },
+          showgrid: true,
+          zeroline: true,
+          zerolinewidth: 1,
+        },
+        shapes: [
+          {
+            type: 'line',
+            xref: 'paper',
+            x0: 0,
+            x1: 1,
+            y0: 2,
+            y1: 2,
+            line: { color: tokens.axis, width: 1.5, dash: 'dash' },
+          },
+          {
+            type: 'line',
+            xref: 'paper',
+            x0: 0,
+            x1: 1,
+            y0: -2,
+            y1: -2,
+            line: { color: tokens.axis, width: 1.5, dash: 'dash' },
+          },
+        ],
+        hovermode: 'x unified',
+      },
+    }
+  }, [focusPair, data, tokens])
 
   let status: 'ready' | 'loading' | 'empty' | 'error' = 'ready'
   if (!focusPair) {
@@ -91,6 +181,31 @@ export default function CointegrationCard() {
 
           {data.interpretation ? (
             <p className="interpretation-text">{data.interpretation}</p>
+          ) : null}
+
+          {hasSpread ? (
+            <div className="subchart-block">
+              <div className="subchart-header">
+                <span className="subchart-title">
+                  Spread Z-Score (descriptive)
+                </span>
+                <span className="subchart-meta mono">
+                  {latestZ !== null
+                    ? `Latest: ${latestZ > 0 ? '+' : ''}${latestZ.toFixed(2)}σ · dashed ±2σ`
+                    : 'Dashed lines at ±2σ'}
+                </span>
+              </div>
+              <Plot
+                data={spreadPlotData}
+                layout={spreadPlotLayout}
+                className="ml-plot-wrap--spread"
+                revision={`spread-${focusPair?.a ?? ''}-${focusPair?.b ?? ''}-${data.spread.dates.length}`}
+              />
+              <p className="descriptive-note">
+                In-sample standardized residual (A − (intercept + hedge × B)). Historical
+                statistical measure only, not a trading signal.
+              </p>
+            </div>
           ) : null}
         </>
       ) : null}
