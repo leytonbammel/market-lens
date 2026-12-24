@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react'
+import React, { useMemo, useState } from 'react'
 import type { BacktestSettings, BacktestSuccessResponse } from '../../api/backtestApi.ts'
 import { getSignedTone } from '../../utils/assetStats.ts'
 import { describeBlocks } from '../../utils/backtest/blocks.ts'
@@ -59,6 +59,10 @@ export default function BacktestResults({
   isStale,
   isRunning,
 }: BacktestResultsProps) {
+  const [expandedHints, setExpandedHints] = useState<Record<string, boolean>>({})
+  const toggleHint = (id: string) =>
+    setExpandedHints((prev) => ({ ...prev, [id]: !prev[id] }))
+
   const verdict = useMemo(() => buildBacktestVerdict(result), [result])
   const hold = useMemo(
     () => result.comparisons.find((c) => c.id === 'hold')?.metrics ?? null,
@@ -174,13 +178,20 @@ export default function BacktestResults({
         ))}
       </nav>
 
-      {/* Print-only header with strategy description/script and assumptions */}
+      {/* Print-only header with strategy description/script, parameters, base currency, benchmark, and assumptions */}
       <div className="bt-print-header">
         <h1 className="bt-print-title">{strategyName || 'Backtest Report'}</h1>
         <p className="bt-print-meta mono">
-          {result.start} to {result.end} · Assets: {result.tickers.join(', ')}
+          {result.start} to {result.end} · Assets: {result.tickers.join(', ')} · Base currency:{' '}
+          {baseCurrency ?? 'Asset native'} · Benchmark: {benchmark ?? 'None'}
           {settings ? ` · ${formatAssumptionsSummary(settings, benchmark)}` : ''}
         </p>
+        {result.params.length > 0 ? (
+          <p className="bt-print-meta mono">
+            Parameters:{' '}
+            {result.params.map((p) => `${p.name} = ${p.value}`).join(' · ')}
+          </p>
+        ) : null}
         {strategy?.kind === 'blocks' && strategy.blocks ? (
           <p className="bt-print-words">{describeBlocks(strategy.blocks)}</p>
         ) : null}
@@ -263,18 +274,33 @@ export default function BacktestResults({
           <p className="bt-verdict">{verdict}</p>
 
           <div className="bt-metric-grid" role="list" aria-label="Backtest key metrics">
-            {tiles.map((tile) => (
-              <div key={tile.id} className="bt-metric-tile" role="listitem">
-                <div className="bt-metric-label">{tile.label}</div>
-                <div
-                  className={`bt-metric-value mono${tile.tone ? ` tone-${tile.tone}` : ''}`}
-                >
-                  {tile.value}
+            {tiles.map((tile) => {
+              const hintOpen = Boolean(expandedHints[tile.id])
+              return (
+                <div key={tile.id} className="bt-metric-tile" role="listitem" title={tile.hint}>
+                  <div className="bt-metric-label-row">
+                    <span className="bt-metric-label">{tile.label}</span>
+                    <button
+                      type="button"
+                      className="bt-hint-toggle"
+                      aria-label={`Explain ${tile.label}`}
+                      aria-expanded={hintOpen}
+                      title={tile.hint}
+                      onClick={() => toggleHint(tile.id)}
+                    >
+                      i
+                    </button>
+                  </div>
+                  <div
+                    className={`bt-metric-value mono${tile.tone ? ` tone-${tile.tone}` : ''}`}
+                  >
+                    {tile.value}
+                  </div>
+                  <div className="bt-metric-hold mono">{tile.holdText}</div>
+                  <div className={`bt-metric-hint${hintOpen ? ' is-open' : ''}`}>{tile.hint}</div>
                 </div>
-                <div className="bt-metric-hold mono">{tile.holdText}</div>
-                <div className="bt-metric-hint">{tile.hint}</div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         </Card>
       </div>

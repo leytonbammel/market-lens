@@ -536,23 +536,26 @@ export const BACKTEST_REFERENCE: readonly FunctionRefItem[] = [
     name: 'stop_loss',
     group: 'Statements',
     signature: 'stop_loss(x)',
-    summary: 'Exit a position at close if it falls by fraction x from entry (e.g. 0.10 = 10%).',
-    example: 'stop_loss(0.10)',
+    summary:
+      'Exit at close if a position falls by fraction x from entry (number or series, e.g. volatility-scaled).',
+    example: 'stop_loss(3 * stdev(returns(close), 20))',
     insertText: 'stop_loss(0.10)',
   },
   {
     name: 'trailing_stop',
     group: 'Statements',
     signature: 'trailing_stop(x)',
-    summary: 'Exit at close if price drops by fraction x from its peak since entry.',
-    example: 'trailing_stop(0.12)',
+    summary:
+      'Exit at close if price drops by fraction x from its peak since entry (number or series).',
+    example: 'trailing_stop(3 * stdev(returns(close), 20))',
     insertText: 'trailing_stop(0.12)',
   },
   {
     name: 'take_profit',
     group: 'Statements',
     signature: 'take_profit(x)',
-    summary: 'Exit at close if a position gains fraction x from entry.',
+    summary:
+      'Exit at close if a position gains fraction x from entry (number or series).',
     example: 'take_profit(0.20)',
     insertText: 'take_profit(0.20)',
   },

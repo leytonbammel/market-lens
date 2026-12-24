@@ -63,11 +63,15 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
   const savedScriptUndo = useBacktestStore((s) => s.savedScriptUndo)
   const blockHistory = useBacktestStore((s) => s.blockHistory)
   const blockParamBaseline = useBacktestStore((s) => s.blockParamBaseline)
+  const dirty = useBacktestStore((s) => s.dirty)
+  const replacedDraftUndo = useBacktestStore((s) => s.replacedDraftUndo)
   const pendingSharedStrategy = useBacktestStore((s) => s.pendingSharedStrategy)
   const sharedStrategyError = useBacktestStore((s) => s.sharedStrategyError)
   const loadDraft = useBacktestStore((s) => s.loadDraft)
+  const markSavedIdentity = useBacktestStore((s) => s.markSavedIdentity)
+  const restoreReplacedDraft = useBacktestStore((s) => s.restoreReplacedDraft)
+  const clearReplacedDraftUndo = useBacktestStore((s) => s.clearReplacedDraftUndo)
   const clearPendingSharedStrategy = useBacktestStore((s) => s.clearPendingSharedStrategy)
-  const setStrategy = useBacktestStore((s) => s.setStrategy)
   const setScript = useBacktestStore((s) => s.setScript)
   const setBlocks = useBacktestStore((s) => s.setBlocks)
   const undoBlocks = useBacktestStore((s) => s.undoBlocks)
@@ -91,6 +95,8 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
   const runError = useBacktestRunStore((s) => s.error)
   const isRunning = useBacktestRunStore((s) => s.isRunning)
   const queued = useBacktestRunStore((s) => s.queued)
+  const lastRunId = useBacktestRunStore((s) => s.lastRunId)
+  const lastExecutedRequest = useBacktestRunStore((s) => s.lastExecutedRequest)
   const lastFingerprint = useBacktestRunStore((s) => s.lastFingerprint)
   const lastDataFingerprint = useBacktestRunStore((s) => s.lastDataFingerprint)
   const snapshot = useBacktestRunStore((s) => s.snapshot)
@@ -534,9 +540,27 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
               strategy={strategy}
               settings={settings}
               benchmark={benchmark}
+              isDirty={dirty}
               onLoadDraft={loadDraft}
-              onStrategyIdChanged={(id, name) => setStrategy({ ...strategy, id, name })}
+              onStrategyIdChanged={markSavedIdentity}
             />
+
+            {replacedDraftUndo ? (
+              <div className="bt-undo-toast bt-draft-undo-toast" role="status">
+                <span>{replacedDraftUndo.label}.</span>
+                <button type="button" className="btn btn-sm" onClick={restoreReplacedDraft}>
+                  Undo
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  aria-label="Dismiss undo notice"
+                  onClick={clearReplacedDraftUndo}
+                >
+                  ×
+                </button>
+              </div>
+            ) : null}
 
             <StrategyEditor
               strategyId={strategy.id}
@@ -632,8 +656,8 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
             />
             <HoldUpSection
               result={runData}
-              request={currentRequest}
-              fingerprint={lastFingerprint ?? currentFingerprint}
+              executedRequest={lastExecutedRequest ?? currentRequest}
+              runId={lastRunId ?? lastFingerprint ?? currentFingerprint}
               strategyName={snapshot?.strategyName ?? strategy.name}
               onUseParams={handleUseSweepParams}
             />
@@ -645,7 +669,12 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
               onRemove={removeRun}
               onRestore={(item) => {
                 if (item.strategy) {
-                  loadDraft(item.strategy, item.settings, item.benchmark)
+                  loadDraft(
+                    item.strategy,
+                    item.settings,
+                    item.benchmark,
+                    `Restored "${item.name}"`
+                  )
                 }
               }}
             />

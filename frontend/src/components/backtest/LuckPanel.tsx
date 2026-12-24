@@ -104,10 +104,10 @@ export default function LuckPanel({ result }: LuckPanelProps) {
   return (
     <div className="bt-holdup-panel">
       <div className="bt-holdup-section-block">
-        <h4 className="bt-stress-group-title">Luck of the order</h4>
+        <h4 className="bt-stress-group-title">Range of outcomes</h4>
         <p className="bt-holdup-explain">
-          Re-shuffles blocks of the strategy&apos;s own daily returns into synthetic paths to show
-          how wide the range of outcomes could be from return order alone.
+          Draws blocks of about a month at random with repeats to build other histories made of the
+          same months, showing how wide outcomes could be from return order alone.
         </p>
 
         {!resampled ? (

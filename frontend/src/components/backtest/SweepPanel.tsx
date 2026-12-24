@@ -23,6 +23,7 @@ import Plot from '../Plot.tsx'
 export interface SweepPanelProps {
   params: readonly CheckParam[]
   currentParams: Readonly<Record<string, number>>
+  selectedAssetCount: number
   sweep: SweepResponse | null
   isLoading: boolean
   error: Error | null
@@ -37,6 +38,7 @@ function formatValuesList(values: readonly number[]): string {
 export default function SweepPanel({
   params,
   currentParams,
+  selectedAssetCount,
   sweep,
   isLoading,
   error,
@@ -65,19 +67,25 @@ export default function SweepPanel({
     }
     const nextA = params.some((p) => p.name === paramA) ? paramA : params[0].name
     const nextB =
-      paramB && paramB !== nextA && params.some((p) => p.name === paramB)
-        ? paramB
-        : params.length >= 2 && !paramA
-          ? params[1].name
-          : ''
+      params.length >= 2
+        ? paramB && paramB !== nextA && params.some((p) => p.name === paramB)
+          ? paramB
+          : params.find((p) => p.name !== nextA)?.name ?? ''
+        : ''
     setParamA(nextA)
     setParamB(nextB)
     const specA = params.find((p) => p.name === nextA)
     const specB = params.find((p) => p.name === nextB)
-    setTextA(specA ? formatValuesList(suggestSweepValues(specA, nextB ? 8 : 10)) : '')
-    setTextB(specB ? formatValuesList(suggestSweepValues(specB, 8)) : '')
+    setTextA(
+      specA
+        ? formatValuesList(suggestSweepValues(specA, nextB ? 8 : 9, selectedAssetCount))
+        : ''
+    )
+    setTextB(
+      specB ? formatValuesList(suggestSweepValues(specB, 8, selectedAssetCount)) : ''
+    )
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paramNamesKey])
+  }, [paramNamesKey, selectedAssetCount])
 
   const specA = params.find((p) => p.name === paramA) ?? null
   const specB = params.find((p) => p.name === paramB) ?? null
@@ -109,7 +117,9 @@ export default function SweepPanel({
       setTextB('')
     }
     if (nextSpecA) {
-      setTextA(formatValuesList(suggestSweepValues(nextSpecA, nextB ? 8 : 10)))
+      setTextA(
+        formatValuesList(suggestSweepValues(nextSpecA, nextB ? 8 : 9, selectedAssetCount))
+      )
     }
   }
 
@@ -117,9 +127,9 @@ export default function SweepPanel({
     setParamB(name)
     const nextSpecB = params.find((p) => p.name === name)
     if (nextSpecB) {
-      setTextB(formatValuesList(suggestSweepValues(nextSpecB, 8)))
+      setTextB(formatValuesList(suggestSweepValues(nextSpecB, 8, selectedAssetCount)))
       if (specA && valuesA.length > 10) {
-        setTextA(formatValuesList(suggestSweepValues(specA, 8)))
+        setTextA(formatValuesList(suggestSweepValues(specA, 8, selectedAssetCount)))
       }
     } else {
       setTextB('')
@@ -233,10 +243,12 @@ export default function SweepPanel({
       }
     }
 
-    // 2D heatmap
+    // 2D heatmap — explicit category axes so cells are evenly spaced and markers align
     const [pX, pY] = gridKeys
     const xs = validSweep.grid[pX]
     const ys = validSweep.grid[pY]
+    const xCats = xs.map(String)
+    const yCats = ys.map(String)
     const lookup = new Map<string, SweepCell>()
     for (const c of validSweep.cells) {
       lookup.set(`${c.params[pX]}|${c.params[pY]}`, c)
@@ -268,21 +280,18 @@ export default function SweepPanel({
         : allNums.length > 0
           ? allNums.reduce((a, b) => a + b, 0) / allNums.length
           : 0
-    const maxDist = Math.max(
-      0.01,
-      ...allNums.map((v) => Math.abs(v - mid))
-    )
+    const maxDist = Math.max(0.01, ...allNums.map((v) => Math.abs(v - mid)))
 
+    const showCellText = xs.length <= 10 && ys.length <= 10
     const neutral = tokens.theme === 'dark' ? '#383838' : '#efefef'
     const traces: Record<string, unknown>[] = [
       {
         type: 'heatmap',
-        x: xs.map(String),
-        y: ys.map(String),
+        x: xCats,
+        y: yCats,
         z,
         text,
-        texttemplate: '%{text}',
-        textfont: { size: 11 },
+        ...(showCellText ? { texttemplate: '%{text}', textfont: { size: 10 } } : {}),
         zmin: mid - maxDist,
         zmax: mid + maxDist,
         zmid: mid,
@@ -305,11 +314,13 @@ export default function SweepPanel({
       annotations.push({
         x: String(currentCell.params[pX]),
         y: String(currentCell.params[pY]),
+        xref: 'x',
+        yref: 'y',
         text: '●',
         showarrow: false,
         xanchor: 'left',
         yanchor: 'top',
-        xshift: -14,
+        xshift: -12,
         yshift: 10,
         font: { size: 11, color: tokens.statusWarning },
       })
@@ -318,11 +329,13 @@ export default function SweepPanel({
       annotations.push({
         x: String(bestCell.params[pX]),
         y: String(bestCell.params[pY]),
+        xref: 'x',
+        yref: 'y',
         text: '★',
         showarrow: false,
         xanchor: 'right',
         yanchor: 'top',
-        xshift: 14,
+        xshift: 12,
         yshift: 10,
         font: { size: 11, color: tokens.statusGood },
       })
@@ -332,8 +345,18 @@ export default function SweepPanel({
       traces,
       layout: {
         margin: { l: 64, r: 54, t: 18, b: 48 },
-        xaxis: { title: { text: pX, font: { size: 11, color: tokens.textMuted } }, type: 'category' },
-        yaxis: { title: { text: pY, font: { size: 11, color: tokens.textMuted } }, type: 'category' },
+        xaxis: {
+          title: { text: pX, font: { size: 11, color: tokens.textMuted } },
+          type: 'category',
+          categoryorder: 'array',
+          categoryarray: xCats,
+        },
+        yaxis: {
+          title: { text: pY, font: { size: 11, color: tokens.textMuted } },
+          type: 'category',
+          categoryorder: 'array',
+          categoryarray: yCats,
+        },
         annotations,
       },
     }

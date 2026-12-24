@@ -7,22 +7,26 @@ import {
   type BacktestSettings,
   type TradeSummary,
 } from '../api/backtestApi.ts'
-import { buildRequestFingerprint } from '../utils/backtest/results.ts'
+import { buildRequestFingerprint, formatBacktestMoney } from '../utils/backtest/results.ts'
 import type { Strategy } from '../utils/backtest/storage.ts'
 
 export const MAX_RUN_HISTORY = 12
 
 export interface BacktestRunSnapshot {
+  runId: string
   strategyName: string
   baseCurrency: string | null
   settings: BacktestSettings
   strategy?: Strategy
   benchmark?: string | null
+  params: Record<string, number>
 }
 
 export interface BacktestRunHistoryItem {
   id: string
   name: string
+  baseName: string
+  diffFromPrevious: string | null
   ranAt: string
   params: Record<string, number>
   settings: BacktestSettings
@@ -44,6 +48,8 @@ export interface BacktestRunStoreState {
   error: Error | null
   isRunning: boolean
   queued: boolean
+  lastRunId: string | null
+  lastExecutedRequest: BacktestRequest | null
   lastFingerprint: string | null
   lastDataFingerprint: string | null
   snapshot: BacktestRunSnapshot | null
@@ -52,7 +58,7 @@ export interface BacktestRunStoreState {
   pendingRunTrigger: number
   run: (
     request: BacktestRequest,
-    snapshot: BacktestRunSnapshot,
+    snapshot: Omit<BacktestRunSnapshot, 'runId' | 'params'>,
     dataFingerprint: string
   ) => Promise<BacktestResponse | null>
   cancel: () => void
@@ -68,31 +74,100 @@ export interface BacktestRunStoreState {
 let activeController: AbortController | null = null
 let activeRunId = 0
 
-function appendRunHistory(
+/**
+ * Append a new run at index 0. Never drops the newest run (index 0):
+ * evicts the oldest unpinned run first, or the oldest run if all older runs are pinned.
+ */
+export function appendRunHistory(
   existing: readonly BacktestRunHistoryItem[],
   item: BacktestRunHistoryItem
 ): BacktestRunHistoryItem[] {
   const next = [item, ...existing]
   if (next.length <= MAX_RUN_HISTORY) return next
-  // Drop oldest unpinned run first; if all pinned, drop oldest
-  for (let i = next.length - 1; i >= 0; i -= 1) {
+  for (let i = next.length - 1; i >= 1; i -= 1) {
     if (!next[i].pinned) {
       next.splice(i, 1)
       return next
     }
   }
-  return next.slice(0, MAX_RUN_HISTORY)
+  next.pop()
+  return next
 }
 
-/**
- * Module-scoped (non-persisted) run state so switching away from Backtest
- * and coming back preserves the last result, snapshot, run history, and in-flight status.
- */
+/** Number runs sharing the same base name ("Dual momentum #2", "#3", ...). */
+export function numberRunName(
+  rawBaseName: string,
+  existing: readonly BacktestRunHistoryItem[]
+): { name: string; baseName: string } {
+  const baseName = rawBaseName.trim() || 'Strategy'
+  const lower = baseName.toLowerCase()
+  const count = existing.filter((h) => h.baseName.toLowerCase() === lower).length
+  if (count === 0) return { name: baseName, baseName }
+  let n = count + 1
+  const used = new Set(existing.map((h) => h.name.toLowerCase()))
+  while (used.has(`${baseName} #${n}`.toLowerCase())) {
+    n += 1
+  }
+  return { name: `${baseName} #${n}`, baseName }
+}
+
+/** Describe what changed from the previous run in a compact one-line diff. */
+export function describeRunDiff(
+  prev: BacktestRunHistoryItem | undefined,
+  nextParams: Readonly<Record<string, number>>,
+  nextSettings: BacktestSettings,
+  nextTickers: readonly string[],
+  nextStart: string,
+  nextEnd: string,
+  nextBaseName: string
+): string | null {
+  if (!prev) return null
+  const diffs: string[] = []
+
+  if (prev.baseName !== nextBaseName) {
+    diffs.push(`Strategy → ${nextBaseName}`)
+  }
+
+  const allParamKeys = Array.from(
+    new Set([...Object.keys(prev.params), ...Object.keys(nextParams)])
+  )
+  for (const key of allParamKeys) {
+    const a = prev.params[key]
+    const b = nextParams[key]
+    if (a !== b && b !== undefined) {
+      diffs.push(a !== undefined ? `${key} ${a} → ${b}` : `${key} = ${b}`)
+    }
+  }
+
+  if (prev.settings.deposit !== nextSettings.deposit) {
+    diffs.push(
+      `Deposit ${formatBacktestMoney(prev.settings.deposit)} → ${formatBacktestMoney(nextSettings.deposit)}`
+    )
+  }
+  if (prev.settings.fee !== nextSettings.fee) {
+    diffs.push(`Fee ${(prev.settings.fee * 100).toFixed(2)}% → ${(nextSettings.fee * 100).toFixed(2)}%`)
+  }
+  if (prev.settings.allow_short !== nextSettings.allow_short) {
+    diffs.push(nextSettings.allow_short ? 'Shorts on' : 'Shorts off')
+  }
+  if (prev.tickers.join(',') !== nextTickers.join(',')) {
+    diffs.push(`Assets → ${nextTickers.join(', ')}`)
+  }
+  if (prev.start !== nextStart || prev.end !== nextEnd) {
+    diffs.push(`Range → ${nextStart}–${nextEnd}`)
+  }
+
+  if (diffs.length === 0) return null
+  return diffs.slice(0, 3).join(' · ')
+}
+
 export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
   data: null,
   error: null,
   isRunning: false,
   queued: false,
+  lastRunId: null,
+  lastExecutedRequest: null,
   lastFingerprint: null,
   lastDataFingerprint: null,
   snapshot: null,
@@ -149,6 +224,8 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
       error: null,
       isRunning: false,
       queued: false,
+      lastRunId: null,
+      lastExecutedRequest: null,
       lastFingerprint: null,
       lastDataFingerprint: null,
       snapshot: null,
@@ -173,13 +250,41 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
       set((state) => {
         const nextTotal =
           response.reason === null ? state.totalRunCount + 1 : state.totalRunCount
+        const runId = `run-${Date.now().toString(36)}-${nextTotal}`
         let nextHistory = state.history
+        const executedRequest: BacktestRequest = {
+          ...request,
+          params: { ...request.params },
+          tickers: [...request.tickers],
+          settings: { ...request.settings },
+        }
+
         if (response.reason === null) {
+          const { name, baseName } = numberRunName(
+            snapshot.strategyName || `Run #${nextTotal}`,
+            state.history
+          )
+          const effectiveParams: Record<string, number> = {}
+          for (const p of response.params) effectiveParams[p.name] = p.value
+          Object.assign(effectiveParams, request.params)
+
+          const diffFromPrevious = describeRunDiff(
+            state.history[0],
+            effectiveParams,
+            request.settings,
+            response.tickers,
+            response.start,
+            response.end,
+            baseName
+          )
+
           const histItem: BacktestRunHistoryItem = {
-            id: `run-${Date.now().toString(36)}-${nextTotal}`,
-            name: snapshot.strategyName.trim() || `Run #${nextTotal}`,
+            id: runId,
+            name,
+            baseName,
+            diffFromPrevious,
             ranAt: new Date().toISOString(),
-            params: { ...request.params },
+            params: effectiveParams,
             settings: { ...request.settings },
             benchmark: request.benchmark,
             baseCurrency: snapshot.baseCurrency,
@@ -197,17 +302,22 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
           }
           nextHistory = appendRunHistory(state.history, histItem)
         }
+
         return {
           data: response,
           isRunning: false,
+          lastRunId: response.reason === null ? runId : state.lastRunId,
+          lastExecutedRequest: response.reason === null ? executedRequest : state.lastExecutedRequest,
           lastFingerprint: fingerprint,
           lastDataFingerprint: dataFingerprint,
           snapshot: {
+            runId,
             strategyName: snapshot.strategyName,
             baseCurrency: snapshot.baseCurrency,
             settings: { ...snapshot.settings },
             strategy: snapshot.strategy,
             benchmark: snapshot.benchmark,
+            params: { ...request.params },
           },
           history: nextHistory,
           totalRunCount: nextTotal,

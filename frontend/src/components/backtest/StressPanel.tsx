@@ -18,6 +18,7 @@ export interface StressPanelProps {
 const GROUP_TITLES: Record<string, string> = {
   costs: 'Trading costs',
   delay: 'Execution delay',
+  schedule: 'Rebalancing day',
   period: 'Sub-periods',
   assets: 'Leave one asset out',
 }

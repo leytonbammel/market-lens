@@ -43,12 +43,22 @@ export interface BlockHistoryEntry {
 const MAX_BLOCK_HISTORY = 50
 const SLIDER_COALESCE_MS = 800
 
+export interface ReplacedDraftUndo {
+  label: string
+  strategy: Strategy
+  settings: BacktestSettings
+  benchmark: string | null
+  dirty: boolean
+}
+
 export interface BacktestState {
   strategy: Strategy
   settings: BacktestSettings
   benchmark: string | null
   autoUpdate: boolean | null
   needs: BacktestNeeds
+  dirty: boolean
+  replacedDraftUndo: ReplacedDraftUndo | null
   detachedBlocksUndo: BlockStrategy | null
   savedScriptUndo: string | null
   blockHistory: Record<string, BlockHistoryEntry>
@@ -57,11 +67,15 @@ export interface BacktestState {
   pendingSharedStrategy: SharedStrategyPayload | null
   sharedStrategyError: string | null
   setStrategy: (strategy: Strategy) => void
+  markSavedIdentity: (id: string, name: string) => void
   loadDraft: (
     strategy: Strategy,
     settings: BacktestSettings,
-    benchmark: string | null
+    benchmark: string | null,
+    undoLabel?: string
   ) => void
+  restoreReplacedDraft: () => void
+  clearReplacedDraftUndo: () => void
   setPendingSharedStrategy: (payload: SharedStrategyPayload | null, error?: string | null) => void
   clearPendingSharedStrategy: () => void
   setScript: (script: string) => void
@@ -75,7 +89,11 @@ export interface BacktestState {
   setStrategyName: (name: string) => void
   setParam: (name: string, value: number) => void
   resetParams: () => void
-  applyTemplate: (template: BacktestTemplate, selectedTickers?: readonly string[]) => void
+  applyTemplate: (
+    template: BacktestTemplate,
+    selectedTickers?: readonly string[],
+    undoLabel?: string
+  ) => void
   updateSettings: (patch: Partial<BacktestSettings>) => void
   resetSettings: () => void
   setBenchmark: (ticker: string | null) => void
@@ -112,6 +130,8 @@ export const useBacktestStore = create<BacktestState>()(
       benchmark: DEFAULT_BACKTEST_BENCHMARK,
       autoUpdate: null,
       needs: EMPTY_NEEDS,
+      dirty: false,
+      replacedDraftUndo: null,
       detachedBlocksUndo: null,
       savedScriptUndo: null,
       blockHistory: {},
@@ -131,14 +151,40 @@ export const useBacktestStore = create<BacktestState>()(
       setStrategy: (strategy) =>
         set({
           strategy,
+          dirty: true,
           detachedBlocksUndo: null,
           savedScriptUndo: null,
           blockParamBaseline: strategy.blocks ? extractBlockParamValues(strategy.blocks) : {},
           lastSliderEdit: null,
         }),
 
-      loadDraft: (strategy, settings, benchmark) =>
-        set({
+      markSavedIdentity: (id, name) =>
+        set((state) => ({
+          dirty: false,
+          strategy: {
+            ...state.strategy,
+            id,
+            name: name.slice(0, MAX_STRATEGY_NAME_LENGTH),
+          },
+        })),
+
+      loadDraft: (strategy, settings, benchmark, undoLabel) =>
+        set((state) => ({
+          replacedDraftUndo:
+            undoLabel && state.dirty
+              ? {
+                  label: undoLabel,
+                  strategy: {
+                    ...state.strategy,
+                    blocks: state.strategy.blocks ? cloneBlocks(state.strategy.blocks) : null,
+                    params: { ...state.strategy.params },
+                  },
+                  settings: { ...state.settings },
+                  benchmark: state.benchmark,
+                  dirty: state.dirty,
+                }
+              : null,
+          dirty: false,
           strategy: {
             ...strategy,
             blocks: strategy.blocks ? cloneBlocks(strategy.blocks) : null,
@@ -150,10 +196,36 @@ export const useBacktestStore = create<BacktestState>()(
           savedScriptUndo: null,
           blockParamBaseline: strategy.blocks ? extractBlockParamValues(strategy.blocks) : {},
           lastSliderEdit: null,
+        })),
+
+      restoreReplacedDraft: () =>
+        set((state) => {
+          const prev = state.replacedDraftUndo
+          if (!prev) return state
+          return {
+            replacedDraftUndo: null,
+            dirty: prev.dirty,
+            strategy: {
+              ...prev.strategy,
+              blocks: prev.strategy.blocks ? cloneBlocks(prev.strategy.blocks) : null,
+              params: { ...prev.strategy.params },
+            },
+            settings: { ...prev.settings },
+            benchmark: prev.benchmark,
+            detachedBlocksUndo: null,
+            savedScriptUndo: null,
+            blockParamBaseline: prev.strategy.blocks
+              ? extractBlockParamValues(prev.strategy.blocks)
+              : {},
+            lastSliderEdit: null,
+          }
         }),
+
+      clearReplacedDraftUndo: () => set({ replacedDraftUndo: null }),
 
       setScript: (script) =>
         set((state) => ({
+          dirty: true,
           strategy: {
             ...state.strategy,
             kind: 'script',
@@ -173,6 +245,7 @@ export const useBacktestStore = create<BacktestState>()(
               ? [...prevHist.past.slice(-(MAX_BLOCK_HISTORY - 1)), cloneBlocks(prevBlocks)]
               : prevHist.past
           return {
+            dirty: true,
             strategy: {
               ...state.strategy,
               kind: 'blocks',
@@ -320,6 +393,7 @@ export const useBacktestStore = create<BacktestState>()(
 
       setStrategyName: (name) =>
         set((state) => ({
+          dirty: true,
           strategy: {
             ...state.strategy,
             name: name.slice(0, MAX_STRATEGY_NAME_LENGTH),
@@ -349,6 +423,7 @@ export const useBacktestStore = create<BacktestState>()(
                   ]
               const nextBlocks = applyBlockParamValue(state.strategy.blocks, target, value)
               return {
+                dirty: true,
                 strategy: {
                   ...state.strategy,
                   blocks: nextBlocks,
@@ -367,6 +442,7 @@ export const useBacktestStore = create<BacktestState>()(
             }
           }
           return {
+            dirty: true,
             strategy: {
               ...state.strategy,
               params: {
@@ -426,12 +502,27 @@ export const useBacktestStore = create<BacktestState>()(
           }
         }),
 
-      applyTemplate: (rawTemplate, selectedTickers = []) =>
+      applyTemplate: (rawTemplate, selectedTickers = [], undoLabel) =>
         set((state) => {
           const template = resolveTemplateForTickers(rawTemplate, selectedTickers)
           const useBlocks = Boolean(template.blocks)
           const blocks = template.blocks ? cloneBlocks(template.blocks) : null
           return {
+            replacedDraftUndo:
+              state.dirty
+                ? {
+                    label: undoLabel ?? `Loaded template "${template.name}"`,
+                    strategy: {
+                      ...state.strategy,
+                      blocks: state.strategy.blocks ? cloneBlocks(state.strategy.blocks) : null,
+                      params: { ...state.strategy.params },
+                    },
+                    settings: { ...state.settings },
+                    benchmark: state.benchmark,
+                    dirty: state.dirty,
+                  }
+                : null,
+            dirty: false,
             detachedBlocksUndo: null,
             savedScriptUndo: null,
             blockParamBaseline: blocks ? extractBlockParamValues(blocks) : {},
@@ -452,17 +543,20 @@ export const useBacktestStore = create<BacktestState>()(
 
       updateSettings: (patch) =>
         set((state) => ({
+          dirty: true,
           settings: sanitizeBacktestSettings({ ...state.settings, ...patch }),
         })),
 
       resetSettings: () =>
         set({
+          dirty: true,
           settings: { ...DEFAULT_BACKTEST_SETTINGS },
           benchmark: DEFAULT_BACKTEST_BENCHMARK,
         }),
 
       setBenchmark: (ticker) =>
         set({
+          dirty: true,
           benchmark: sanitizeBenchmark(ticker),
         }),
 

@@ -564,6 +564,13 @@ export async function mockAllApiRoutes(page: Page) {
               { label: '2 days later', total_return: 0.095, ann_return: 0.23, ann_vol: 0.108, sharpe: 1.5, max_drawdown: -0.035, trades: 8 },
             ],
           },
+          {
+            id: 'schedule',
+            rows: [
+              { label: '5 trading days into the period', total_return: 0.112, ann_return: 0.27, ann_vol: 0.105, sharpe: 1.75, max_drawdown: -0.029, trades: 8 },
+              { label: '10 trading days into the period', total_return: 0.108, ann_return: 0.26, ann_vol: 0.106, sharpe: 1.68, max_drawdown: -0.031, trades: 8 },
+            ],
+          },
         ],
       })
     }

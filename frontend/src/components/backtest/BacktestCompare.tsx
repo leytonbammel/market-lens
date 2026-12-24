@@ -203,6 +203,9 @@ export default function BacktestCompare({
                                 {formatRunTime(item.ranAt)} · {item.start}–{item.end}
                                 {paramSummary ? ` · ${paramSummary}` : ''}
                               </span>
+                              {item.diffFromPrevious ? (
+                                <span className="bt-run-diff mono">{item.diffFromPrevious}</span>
+                              ) : null}
                             </div>
                           )}
                         </td>

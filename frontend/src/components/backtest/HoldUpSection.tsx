@@ -23,8 +23,8 @@ export type HoldUpTab = 'stress' | 'sweep' | 'walk_forward' | 'luck' | 'falls'
 
 export interface HoldUpSectionProps {
   result: BacktestSuccessResponse
-  request: BacktestRequest
-  fingerprint: string
+  executedRequest: BacktestRequest
+  runId: string
   strategyName: string
   onUseParams: (values: Record<string, number>) => void
 }
@@ -33,7 +33,7 @@ const SUB_TABS: ReadonlyArray<{ id: HoldUpTab; label: string }> = [
   { id: 'stress', label: 'Changed assumptions' },
   { id: 'sweep', label: 'Parameters' },
   { id: 'walk_forward', label: 'Walk-forward' },
-  { id: 'luck', label: 'Luck & timing' },
+  { id: 'luck', label: 'Range & timing' },
   { id: 'falls', label: 'Falls & 1-year' },
 ]
 
@@ -46,34 +46,40 @@ function statusDotClass(status: CheckStatus): string {
 
 export default function HoldUpSection({
   result,
-  request,
-  fingerprint,
+  executedRequest,
+  runId,
   strategyName,
   onUseParams,
 }: HoldUpSectionProps) {
   const [activeTab, setActiveTab] = useState<HoldUpTab>('stress')
-  const [stress, setStress] = useState<StressResponse | null>(null)
+  const [stressState, setStressState] = useState<{
+    runId: string
+    data: StressResponse
+  } | null>(null)
   const [stressLoading, setStressLoading] = useState(false)
   const [stressError, setStressError] = useState<Error | null>(null)
 
-  const [sweep, setSweep] = useState<SweepResponse | null>(null)
+  const [sweepState, setSweepState] = useState<{
+    runId: string
+    data: SweepResponse
+  } | null>(null)
   const [sweepLoading, setSweepLoading] = useState(false)
   const [sweepError, setSweepError] = useState<Error | null>(null)
 
   const stressAbortRef = useRef<AbortController | null>(null)
   const sweepAbortRef = useRef<AbortController | null>(null)
 
-  // Clear cached stress/sweep when the underlying run changes
+  // Clear in-flight and cached stress/sweep whenever a different run is displayed
   useEffect(() => {
     stressAbortRef.current?.abort()
     sweepAbortRef.current?.abort()
-    setStress(null)
+    setStressState(null)
     setStressError(null)
     setStressLoading(false)
-    setSweep(null)
+    setSweepState(null)
     setSweepError(null)
     setSweepLoading(false)
-  }, [fingerprint])
+  }, [runId])
 
   useEffect(() => {
     return () => {
@@ -82,16 +88,20 @@ export default function HoldUpSection({
     }
   }, [])
 
+  const stress = stressState?.runId === runId ? stressState.data : null
+  const sweep = sweepState?.runId === runId ? sweepState.data : null
+
   const handleRunStress = useCallback(async () => {
     stressAbortRef.current?.abort()
     const ctrl = new AbortController()
     stressAbortRef.current = ctrl
+    const targetRunId = runId
     setStressLoading(true)
     setStressError(null)
     try {
-      const res = await postBacktestStress(request, ctrl.signal)
+      const res = await postBacktestStress(executedRequest, ctrl.signal)
       if (!ctrl.signal.aborted) {
-        setStress(res)
+        setStressState({ runId: targetRunId, data: res })
         setStressLoading(false)
       }
     } catch (err) {
@@ -100,19 +110,20 @@ export default function HoldUpSection({
         setStressLoading(false)
       }
     }
-  }, [request])
+  }, [executedRequest, runId])
 
   const handleRunSweep = useCallback(
     async (grid: Record<string, number[]>) => {
       sweepAbortRef.current?.abort()
       const ctrl = new AbortController()
       sweepAbortRef.current = ctrl
+      const targetRunId = runId
       setSweepLoading(true)
       setSweepError(null)
       try {
-        const res = await postBacktestSweep({ ...request, grid }, ctrl.signal)
+        const res = await postBacktestSweep({ ...executedRequest, grid }, ctrl.signal)
         if (!ctrl.signal.aborted) {
-          setSweep(res)
+          setSweepState({ runId: targetRunId, data: res })
           setSweepLoading(false)
         }
       } catch (err) {
@@ -122,7 +133,7 @@ export default function HoldUpSection({
         }
       }
     },
-    [request]
+    [executedRequest, runId]
   )
 
   const checklist = useMemo(
@@ -135,35 +146,37 @@ export default function HoldUpSection({
     for (const p of result.params) {
       map[p.name] = p.value
     }
-    return { ...map, ...request.params }
-  }, [result.params, request.params])
+    return { ...map, ...executedRequest.params }
+  }, [result.params, executedRequest.params])
 
   return (
     <section id="bt-sec-holdup" className="bt-holdup-section" aria-label="Does it hold up?">
       <Card
         title="Does it hold up?"
-        subtitle="Check how the strategy behaves under harder conditions, nearby settings, and random chance. No overall score — read each check on its own."
+        subtitle="Check how the strategy behaves under harder conditions, nearby settings, and random chance. No overall score — hover a row to see its threshold rule."
       >
-        <div className="bt-checklist" role="list" aria-label="Robustness checklist">
+        <ul className="bt-checklist" aria-label="Robustness checklist">
           {checklist.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="listitem"
-              className={`bt-check-row${activeTab === item.tab ? ' is-linked' : ''}`}
-              onClick={() => setActiveTab(item.tab)}
-            >
-              <span className="bt-check-main">
+            <li key={item.id} className="bt-check-li">
+              <button
+                type="button"
+                className={`bt-check-row${activeTab === item.tab ? ' is-linked' : ''}`}
+                title={item.rule}
+                onClick={() => setActiveTab(item.tab)}
+              >
                 <span className="bt-check-name">{item.label}</span>
+                <span className={`bt-check-pill bt-check-pill--${item.status}`}>
+                  <span
+                    className={`status-dot ${statusDotClass(item.status)}`}
+                    aria-hidden="true"
+                  />
+                  <span>{CHECK_STATUS_LABELS[item.status]}</span>
+                </span>
                 <span className="bt-check-detail">{item.detail}</span>
-              </span>
-              <span className={`bt-check-pill bt-check-pill--${item.status}`}>
-                <span className={`status-dot ${statusDotClass(item.status)}`} aria-hidden="true" />
-                <span>{CHECK_STATUS_LABELS[item.status]}</span>
-              </span>
-            </button>
+              </button>
+            </li>
           ))}
-        </div>
+        </ul>
 
         <div className="bt-holdup-tabs">
           <div className="segmented" role="tablist" aria-label="Robustness checks">
@@ -194,6 +207,7 @@ export default function HoldUpSection({
             <SweepPanel
               params={result.params}
               currentParams={currentParams}
+              selectedAssetCount={result.tickers.length}
               sweep={sweep}
               isLoading={sweepLoading}
               error={sweepError}

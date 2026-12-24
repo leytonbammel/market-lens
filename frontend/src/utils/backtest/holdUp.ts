@@ -7,7 +7,7 @@ import type {
   SweepCell,
   SweepResponse,
 } from '../../api/backtestApi.ts'
-import { formatBacktestNumber, formatBacktestPct } from './results.ts'
+import { formatBacktestNumber, formatBacktestPct, HOLDING_LABEL } from './results.ts'
 
 export type CheckStatus = 'held_up' | 'mixed' | 'did_not' | 'not_run'
 
@@ -17,6 +17,7 @@ export interface HoldUpCheckItem {
   tab: 'stress' | 'sweep' | 'walk_forward' | 'luck' | 'falls'
   status: CheckStatus
   detail: string
+  rule: string
 }
 
 export const CHECK_STATUS_LABELS: Record<CheckStatus, string> = {
@@ -42,22 +43,21 @@ export const MAX_SWEEP_COMBINATIONS = 144
 
 /**
  * Documented thresholds for the "Does it hold up?" checklist.
- * These are descriptive checks only, never an overall score or advice.
+ * Descriptive checks only — never an overall score or advice.
  *
- * - Out-of-sample split: Held up if after-split yearly return > 0 and >= 50% of before-split
- *   (or ahead of Holding after split); Did not if after-split <= 0 and behind Holding; else Mixed.
- * - Changed assumptions (stress): Held up if 2x costs and 1-day delay stay positive and within
- *   40% of base yearly return (and no single asset removal turns return <= 0 when base > 0);
- *   Did not if base <= 0 or 2x costs / 1-day delay flips negative; else Mixed.
- * - Parameter sweep: Held up if overfit_share <= 0.35 (or >= 60% of valid cells beat Holding
- *   on Sharpe when overfit_share is null); Did not if overfit_share >= 0.55; else Mixed.
- * - Walk-forward: Held up if chained yearly return > 0 and Sharpe >= hold Sharpe - 0.1;
+ * - Out-of-sample stretch: Held up if later yearly return > 0 and >= 2/3 of earlier yearly return
+ *   (when earlier > 0); Mixed if later yearly return > 0 otherwise; Did not if later <= 0.
+ * - Changed assumptions: Includes costs (excluding "No costs"), delay, schedule, period, and
+ *   assets rows. Did not if base <= 0 or any scenario return turns <= 0 while base > 0;
+ *   Mixed if any scenario falls below half of base; Held up if all stay >= half of base.
+ * - Parameter stability: Held up if overfit_share <= 35% (or >= 60% of cells beat Holding on
+ *   Sharpe when overfit_share is null); Did not if overfit_share >= 55%; else Mixed.
+ * - Walk-forward: Held up if chained yearly return > 0 and Sharpe >= Holding Sharpe - 0.1;
  *   Did not if chained yearly return <= 0 and behind Holding; else Mixed.
- * - Luck of the order (resampled): Held up if loss_share <= 0.25; Did not if loss_share >= 0.5;
- *   else Mixed.
- * - Timing vs random times: Held up if better_share <= 0.15; Did not if better_share >= 0.45;
- *   else Mixed.
- * - Rolling 1-year: Held up if ahead_share >= 0.55; Did not if ahead_share <= 0.35; else Mixed.
+ * - Range of outcomes (resampled): Held up if the 5% outcome is a gain (> 0); Mixed if
+ *   loss_share < 25%; Did not if loss_share >= 25%.
+ * - Timing vs random times: Held up if better_share <= 10%; Mixed up to 50%; Did not > 50%.
+ * - Rolling 1-year: Held up if ahead_share >= 60%; Mixed 40–60%; Did not < 40%.
  */
 export function evaluateHoldUpChecklist(input: {
   result: BacktestSuccessResponse
@@ -66,8 +66,11 @@ export function evaluateHoldUpChecklist(input: {
 }): HoldUpCheckItem[] {
   const { result, stress, sweep } = input
   const items: HoldUpCheckItem[] = []
+  const holdMetrics = result.comparisons.find((c) => c.id === 'hold')?.metrics ?? null
 
-  // 1. Out-of-sample split
+  // 1. Out-of-sample stretch
+  const splitRule =
+    'Held up: later yearly return > 0 and at least 2/3 of earlier. Mixed: later > 0 otherwise. Did not: later <= 0.'
   const split = result.split
   if (!split || !split.strategy.before || !split.strategy.after) {
     items.push({
@@ -76,6 +79,7 @@ export function evaluateHoldUpChecklist(input: {
       tab: 'falls',
       status: 'not_run',
       detail: 'Out-of-sample split is off or the date range is too short.',
+      rule: splitRule,
     })
   } else {
     const beforeAnn = split.strategy.before.ann_return
@@ -88,69 +92,86 @@ export function evaluateHoldUpChecklist(input: {
         tab: 'falls',
         status: 'not_run',
         detail: 'Not enough observations to compare before and after the split date.',
+        rule: splitRule,
       })
     } else {
-      const beatHold = holdAfterAnn !== null && afterAnn >= holdAfterAnn
-      const keptHalf = beforeAnn > 0 ? afterAnn >= beforeAnn * 0.5 : afterAnn >= beforeAnn
-      let status: CheckStatus = 'mixed'
-      if (afterAnn > 0 && (keptHalf || beatHold)) {
-        status = 'held_up'
-      } else if (afterAnn <= 0 && !beatHold) {
-        status = 'did_not'
+      let status: CheckStatus = 'did_not'
+      if (afterAnn > 0) {
+        status = beforeAnn > 0 && afterAnn >= beforeAnn * (2 / 3) ? 'held_up' : 'mixed'
       }
+      const holdPart =
+        holdAfterAnn !== null
+          ? ` (${HOLDING_LABEL}: ${formatBacktestPct(holdAfterAnn, 1, true)}/yr)`
+          : ''
       items.push({
         id: 'split',
         label: 'Out-of-sample stretch',
         tab: 'falls',
         status,
-        detail: `After ${split.date}: ${formatBacktestPct(afterAnn, 1, true)}/yr vs ${formatBacktestPct(beforeAnn, 1, true)}/yr before.`,
+        detail: `After ${split.date}: ${formatBacktestPct(afterAnn, 1, true)}/yr vs ${formatBacktestPct(beforeAnn, 1, true)}/yr before${holdPart}.`,
+        rule: splitRule,
       })
     }
   }
 
-  // 2. Changed assumptions (stress)
+  // 2. Changed assumptions (stress: costs, delay, schedule, period, assets)
+  const stressRule =
+    'Includes costs, delay, rebalancing day, sub-periods, and single-asset removal. Held up: all stay >= half the base yearly return. Mixed: any below half. Did not: base <= 0 or any turns negative.'
   if (!stress || stress.reason !== null) {
     items.push({
       id: 'stress',
       label: 'Changed assumptions',
       tab: 'stress',
       status: 'not_run',
-      detail: 'Run the assumptions test to check higher costs, delays, periods, and single-asset removal.',
+      detail: 'Run to check costs, delays, rebalancing day, sub-periods, and leaving one asset out.',
+      rule: stressRule,
     })
   } else {
     const baseAnn = stress.base.ann_return
-    const costGroup = stress.groups.find((g) => g.id === 'costs')
-    const delayGroup = stress.groups.find((g) => g.id === 'delay')
-    const twoX = costGroup?.rows.find((r) => r.label.includes('2×') || r.label.includes('0.1%'))
-    const delay1 = delayGroup?.rows.find((r) => r.label.startsWith('1 day'))
-    const keyRows = [twoX, delay1].filter((r): r is NonNullable<typeof r> => Boolean(r))
-    if (baseAnn === null || keyRows.length === 0) {
+    const stressRows = stress.groups.flatMap((g) =>
+      g.rows
+        .filter((r) => !(g.id === 'costs' && r.label === 'No costs'))
+        .map((r) => ({ groupId: g.id, ...r }))
+    )
+    const measured = stressRows.filter((r) => r.ann_return !== null && Number.isFinite(r.ann_return))
+    if (baseAnn === null || measured.length === 0) {
       items.push({
         id: 'stress',
         label: 'Changed assumptions',
         tab: 'stress',
         status: 'mixed',
         detail: 'Completed, but yearly return was not available for all stress rows.',
+        rule: stressRule,
       })
     } else {
-      const worstKey = Math.min(...keyRows.map((r) => r.ann_return ?? -Infinity))
-      let status: CheckStatus = 'mixed'
-      if (baseAnn > 0 && worstKey > 0 && worstKey >= baseAnn * 0.6) {
-        status = 'held_up'
-      } else if (baseAnn <= 0 || worstKey <= 0) {
+      const worstRow = measured.reduce((w, r) =>
+        (r.ann_return ?? Infinity) < (w.ann_return ?? Infinity) ? r : w
+      )
+      const worstAnn = worstRow.ann_return!
+      let status: CheckStatus = 'held_up'
+      if (baseAnn <= 0 || worstAnn <= 0) {
         status = 'did_not'
+      } else if (worstAnn < baseAnn * 0.5) {
+        status = 'mixed'
       }
+      const holdPart =
+        holdMetrics?.ann_return !== null && holdMetrics?.ann_return !== undefined
+          ? ` (${HOLDING_LABEL}: ${formatBacktestPct(holdMetrics.ann_return, 1, true)}/yr)`
+          : ''
       items.push({
         id: 'stress',
         label: 'Changed assumptions',
         tab: 'stress',
         status,
-        detail: `Base ${formatBacktestPct(baseAnn, 1, true)}/yr; with 2× costs or 1-day delay lowest was ${formatBacktestPct(worstKey, 1, true)}/yr.`,
+        detail: `Base ${formatBacktestPct(baseAnn, 1, true)}/yr; lowest was ${formatBacktestPct(worstAnn, 1, true)}/yr (${worstRow.label})${holdPart}.`,
+        rule: stressRule,
       })
     }
   }
 
   // 3. Parameter stability (sweep)
+  const sweepRule =
+    'Held up: overfit share <= 35% (or >= 60% of combinations beat Holding on Sharpe). Mixed: 35–55%. Did not: >= 55%.'
   if (!sweep || sweep.reason !== null) {
     items.push({
       id: 'sweep',
@@ -158,6 +179,7 @@ export function evaluateHoldUpChecklist(input: {
       tab: 'sweep',
       status: 'not_run',
       detail: 'Run a parameter sweep to test nearby values and overfitting risk.',
+      rule: sweepRule,
     })
   } else {
     const validCells = sweep.cells.filter((c) => c.error === null && c.sharpe !== null)
@@ -169,15 +191,17 @@ export function evaluateHoldUpChecklist(input: {
     const beatShare = validCells.length > 0 ? beatCount / validCells.length : 0
 
     let status: CheckStatus = 'mixed'
+    const vsHold =
+      holdSharpe !== null ? ` (${beatCount}/${validCells.length} beat ${HOLDING_LABEL} Sharpe)` : ''
     let detail = ''
     if (sweep.overfit_share !== null) {
       if (sweep.overfit_share <= 0.35) status = 'held_up'
       else if (sweep.overfit_share >= 0.55) status = 'did_not'
-      detail = `Overfit share ${formatBacktestPct(sweep.overfit_share, 0, false)} (50% is random chance).`
+      detail = `Overfit share ${formatBacktestPct(sweep.overfit_share, 0, false)}${vsHold}.`
     } else {
       if (beatShare >= 0.6) status = 'held_up'
       else if (beatShare <= 0.25) status = 'did_not'
-      detail = `${beatCount} of ${validCells.length} parameter combinations had a higher Sharpe than Holding.`
+      detail = `${beatCount} of ${validCells.length} combinations beat ${HOLDING_LABEL} on Sharpe.`
     }
     items.push({
       id: 'sweep',
@@ -185,10 +209,13 @@ export function evaluateHoldUpChecklist(input: {
       tab: 'sweep',
       status,
       detail,
+      rule: sweepRule,
     })
   }
 
   // 4. Walk-forward
+  const wfRule =
+    'Held up: chained yearly return > 0 and Sharpe within 0.1 of Holding or higher. Did not: chained <= 0 and behind Holding. Else Mixed.'
   if (!sweep || sweep.reason !== null) {
     items.push({
       id: 'walk_forward',
@@ -196,6 +223,7 @@ export function evaluateHoldUpChecklist(input: {
       tab: 'walk_forward',
       status: 'not_run',
       detail: 'Available once a parameter sweep has run.',
+      rule: wfRule,
     })
   } else if (!sweep.walk_forward) {
     items.push({
@@ -204,6 +232,7 @@ export function evaluateHoldUpChecklist(input: {
       tab: 'walk_forward',
       status: 'not_run',
       detail: 'Needs a longer date range and at least 2 parameter combinations.',
+      rule: wfRule,
     })
   } else {
     const wfAnn = sweep.walk_forward.metrics.ann_return
@@ -225,32 +254,49 @@ export function evaluateHoldUpChecklist(input: {
       label: 'Walk-forward test',
       tab: 'walk_forward',
       status,
-      detail: `Chained out-of-sample return ${formatBacktestPct(wfAnn, 1, true)}/yr vs Holding ${formatBacktestPct(holdAnn, 1, true)}/yr.`,
+      detail: `Chained ${formatBacktestPct(wfAnn, 1, true)}/yr vs ${HOLDING_LABEL} ${formatBacktestPct(holdAnn, 1, true)}/yr.`,
+      rule: wfRule,
     })
   }
 
-  // 5. Luck of the order (resampled)
+  // 5. Range of outcomes (resampled)
+  const rangeRule =
+    'Held up: 5th-percentile outcome is a gain (> 0%). Mixed: loss share under 25%. Did not: loss share 25% or more.'
   if (!result.resampled || result.resampled.loss_share === null) {
     items.push({
       id: 'resampled',
-      label: 'Luck of the order',
+      label: 'Range of outcomes',
       tab: 'luck',
       status: 'not_run',
-      detail: 'Resampling is unavailable when equity hits zero or history is too short.',
+      detail: 'Unavailable when equity hits zero or history is too short.',
+      rule: rangeRule,
     })
   } else {
+    const p5 = result.resampled.total_return['5']
     const loss = result.resampled.loss_share
-    const status: CheckStatus = loss <= 0.25 ? 'held_up' : loss >= 0.5 ? 'did_not' : 'mixed'
+    let status: CheckStatus = 'did_not'
+    if (p5 !== null && p5 > 0) {
+      status = 'held_up'
+    } else if (loss < 0.25) {
+      status = 'mixed'
+    }
+    const holdPart =
+      holdMetrics?.total_return !== null && holdMetrics?.total_return !== undefined
+        ? ` (actual ${formatBacktestPct(result.metrics.total_return, 1, true)} vs ${HOLDING_LABEL} ${formatBacktestPct(holdMetrics.total_return, 1, true)})`
+        : ''
     items.push({
       id: 'resampled',
-      label: 'Luck of the order',
+      label: 'Range of outcomes',
       tab: 'luck',
       status,
-      detail: `${formatBacktestPct(loss, 0, false)} of ${result.resampled.paths} shuffled paths ended in a loss.`,
+      detail: `5% outcome ${formatBacktestPct(p5, 1, true)}, ${formatBacktestPct(loss, 0, false)} of histories lost money${holdPart}.`,
+      rule: rangeRule,
     })
   }
 
   // 6. Timing vs random times
+  const timingRule =
+    'Held up: random shifts beat actual <= 10% of tries. Mixed: 10–50%. Did not: > 50%.'
   const timing = result.timing ?? null
   if (!timing || timing.better_share === null) {
     items.push({
@@ -259,20 +305,24 @@ export function evaluateHoldUpChecklist(input: {
       tab: 'luck',
       status: 'not_run',
       detail: 'Needs enough trading days, changing weights, and full asset history.',
+      rule: timingRule,
     })
   } else {
     const better = timing.better_share
-    const status: CheckStatus = better <= 0.15 ? 'held_up' : better >= 0.45 ? 'did_not' : 'mixed'
+    const status: CheckStatus = better <= 0.1 ? 'held_up' : better <= 0.5 ? 'mixed' : 'did_not'
     items.push({
       id: 'timing',
       label: 'Timing vs random times',
       tab: 'luck',
       status,
-      detail: `Randomly shifted timing beat the strategy in ${formatBacktestPct(better, 0, false)} of ${timing.tries} tries.`,
+      detail: `Randomly shifted timing beat actual in ${formatBacktestPct(better, 0, false)} of ${timing.tries} tries.`,
+      rule: timingRule,
     })
   }
 
-  // 7. Rolling 1-year
+  // 7. Rolling 1-year stretches
+  const rollingRule =
+    'Held up: ahead of Holding >= 60% of 1-year stretches. Mixed: 40–60%. Did not: under 40%.'
   const rolling = result.rolling_year ?? null
   if (!rolling || rolling.ahead_share === null) {
     items.push({
@@ -281,16 +331,18 @@ export function evaluateHoldUpChecklist(input: {
       tab: 'falls',
       status: 'not_run',
       detail: 'Needs more than about a year of test history.',
+      rule: rollingRule,
     })
   } else {
     const ahead = rolling.ahead_share
-    const status: CheckStatus = ahead >= 0.55 ? 'held_up' : ahead <= 0.35 ? 'did_not' : 'mixed'
+    const status: CheckStatus = ahead >= 0.6 ? 'held_up' : ahead >= 0.4 ? 'mixed' : 'did_not'
     items.push({
       id: 'rolling_year',
       label: 'Rolling 1-year stretches',
       tab: 'falls',
       status,
-      detail: `Ahead of Holding in ${formatBacktestPct(ahead, 0, false)} of one-year stretches.`,
+      detail: `Ahead of ${HOLDING_LABEL} in ${formatBacktestPct(ahead, 0, false)} of one-year stretches (median ${formatBacktestPct(rolling.summary.strategy.median, 1, true)} vs ${formatBacktestPct(rolling.summary.hold.median, 1, true)}).`,
+      rule: rollingRule,
     })
   }
 
@@ -309,22 +361,29 @@ export function summarizeStressGroup(group: StressGroup, base: CompactMetrics): 
     const highest = rows[rows.length - 1]
     const nextText = formatBacktestPct(highest.ann_return, 1, false)
     if (baseAnn !== null && highest.ann_return !== null) {
-      const verb = highest.ann_return < baseAnn ? 'fell' : highest.ann_return > baseAnn ? 'rose' : 'stayed'
+      const verb =
+        highest.ann_return < baseAnn ? 'fell' : highest.ann_return > baseAnn ? 'rose' : 'stayed'
       return `With ${highest.label.toLowerCase()} the yearly return ${verb} from ${baseText} to ${nextText}.`
     }
     return `With ${highest.label.toLowerCase()} the yearly return was ${nextText}.`
   }
 
   if (group.id === 'delay') {
-    const oneDay = rows[0]
-    const lastDay = rows[rows.length - 1]
-    const target = lastDay ?? oneDay
+    const target = rows[rows.length - 1] ?? rows[0]
     const nextText = formatBacktestPct(target.ann_return, 1, false)
     if (baseAnn !== null && target.ann_return !== null) {
-      const verb = target.ann_return < baseAnn ? 'fell' : target.ann_return > baseAnn ? 'rose' : 'stayed'
+      const verb =
+        target.ann_return < baseAnn ? 'fell' : target.ann_return > baseAnn ? 'rose' : 'stayed'
       return `Entering ${target.label.toLowerCase()}, the yearly return ${verb} from ${baseText} to ${nextText}.`
     }
     return `Entering ${target.label.toLowerCase()}, the yearly return was ${nextText}.`
+  }
+
+  if (group.id === 'schedule') {
+    const sorted = [...rows].sort((a, b) => (a.ann_return ?? 0) - (b.ann_return ?? 0))
+    const worst = sorted[0]
+    const best = sorted[sorted.length - 1]
+    return `How much depends on the day of the period it rebalances: yearly return ranged from ${formatBacktestPct(worst.ann_return, 1, true)} to ${formatBacktestPct(best.ann_return, 1, true)}.`
   }
 
   if (group.id === 'period') {
@@ -347,40 +406,85 @@ export function summarizeStressGroup(group: StressGroup, base: CompactMetrics): 
   return `Lowest yearly return in this group was ${formatBacktestPct(worst.ann_return, 1, true)} (${worst.label}).`
 }
 
-/** Generate ~8-12 clean suggested values for a parameter from its min/max/step. */
-export function suggestSweepValues(param: CheckParam, targetCount = 10): number[] {
-  const min = param.min ?? (param.default > 0 ? Math.max(param.whole ? 1 : 0.01, param.default * 0.5) : param.default - 1)
-  const max = param.max ?? (param.default > 0 ? param.default * 2 : param.default + 1)
-  if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) {
-    return [param.value]
-  }
-  const baseStep = param.step && param.step > 0 ? param.step : (max - min) / Math.max(1, targetCount - 1)
-  const rawSteps = Math.round((max - min) / baseStep)
+const ASSET_COUNT_PARAM_RE = /\b(top|bottom|assets|positions|keep|picks|per side)\b/i
 
-  let step = baseStep
-  if (rawSteps > targetCount + 1) {
-    const mult = Math.ceil(rawSteps / (targetCount - 1))
-    step = baseStep * mult
+/**
+ * Generate round, common-use suggested values for a parameter:
+ * - Asset-count parameters: 1 .. number of selected assets (clamped to [min, max]).
+ * - Other numeric parameters: ~0.4x to 2x of the current value inside [min, max], on clean
+ *   multiples of `step` (e.g. 126 step 21 -> 42..252; 200 step 10 -> 80, 120, 160, 200, 240, 280...).
+ */
+export function suggestSweepValues(
+  param: CheckParam,
+  targetCount = 9,
+  selectedAssetCount?: number
+): number[] {
+  const current = param.whole ? Math.round(param.value) : Number(param.value.toFixed(6))
+
+  if (
+    param.whole &&
+    ASSET_COUNT_PARAM_RE.test(param.name) &&
+    selectedAssetCount !== undefined &&
+    selectedAssetCount >= 1
+  ) {
+    const lo = Math.max(1, Math.round(param.min ?? 1))
+    const hi = Math.min(Math.round(param.max ?? selectedAssetCount), selectedAssetCount)
+    if (hi >= lo) {
+      const vals: number[] = []
+      for (let v = lo; v <= hi && vals.length < 12; v += 1) {
+        vals.push(v)
+      }
+      return vals.length > 0 ? vals : [current]
+    }
   }
-  if (param.whole) {
-    step = Math.max(1, Math.round(step))
+
+  const hardMin = param.min ?? (current > 0 ? Math.max(param.whole ? 1 : 0.01, current * 0.4) : current - 1)
+  const hardMax = param.max ?? (current > 0 ? current * 2 : current + 1)
+  if (!Number.isFinite(hardMin) || !Number.isFinite(hardMax) || hardMax <= hardMin) {
+    return [current]
   }
+
+  // Span ~0.4x to 2x around current value (when positive), clamped to [hardMin, hardMax]
+  const rawLo = current > 0 ? Math.max(hardMin, current * 0.35) : hardMin
+  const rawHi = current > 0 ? Math.min(hardMax, current * 2.0) : hardMax
+  const lo = rawLo < rawHi ? rawLo : hardMin
+  const hi = rawLo < rawHi ? rawHi : hardMax
+
+  const baseStep =
+    param.step && param.step > 0 ? param.step : (hi - lo) / Math.max(1, targetCount - 1)
+
+  // Pick a clean multiplier of baseStep so we get ~7-10 values
+  const rawSteps = Math.max(1, Math.round((hi - lo) / baseStep))
+  const niceMults = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 50]
+  let mult = 1
+  for (const m of niceMults) {
+    if (rawSteps / m <= targetCount) {
+      mult = m
+      break
+    }
+    mult = m
+  }
+  const step = param.whole ? Math.max(1, Math.round(baseStep * mult)) : baseStep * mult
+
+  // Anchor grid to current value (or clean multiples of step) so current value sits cleanly on the grid
+  const anchor = current > 0 && Math.abs(current / step - Math.round(current / step)) < 0.01 ? 0 : current
+  const startIdx = Math.ceil((lo - anchor) / step - 1e-9)
+  const endIdx = Math.floor((hi - anchor) / step + 1e-9)
 
   const values: number[] = []
-  for (let v = min; v <= max + step * 1e-6 && values.length < 12; v += step) {
+  for (let i = startIdx; i <= endIdx && values.length < 12; i += 1) {
+    const v = anchor + i * step
     const rounded = param.whole ? Math.round(v) : Number(v.toFixed(6))
-    if (rounded >= min - 1e-9 && rounded <= max + 1e-9) {
+    if (rounded >= hardMin - 1e-9 && rounded <= hardMax + 1e-9) {
       if (values.length === 0 || Math.abs(values[values.length - 1] - rounded) > 1e-9) {
         values.push(rounded)
       }
     }
   }
 
-  // Ensure current value is included if within bounds and room allows
-  const current = param.whole ? Math.round(param.value) : Number(param.value.toFixed(6))
   if (
-    current >= min - 1e-9 &&
-    current <= max + 1e-9 &&
+    current >= hardMin - 1e-9 &&
+    current <= hardMax + 1e-9 &&
     !values.some((v) => Math.abs(v - current) < 1e-9)
   ) {
     values.push(current)

@@ -5,6 +5,7 @@ import {
   duplicateSavedStrategy,
   importStrategiesJson,
   loadSavedStrategiesFromStorage,
+  MAX_SAVED_STRATEGIES,
   renameSavedStrategy,
   SAVED_STRATEGIES_STORAGE_KEY,
   saveStrategiesToStorage,
@@ -102,6 +103,13 @@ export const useSavedStrategiesStore = create<SavedStrategiesStore>((set) => ({
   restoreDeletedStrategy: (entry) => {
     const latest = loadSavedStrategiesFromStorage()
     const without = latest.filter((s) => s.id !== entry.id)
+    if (without.length >= MAX_SAVED_STRATEGIES) {
+      return {
+        ok: false,
+        strategies: latest,
+        error: `Cannot restore strategy — library is already at the ${MAX_SAVED_STRATEGIES}-strategy limit.`,
+      }
+    }
     const next = [entry, ...without]
     if (!saveStrategiesToStorage(next)) {
       return {

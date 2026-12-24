@@ -233,8 +233,11 @@ export default function BacktestDetailTabs({
         </div>
       }
     >
-      {effectiveTab === 'months' ? (
-        <div className="bt-tab-pane">
+      <div
+        className={
+          effectiveTab === 'months' ? 'bt-tab-pane' : 'bt-tab-pane bt-print-only-pane'
+        }
+      >
           {monthRows.length === 0 ? (
             <p className="bt-empty-inline">
               {result.bust
@@ -342,7 +345,6 @@ export default function BacktestDetailTabs({
             </>
           )}
         </div>
-      ) : null}
 
       {effectiveTab === 'trades' ? (
         <div className="bt-tab-pane">

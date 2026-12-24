@@ -225,7 +225,7 @@ export default function CommandPalette({
     if (payload.kind === 'bt-template') {
       const tpl = getTemplateById(payload.templateId)
       if (tpl) {
-        applyTemplate(tpl, selectedTickers)
+        applyTemplate(tpl, selectedTickers, `Loaded template "${tpl.name}"`)
         setActiveView('backtest')
       }
       onClose()
@@ -236,7 +236,7 @@ export default function CommandPalette({
       const strat = savedStrategies.find((s) => s.id === payload.strategyId)
       if (strat) {
         const draft = savedStrategyToDraft(strat)
-        loadDraft(draft.strategy, draft.settings, draft.benchmark)
+        loadDraft(draft.strategy, draft.settings, draft.benchmark, `Opened "${strat.name}"`)
         setActiveView('backtest')
       }
       onClose()

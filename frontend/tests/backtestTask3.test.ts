@@ -13,6 +13,13 @@ import {
   validateBlocks,
 } from '../src/utils/backtest/blocks.ts'
 import { createDefaultBlockStrategy } from '../src/utils/backtest/blocksMeta.ts'
+import {
+  appendRunHistory,
+  describeRunDiff,
+  MAX_RUN_HISTORY,
+  numberRunName,
+  type BacktestRunHistoryItem,
+} from '../src/store/useBacktestRunStore.ts'
 import { rebaseRunsToCommonDate } from '../src/utils/backtest/compare.ts'
 import {
   computeRangeBarGeometry,
@@ -266,9 +273,46 @@ describe('holdUp pure logic', () => {
     expect(byId.resampled).toBe('held_up')
     expect(byId.timing).toBe('held_up')
     expect(byId.rolling_year).toBe('held_up')
+    expect(checks.every((c) => c.rule.length > 10)).toBe(true)
+
+    // Verify new thresholds: negative stress row in schedule/assets -> did_not; < half base -> mixed
+    const stressMixed = evaluateHoldUpChecklist({
+      result,
+      stress: {
+        ...stress,
+        groups: [
+          ...stress.groups,
+          {
+            id: 'schedule',
+            rows: [
+              { label: '5 trading days into the period', total_return: 0.09, ann_return: 0.03, ann_vol: 0.1, sharpe: 0.3, max_drawdown: -0.1, trades: 40 },
+            ],
+          },
+        ],
+      },
+      sweep: null,
+    })
+    expect(stressMixed.find((c) => c.id === 'stress')?.status).toBe('mixed')
+
+    const stressFail = evaluateHoldUpChecklist({
+      result,
+      stress: {
+        ...stress,
+        groups: [
+          {
+            id: 'assets',
+            rows: [
+              { label: 'Without GLD', total_return: -0.05, ann_return: -0.02, ann_vol: 0.1, sharpe: -0.2, max_drawdown: -0.2, trades: 20 },
+            ],
+          },
+        ],
+      },
+      sweep: null,
+    })
+    expect(stressFail.find((c) => c.id === 'stress')?.status).toBe('did_not')
   })
 
-  it('produces neutral stress summaries per group', () => {
+  it('produces neutral stress summaries per group including schedule', () => {
     const base = { total_return: 0.2, ann_return: 0.064, ann_vol: 0.1, sharpe: 0.6, max_drawdown: -0.1, trades: 30 }
     const costMsg = summarizeStressGroup(
       {
@@ -283,6 +327,20 @@ describe('holdUp pure logic', () => {
     expect(costMsg).toContain('6.4%')
     expect(costMsg).toContain('3.6%')
 
+    const schedMsg = summarizeStressGroup(
+      {
+        id: 'schedule',
+        rows: [
+          { label: '5 trading days into the period', total_return: 0.18, ann_return: 0.055, ann_vol: 0.1, sharpe: 0.55, max_drawdown: -0.1, trades: 30 },
+          { label: '10 trading days into the period', total_return: 0.21, ann_return: 0.068, ann_vol: 0.1, sharpe: 0.68, max_drawdown: -0.1, trades: 30 },
+        ],
+      },
+      base
+    )
+    expect(schedMsg).toContain('rebalances')
+    expect(schedMsg).toContain('+5.5%')
+    expect(schedMsg).toContain('+6.8%')
+
     const assetMsg = summarizeStressGroup(
       {
         id: 'assets',
@@ -296,20 +354,32 @@ describe('holdUp pure logic', () => {
     expect(assetMsg).toContain('Without GLD')
   })
 
-  it('suggests bounded sweep values and finds best cell', () => {
-    const param: CheckParam = {
-      name: 'Trend days',
-      default: 50,
-      min: 10,
-      max: 200,
-      step: 5,
+  it('suggests round sweep values around current value and 1..N for asset counts', () => {
+    const param126: CheckParam = {
+      name: 'Lookback days',
+      default: 126,
+      min: 21,
+      max: 252,
+      step: 21,
       whole: true,
-      value: 50,
+      value: 126,
     }
-    const vals = suggestSweepValues(param, 10)
-    expect(vals.length).toBeGreaterThanOrEqual(8)
-    expect(vals.length).toBeLessThanOrEqual(12)
-    expect(vals).toContain(50)
+    const vals126 = suggestSweepValues(param126, 10)
+    expect(vals126).toContain(126)
+    expect(vals126[0]).toBeGreaterThanOrEqual(42)
+    expect(vals126[vals126.length - 1]).toBeLessThanOrEqual(252)
+
+    const assetParam: CheckParam = {
+      name: 'Top assets',
+      default: 2,
+      min: 1,
+      max: 10,
+      step: 1,
+      whole: true,
+      value: 2,
+    }
+    expect(suggestSweepValues(assetParam, 10, 4)).toEqual([1, 2, 3, 4])
+
     expect(parseSweepValuesInput('20, 50, 100, 50, abc', true)).toEqual([20, 50, 100])
     expect(countSweepCombinations([[1, 2, 3], [4, 5]])).toBe(6)
     expect(describeOverfitShare(0.52)).toContain('50%')
@@ -408,7 +478,7 @@ describe('savedStrategies & shareLink', () => {
 })
 
 describe('compare, daily CSV, deposits, Holding label, language news & palette', () => {
-  it('rebases runs to 100 at their first common date', () => {
+  it('rebases runs to 100 at their first common date and never drops newest run', () => {
     const cmp = rebaseRunsToCommonDate([
       { id: 'r1', name: 'A', dates: ['2023-01-01', '2023-01-02', '2023-01-03'], equity: [100, 110, 121] },
       { id: 'r2', name: 'B', dates: ['2023-01-02', '2023-01-03'], equity: [200, 240] },
@@ -417,6 +487,46 @@ describe('compare, daily CSV, deposits, Holding label, language news & palette',
     expect(cmp.dates).toEqual(['2023-01-02', '2023-01-03'])
     expect(cmp.series[0].values).toEqual([100, 110])
     expect(cmp.series[1].values).toEqual([100, 120])
+
+    const sampleRes = makeSampleResult()
+    const makeItem = (i: number, pinned: boolean): BacktestRunHistoryItem => ({
+      id: `run-${i}`,
+      name: `Run ${i}`,
+      baseName: 'Dual momentum',
+      diffFromPrevious: null,
+      ranAt: new Date(i * 1000).toISOString(),
+      params: { 'Trend days': 200 },
+      settings: DEFAULT_BACKTEST_SETTINGS,
+      benchmark: 'SPY',
+      baseCurrency: null,
+      tickers: ['SPY'],
+      start: '2021-01-04',
+      end: '2023-12-29',
+      metrics: sampleRes.metrics,
+      tradeSummary: sampleRes.trade_summary,
+      dates: sampleRes.dates,
+      equity: sampleRes.equity,
+      strategy: null,
+      pinned,
+    })
+    const allPinned = Array.from({ length: MAX_RUN_HISTORY }, (_, i) => makeItem(i, true))
+    const newest = makeItem(99, false)
+    const afterAppend = appendRunHistory(allPinned, newest)
+    expect(afterAppend).toHaveLength(MAX_RUN_HISTORY)
+    expect(afterAppend[0].id).toBe('run-99')
+
+    expect(numberRunName('Dual momentum', [makeItem(1, false)]).name).toBe('Dual momentum #2')
+    expect(
+      describeRunDiff(
+        makeItem(1, false),
+        { 'Trend days': 150 },
+        DEFAULT_BACKTEST_SETTINGS,
+        ['SPY'],
+        '2021-01-04',
+        '2023-12-29',
+        'Dual momentum'
+      )
+    ).toBe('Trend days 200 → 150')
   })
 
   it('exports daily values CSV with Holding column and formats deposit in assumptions', () => {

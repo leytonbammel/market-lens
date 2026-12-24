@@ -62,11 +62,11 @@ export default function Dashboard() {
   useEffect(() => {
     const token = initialSharedTokenRef.current
     if (!token) return
-    initialSharedTokenRef.current = null
     setActiveView('backtest')
     let cancelled = false
     void decodeSharedStrategy(token).then((payload) => {
       if (cancelled) return
+      initialSharedTokenRef.current = null
       if (payload) {
         useBacktestStore.getState().setPendingSharedStrategy(payload, null)
       } else {

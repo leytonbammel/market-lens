@@ -16,10 +16,12 @@ export interface SavedStrategiesBarProps {
   strategy: Strategy
   settings: BacktestSettings
   benchmark: string | null
+  isDirty: boolean
   onLoadDraft: (
     strategy: Strategy,
     settings: BacktestSettings,
-    benchmark: string | null
+    benchmark: string | null,
+    undoLabel?: string
   ) => void
   onStrategyIdChanged: (id: string, name: string) => void
 }
@@ -50,6 +52,7 @@ export default function SavedStrategiesBar({
   strategy,
   settings,
   benchmark,
+  isDirty,
   onLoadDraft,
   onStrategyIdChanged,
 }: SavedStrategiesBarProps) {
@@ -69,6 +72,7 @@ export default function SavedStrategiesBar({
     text: string
   } | null>(null)
   const [undoDeleted, setUndoDeleted] = useState<SavedStrategy | null>(null)
+  const [shareUrlDisplay, setShareUrlDisplay] = useState<string | null>(null)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -77,10 +81,12 @@ export default function SavedStrategiesBar({
     [strategies, strategy.id]
   )
 
-  const dirty = useMemo(
-    () => isStrategyDirty({ strategy, settings, benchmark }, matchedSaved),
-    [strategy, settings, benchmark, matchedSaved]
-  )
+  const dirty = useMemo(() => {
+    if (matchedSaved) {
+      return isStrategyDirty({ strategy, settings, benchmark }, matchedSaved)
+    }
+    return isDirty
+  }, [strategy, settings, benchmark, matchedSaved, isDirty])
 
   useEffect(() => {
     if (!statusMessage) return
@@ -111,7 +117,7 @@ export default function SavedStrategiesBar({
 
   const handleOpen = (saved: SavedStrategy) => {
     const draft = savedStrategyToDraft(saved)
-    onLoadDraft(draft.strategy, draft.settings, draft.benchmark)
+    onLoadDraft(draft.strategy, draft.settings, draft.benchmark, `Opened "${saved.name}"`)
     setLibraryOpen(false)
     setStatusMessage({ tone: 'info', text: `Opened "${saved.name}".` })
   }
@@ -202,7 +208,7 @@ export default function SavedStrategiesBar({
       })
       if (res.imported.length === 1 && first) {
         const draft = savedStrategyToDraft(first)
-        onLoadDraft(draft.strategy, draft.settings, draft.benchmark)
+        onLoadDraft(draft.strategy, draft.settings, draft.benchmark, `Imported "${first.name}"`)
       } else {
         setLibraryOpen(true)
       }
@@ -215,23 +221,28 @@ export default function SavedStrategiesBar({
     const base = `${window.location.origin}${window.location.pathname}${window.location.search}`
     const res = await buildStrategyShareUrl(base, { strategy, settings, benchmark })
     if (!res.ok) {
+      setShareUrlDisplay(null)
       setStatusMessage({ tone: 'error', text: res.error })
       return
     }
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(res.url)
+        setShareUrlDisplay(res.url)
+        setStatusMessage({
+          tone: 'info',
+          text: 'Share link copied. Opening it previews the strategy without overwriting anyone’s draft.',
+        })
+        return
       }
-      setStatusMessage({
-        tone: 'info',
-        text: 'Share link copied. Opening it previews the strategy without overwriting anyone’s draft.',
-      })
     } catch {
-      setStatusMessage({
-        tone: 'info',
-        text: 'Share link ready (clipboard blocked in this browser).',
-      })
+      // Fall through to read-only URL box
     }
+    setShareUrlDisplay(res.url)
+    setStatusMessage({
+      tone: 'info',
+      text: 'Clipboard unavailable — copy the share link below.',
+    })
   }
 
   return (
@@ -278,6 +289,27 @@ export default function SavedStrategiesBar({
           role={statusMessage.tone === 'error' ? 'alert' : 'status'}
         >
           <span>{statusMessage.text}</span>
+        </div>
+      ) : null}
+
+      {shareUrlDisplay ? (
+        <div className="bt-share-url-row">
+          <input
+            type="text"
+            readOnly
+            aria-label="Shareable strategy link"
+            className="bt-input bt-input--compact mono"
+            value={shareUrlDisplay}
+            onFocus={(e) => e.currentTarget.select()}
+          />
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            aria-label="Hide share link"
+            onClick={() => setShareUrlDisplay(null)}
+          >
+            ×
+          </button>
         </div>
       ) : null}
 

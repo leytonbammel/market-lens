@@ -222,8 +222,12 @@ test.describe('Backtest view', () => {
     await mockAllApiRoutes(page)
     await page.goto('/?t=SPY,GLD&view=backtest')
 
-    // Name and save the strategy
+    // Pristine default template should NOT show "Unsaved changes"
+    await expect(page.getByText('Unsaved changes')).toHaveCount(0)
+
+    // Editing marks unsaved changes; Save clears it
     await page.getByLabel('Strategy name').fill('Saved Trend Alpha')
+    await expect(page.getByText('Unsaved changes')).toBeVisible()
     await page.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(page.getByText('Saved "Saved Trend Alpha".')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Saved (1)' })).toBeVisible()
@@ -231,6 +235,14 @@ test.describe('Backtest view', () => {
     // Reload page and verify strategy persists in library and can be opened
     await page.reload()
     await expect(page.getByRole('button', { name: 'Saved (1)' })).toBeVisible()
+
+    // Make an unsaved edit, switch template, and verify undo toast restores unsaved draft
+    await page.getByLabel('Strategy name').fill('Unsaved Draft WIP')
+    await page.getByLabel('Template').selectOption('ma-cross')
+    await expect(page.locator('.bt-draft-undo-toast')).toBeVisible()
+    await page.locator('.bt-draft-undo-toast').getByRole('button', { name: 'Undo', exact: true }).click()
+    await expect(page.getByLabel('Strategy name')).toHaveValue('Unsaved Draft WIP')
+
     await page.getByRole('button', { name: 'Saved (1)' }).click()
     await expect(page.getByRole('button', { name: /Saved Trend Alpha/i })).toBeVisible()
 
@@ -264,43 +276,42 @@ test.describe('Backtest view', () => {
     await expect(page.getByLabel('Strategy name')).toHaveValue('Saved Trend Alpha (2)')
   })
 
-  test('opens a shared strategy URL without overwriting draft or auto-running', async ({
+  test('clicks Share link and opens the resulting URL in a new page without overwriting draft or auto-running', async ({
     page,
+    browser,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await mockAllApiRoutes(page)
+    await page.goto('/?t=SPY,GLD&view=backtest')
 
-    const payload = {
-      v: 1,
-      s: {
-        name: 'Shared Breakout Idea',
-        kind: 'script',
-        script: 'enter(close > sma(close, 42))\nallocate("slots")',
-        params: {},
-      },
-      cfg: { deposit: 250 },
-      b: 'SPY',
-    }
-    const token =
-      'p.' +
-      Buffer.from(JSON.stringify(payload), 'utf-8')
-        .toString('base64')
-        .replace(/\+/g, '-')
-        .replace(/\//g, '_')
-        .replace(/=+$/, '')
+    await switchToEditableScript(page)
+    await page.getByLabel('Strategy name').fill('Shared Breakout Idea')
+    await page.getByLabel('Strategy script').fill('enter(close > sma(close, 42))\nallocate("slots")')
 
-    await page.goto(`/?t=SPY,GLD&strategy=${encodeURIComponent(token)}`)
+    // Click Share link -> generates compressed URL without hanging
+    await page.getByRole('button', { name: 'Share link' }).click()
+    const urlInput = page.getByLabel('Shareable strategy link')
+    await expect(urlInput).toBeVisible()
+    const shareUrl = await urlInput.inputValue()
+    expect(shareUrl).toContain('strategy=')
 
-    // Automatically switches to Backtest and displays shared banner without overwriting draft or running
-    await expect(page.getByRole('region', { name: 'Shared strategy' })).toBeVisible()
-    await expect(page.getByText('Shared strategy: Shared Breakout Idea')).toBeVisible()
-    await expect(page.getByLabel('Strategy name')).not.toHaveValue('Shared Breakout Idea')
-    await expect(page.getByRole('heading', { name: 'Summary' })).toHaveCount(0)
+    // Open resulting share URL in a separate browser context (different reader's draft)
+    const readerCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+    const page2 = await readerCtx.newPage()
+    await mockAllApiRoutes(page2)
+    await page2.goto(shareUrl)
+
+    // Shows shared banner without overwriting draft or auto-running
+    await expect(page2.getByRole('region', { name: 'Shared strategy' })).toBeVisible()
+    await expect(page2.getByText('Shared strategy: Shared Breakout Idea')).toBeVisible()
+    await expect(page2.getByLabel('Strategy name')).not.toHaveValue('Shared Breakout Idea')
+    await expect(page2.getByRole('heading', { name: 'Summary' })).toHaveCount(0)
 
     // Loading into editor applies the shared strategy
-    await page.getByRole('button', { name: 'Load into editor' }).click()
-    await expect(page.getByLabel('Strategy name')).toHaveValue('Shared Breakout Idea')
-    await expect(page.getByLabel('Strategy script')).toContainText('sma(close, 42)')
+    await page2.getByRole('button', { name: 'Load into editor' }).click()
+    await expect(page2.getByLabel('Strategy name')).toHaveValue('Shared Breakout Idea')
+    await expect(page2.getByLabel('Strategy script')).toContainText('sma(close, 42)')
+    await readerCtx.close()
   })
 
   test('runs 2D sweep heatmap, applies "Use these values", checks stress/walk-forward/account, and compares two runs', async ({
@@ -326,9 +337,10 @@ test.describe('Backtest view', () => {
     await expect(page.getByText(/leave monthly deposits out/i)).toBeVisible()
     await expect(page.getByRole('button', { name: 'Account', exact: true })).toBeVisible()
 
-    // Changed assumptions (stress)
+    // Changed assumptions (stress) including Rebalancing day
     await page.getByRole('button', { name: 'Run assumptions check' }).click()
     await expect(page.getByText(/5× the costs/i).first()).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Rebalancing day' })).toBeVisible()
 
     // Parameters (2D sweep heatmap) & "Use these values"
     await page.getByRole('tab', { name: 'Parameters' }).click()
@@ -345,8 +357,9 @@ test.describe('Backtest view', () => {
     await page.getByRole('tab', { name: 'Walk-forward' }).click()
     await expect(page.getByText(/Walk-forward yearly return/i)).toBeVisible()
 
-    // Luck & timing tab
-    await page.getByRole('tab', { name: 'Luck & timing' }).click()
+    // Range & timing tab
+    await page.getByRole('tab', { name: 'Range & timing' }).click()
+    await expect(page.getByText(/other histories made of the same months/i)).toBeVisible()
     await expect(page.getByText(/The same positions at random times did better/i)).toBeVisible()
 
     // Falls & 1-year tab
