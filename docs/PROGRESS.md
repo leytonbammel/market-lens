@@ -2,7 +2,7 @@
 
 ## Status
 Branch `improvements` (local, never pushed, not merged). Tasks 1-29 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23 after Task 29: 635 backend tests, 236 frontend tests, 34 Playwright E2E tests, build, live development stack. The production stack was last checked at 83198ac.
+Verified 2026-12-23 after the Task 28 review fixes: 650 backend tests, 243 frontend tests, 36 Playwright E2E tests, build, live development stack. The production stack was last checked at 83198ac.
 Upgrade from `main` last checked at `1e01459` (before FRED search and ingest locks).
 
 - [x] Task 1 statistics
@@ -54,13 +54,13 @@ Judgment calls (cost if wrong):
 - FRED prices are daily quotes only: monthly averages (`WTISPLC`) and all indexes, `FRED:SP500` included, cannot be held (use `^GSPC` or `SPY`).
 - "X per Y" FRED units count as prices only for listed currencies (an unlisted one is treated as an index).
 - A non-price FRED series with any value <= 0 uses first differences (and shows as a rate).
-- Index points (`^N225`) and exchange rates are never converted to the base currency, only named in the notice (a portfolio that holds them still mixes; use an ETF).
-- An exchange-rate jump over 5% that reverses the next day is treated as a bad quote (a real one would be ignored; one on the newest day still counts).
+- Index points (`^N225`) and exchange rates are never converted to the base currency, only named in the notice and the printed report (a portfolio that holds them still mixes; use an ETF). Converting indices was rejected: Yahoo labels gauges such as `^VIX` the same way, so one missing from our list would be ruined silently.
+- An exchange-rate jump over 5% is treated as a bad quote if the next day takes back over 70% of it, or if after two or three days less than 10% of it is left (a real one would be ignored; one on the newest days still counts). 30% for runs would drop real AUD and MXN moves of October 2008.
 - The preset holdout is one 70/30 split plus up to five walk-forward tests (either mix can still win by chance).
 
 ## Open items
 - Printed report: the Calendar Returns heading can land on the page before its table (`styles.css`, `#portfolio-calendar.card`).
-- The currency of an imported CSV series is not asked for, so it is not converted, and a basket of CSV series and one currency shows no notice.
+- The currency of an imported CSV series is not asked for, so it is not converted; the notice names it beside a series of known currency.
 - The currency choice appears only when currencies mix or one is chosen; a basket in one currency can be converted with `cur=EUR` in the link.
 - Converted daily figures mix closing times (Tokyo closes hours before the daily exchange rate), which affects same-day correlations and lead/lag most.
 - FRED title matches rank below market results in search (position 8 for "unemployment rate").
@@ -110,6 +110,7 @@ Wave 10 in `docs/ROADMAP.md` (risk-free rate, small items, accessibility). Re-ru
 - [x] Review fixes for Tasks 25-27: takeover of ended jobs' locks, walk-forward test counts and frequency, printed report
 - [x] Task 28 mixed currencies
 - [x] Task 29 search speed and ranking
+- [x] Review fixes for Task 28: bad rates at range ends and in short runs, unknown currencies, gauges, failed currency requests
 - [ ] Task 30 risk-free rate
 - [ ] Task 31 small items
 - [ ] Task 32 accessibility
