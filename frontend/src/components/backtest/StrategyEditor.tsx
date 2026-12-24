@@ -367,7 +367,7 @@ export default function StrategyEditor({
               <optgroup key={group} label={group}>
                 {items.map((tpl) => (
                   <option key={tpl.id} value={tpl.id}>
-                    {tpl.blocks ? `${tpl.name} (Blocks)` : tpl.name}
+                    {tpl.name}
                   </option>
                 ))}
               </optgroup>
