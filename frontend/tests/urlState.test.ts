@@ -190,6 +190,23 @@ describe('urlState utilities', () => {
     expect(parseUrlState('?w=30', '2026-12-23').baseCurrency).toBeUndefined()
   })
 
+  it('round-trips the risk-free rate, and resets it for a basket without one', () => {
+    const base = {
+      selectedTickers: ['SPY'],
+      datePreset: '2Y' as const,
+      dateRange: { start: '2024-12-23', end: '2026-12-23' },
+      window: 90,
+      focusPair: null,
+    }
+    expect(serializeUrlState({ ...base, riskFree: null })).not.toContain('rf=')
+    const qs = serializeUrlState({ ...base, riskFree: 'tbill' })
+    expect(qs).toContain('&rf=tbill')
+    expect(parseUrlState(qs, '2026-12-23').riskFree).toBe('tbill')
+    expect(parseUrlState('?rf=tbill', '2026-12-23')).toMatchObject({ hasParams: true, riskFree: 'tbill' })
+    expect(parseUrlState('?t=SPY&rf=5', '2026-12-23').riskFree).toBeNull()
+    expect(parseUrlState('?w=30', '2026-12-23').riskFree).toBeUndefined()
+  })
+
   it('resets the regime for a shared basket without one, and ignores bad values', () => {
     const defaults = { heatmapRegime: 'all', stressBenchmark: 'SPY' }
     expect(parseUrlState('?t=XLK,XLF', '2026-12-23')).toMatchObject(defaults)

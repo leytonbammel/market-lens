@@ -1420,6 +1420,11 @@ button {
   overflow-wrap: anywhere;
 }
 
+.risk-free-control {
+  display: flex;
+  margin-bottom: var(--space-3);
+}
+
 .currency-notice-control {
   display: inline-flex;
   align-items: center;

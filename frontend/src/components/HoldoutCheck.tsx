@@ -1,5 +1,10 @@
 import { Fragment } from 'react'
-import type { HoldoutResult, WalkForward, WeightPresetResponse } from '../api/marketApi.ts'
+import type {
+  HoldoutResult,
+  RiskFreeRate,
+  WalkForward,
+  WeightPresetResponse,
+} from '../api/marketApi.ts'
 import { formatPercent, formatSignedPercent, formatSignedRatio } from '../utils/assetStats.ts'
 import {
   formatHoldoutBasis,
@@ -8,13 +13,17 @@ import {
   formatWalkForward,
   WEIGHT_PRESETS,
 } from '../utils/portfolio.ts'
+import { formatSharpeLabel } from '../utils/riskFree.ts'
 import Card from './Card.tsx'
 
-const ROWS: { label: string; format: (result: HoldoutResult) => string }[] = [
+const ROWS: {
+  label: string | ((riskFree: RiskFreeRate | null | undefined) => string)
+  format: (result: HoldoutResult) => string
+}[] = [
   { label: 'Total return', format: (r) => formatSignedPercent(r.total_return) },
   { label: 'Ann. return', format: (r) => formatSignedPercent(r.ann_return) },
   { label: 'Ann. volatility', format: (r) => formatPercent(r.ann_vol) },
-  { label: 'Sharpe (rf = 0)', format: (r) => formatSignedRatio(r.sharpe) },
+  { label: (rf) => formatSharpeLabel(rf), format: (r) => formatSignedRatio(r.sharpe) },
   { label: 'Max drawdown', format: (r) => formatSignedPercent(r.max_drawdown) },
 ]
 
@@ -106,9 +115,11 @@ export default function HoldoutCheck({ preset }: { preset: WeightPresetResponse 
                 </tr>
               </thead>
               <tbody>
-                {ROWS.map((row) => (
-                  <tr key={row.label}>
-                    <th scope="row">{row.label}</th>
+                {ROWS.map((row, i) => (
+                  <tr key={i}>
+                    <th scope="row">
+                      {typeof row.label === 'string' ? row.label : row.label(holdout.risk_free)}
+                    </th>
                     <td className="is-num mono">{row.format(fitted)}</td>
                     <td className="is-num mono">{row.format(equal)}</td>
                   </tr>

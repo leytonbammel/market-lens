@@ -5,6 +5,7 @@ import type { CCFBest, CCFPoint } from '../utils/ccf.ts'
 import { parseUploadError, type UploadedSeries, type UploadProblem } from '../utils/csvImport.ts'
 import type { JobState } from '../utils/ingestion.ts'
 import type { SeriesKind } from '../utils/pairChart.ts'
+import type { RiskFreeChoice } from '../utils/riskFree.ts'
 import { keepForSameBasket, keepForSamePair } from '../utils/placeholder.ts'
 
 const BASE = '/api'
@@ -91,6 +92,14 @@ export interface RollingPairResponse {
   beta: (number | null)[]
 }
 
+/** The risk-free rate in a Sharpe ratio, over that ratio's own dates. */
+export interface RiskFreeRate {
+  ticker: string
+  currency: string
+  /** Yearly, as a fraction; null when it is not known, and then there is no ratio. */
+  rate: number | null
+}
+
 export interface AssetStatRow {
   ticker: string
   kind: 'price' | 'rate'
@@ -103,6 +112,8 @@ export interface AssetStatRow {
   ann_return: number | null
   ann_vol: number | null
   sharpe: number | null
+  /** Null for a rate of 0. */
+  risk_free?: RiskFreeRate | null
   max_drawdown: number | null
   change: number
   /** The unit of `last` and `change`: "GBp" is pence. Null for rates and index points. */
@@ -275,6 +286,8 @@ export interface PresetHoldout {
   weights: Record<string, number>
   /** Left out of the test only, because they did not move before the split. */
   excluded: PortfolioExcludedAsset[]
+  /** In both Sharpe ratios; null for a rate of 0. */
+  risk_free?: RiskFreeRate | null
   preset: HoldoutResult | null
   equal_weight: HoldoutResult | null
   /** Null when `reason` is set. */
@@ -288,6 +301,7 @@ export interface WalkForwardSplit {
   weights: Record<string, number>
   /** Left out of this split only, because they had not moved before it. */
   excluded: PortfolioExcludedAsset[]
+  risk_free?: RiskFreeRate | null
   preset: HoldoutResult
   equal_weight: HoldoutResult
 }
@@ -334,6 +348,8 @@ export interface PortfolioResponse {
   ann_return: number | null
   ann_vol: number | null
   sharpe: number | null
+  /** Null for a rate of 0. */
+  risk_free?: RiskFreeRate | null
   max_drawdown: number | null
   risk_contribution: Record<string, number | null>
   excluded: PortfolioExcludedAsset[]
@@ -571,6 +587,10 @@ function baseParam(base: string | null): string {
   return base ? `&base=${encodeURIComponent(base)}` : ''
 }
 
+function riskFreeParam(choice: RiskFreeChoice | null): string {
+  return choice ? `&rf=${choice}` : ''
+}
+
 export function useAssetCurrencies(tickers: string[]) {
   const base = useMarketStore((s) => s.baseCurrency)
   return useQuery<AssetCurrenciesResponse>({
@@ -684,11 +704,12 @@ export function useRollingPair(
 
 export function useAssetStats(tickers: string[], start: string, end: string) {
   const base = useMarketStore((s) => s.baseCurrency)
+  const riskFree = useMarketStore((s) => s.riskFree)
   return useQuery<AssetStatRow[]>({
-    queryKey: ['assetStats', tickers, start, end, base],
+    queryKey: ['assetStats', tickers, start, end, base, riskFree],
     queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/assets/stats?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}${baseParam(base)}`,
+        `${BASE}/assets/stats?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}${baseParam(base)}${riskFreeParam(riskFree)}`,
         { signal }
       ),
     enabled: tickers.length >= 1,
@@ -809,6 +830,7 @@ export function usePortfolio(
   benchmark: string
 ) {
   const base = useMarketStore((s) => s.baseCurrency)
+  const riskFree = useMarketStore((s) => s.riskFree)
   const validWeights =
     tickers.length >= 1 &&
     weights.length === tickers.length &&
@@ -816,10 +838,10 @@ export function usePortfolio(
     weights.reduce((sum, w) => sum + w, 0) > 0
 
   return useQuery<PortfolioResponse>({
-    queryKey: ['portfolio', tickers, weights, start, end, benchmark, base],
+    queryKey: ['portfolio', tickers, weights, start, end, benchmark, base, riskFree],
     queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/portfolio?tickers=${encodeURIComponent(tickers.join(','))}&weights=${encodeURIComponent(weights.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&benchmark=${encodeURIComponent(benchmark)}${baseParam(base)}`,
+        `${BASE}/portfolio?tickers=${encodeURIComponent(tickers.join(','))}&weights=${encodeURIComponent(weights.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&benchmark=${encodeURIComponent(benchmark)}${baseParam(base)}${riskFreeParam(riskFree)}`,
         { signal }
       ),
     enabled: validWeights,
@@ -833,10 +855,27 @@ export function fetchWeightPreset(
   start: string,
   end: string,
   base: string | null,
+  riskFree: RiskFreeChoice | null,
   signal: AbortSignal
 ): Promise<WeightPresetResponse> {
   return fetchJson(
-    `${BASE}/portfolio/preset?tickers=${encodeURIComponent(tickers.join(','))}&method=${method}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}${baseParam(base)}`,
+    `${BASE}/portfolio/preset?tickers=${encodeURIComponent(tickers.join(','))}&method=${method}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}${baseParam(base)}${riskFreeParam(riskFree)}`,
     { signal }
   )
+}
+
+/** The answer for a preset with the current settings; null asks for nothing. */
+export function useWeightPreset(
+  tickers: string[],
+  method: WeightPresetMethod | null,
+  start: string,
+  end: string
+) {
+  const base = useMarketStore((s) => s.baseCurrency)
+  const riskFree = useMarketStore((s) => s.riskFree)
+  return useQuery<WeightPresetResponse>({
+    queryKey: ['weightPreset', tickers, method, start, end, base, riskFree],
+    queryFn: ({ signal }) => fetchWeightPreset(tickers, method!, start, end, base, riskFree, signal),
+    enabled: method !== null,
+  })
 }

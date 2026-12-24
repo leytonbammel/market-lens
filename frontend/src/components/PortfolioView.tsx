@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import {
   fetchWeightPreset,
   usePortfolio,
+  useWeightPreset,
   type AssetCurrenciesResponse,
   type PortfolioResponse,
   type WeightPresetMethod,
@@ -65,6 +66,7 @@ import {
 import { getStressBenchmarkOptions, getStressBenchmarkProblem } from '../utils/stress.ts'
 import { formatPrintCurrency } from '../utils/currency.ts'
 import { todayIso } from '../utils/dates.ts'
+import { formatSharpeLabel } from '../utils/riskFree.ts'
 import { getPortfolioSections } from '../utils/sections.ts'
 import CalendarReturnsCard from './CalendarReturnsCard.tsx'
 import Card from './Card.tsx'
@@ -119,6 +121,7 @@ export default function PortfolioView({
   const appliedPreset = useMarketStore((s) => s.appliedWeightPreset)
   const setAppliedPreset = useMarketStore((s) => s.setAppliedWeightPreset)
   const baseCurrency = useMarketStore((s) => s.baseCurrency)
+  const riskFree = useMarketStore((s) => s.riskFree)
   const dateRange = useResolvedDateRange()
   const tokens = useChartTokens()
   const queryClient = useQueryClient()
@@ -259,6 +262,7 @@ export default function PortfolioView({
         start,
         end,
         baseCurrency,
+        riskFree,
         request.signal
       )
       if (request.signal.aborted) return
@@ -270,7 +274,7 @@ export default function PortfolioView({
       discardEdits()
       setPortfolioWeights(weights)
       setDrafts(buildWeightDrafts(selectedTickers, weights))
-      setAppliedPreset({ response, weights, tickersKey, rangeKey: `${start} ${end}` })
+      setAppliedPreset({ response, weights, tickersKey, rangeKey: `${start} ${end}`, riskFree })
       const nextWeights = resolvePortfolioWeights(selectedTickers, weights)
       const nextCached = queryClient.getQueryData<PortfolioResponse>([
         'portfolio',
@@ -280,6 +284,7 @@ export default function PortfolioView({
         end,
         benchmark,
         baseCurrency,
+        riskFree,
       ])
       if (
         (data && data.data_version !== response.data_version) ||
@@ -377,6 +382,24 @@ export default function PortfolioView({
       appliedPreset &&
         isPresetDataStale(activePreset, data, appliedPreset.rangeKey, currentRangeKey)
     )
+  // The risk-free rate changes no weights, only the Sharpe ratios of the holdout check, so that
+  // is asked for again. An answer for changed prices would be about other weights.
+  const isHoldoutOutdated = Boolean(
+    activePreset &&
+      appliedPreset &&
+      presetSampleStatus !== 'other_range' &&
+      (appliedPreset.riskFree !== riskFree || activePreset.holdout?.risk_free?.rate === null)
+  )
+  const { data: currentPreset } = useWeightPreset(
+    selectedTickers,
+    isHoldoutOutdated && activePreset ? activePreset.method : null,
+    dateRange.start,
+    dateRange.end
+  )
+  const holdoutPreset =
+    isHoldoutOutdated && currentPreset?.data_version === activePreset?.data_version
+      ? (currentPreset ?? activePreset)
+      : activePreset
   const actualStart = hasSeries && data ? formatPortfolioDate(data.dates[0], data.frequency) : null
   const actualEnd =
     hasSeries && data
@@ -928,8 +951,8 @@ export default function PortfolioView({
             </MethodDisclosure>
           </Card>
 
-          {activePreset && presetSampleStatus !== 'other_range' && (
-            <HoldoutCheck preset={activePreset} />
+          {holdoutPreset && presetSampleStatus !== 'other_range' && (
+            <HoldoutCheck preset={holdoutPreset} />
           )}
         </div>
 
@@ -1061,7 +1084,7 @@ export default function PortfolioView({
                     <span className="metric-value">{formatPercent(data.ann_vol)}</span>
                   </div>
                   <div className="metric-box">
-                    <span className="metric-label">Sharpe (rf = 0)</span>
+                    <span className="metric-label">{formatSharpeLabel(data.risk_free)}</span>
                     <span className={`metric-value ${toneClass(data.sharpe)}`}>
                       {formatSignedRatio(data.sharpe)}
                     </span>
@@ -1209,8 +1232,12 @@ export default function PortfolioView({
 
                 <MethodDisclosure>
                   <p>
-                    {periodLabels.adverb} rebalanced historical simulation on common dates; Sharpe
-                    uses rf = 0.
+                    {periodLabels.adverb} rebalanced historical simulation on common dates.
+                    Sharpe is the annualised return
+                    {data.risk_free
+                      ? ' minus the annualised yield of the 3-month US T-bill over the same dates,'
+                      : ' (risk-free rate 0)'}{' '}
+                    divided by the annualised volatility.
                   </p>
                 </MethodDisclosure>
               </>

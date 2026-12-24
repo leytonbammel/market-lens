@@ -16,6 +16,7 @@ import {
   SortDirection,
 } from '../utils/assetStats.ts'
 import { buildAssetStatsCsv, triggerCsvDownload } from '../utils/csv.ts'
+import { formatSharpeLabel, formatStatsSharpe } from '../utils/riskFree.ts'
 import Card from './Card.tsx'
 import MethodDisclosure from './MethodDisclosure.tsx'
 
@@ -104,12 +105,14 @@ export default function AssetStatsTable() {
   const hasPriceSeries = sortedRows.some((r) => r.kind === 'price')
   const isGroupedByKind = hasRateSeries && hasPriceSeries && isUnitDependentSortKey(sortKey)
 
+  const sharpeBasis = formatStatsSharpe(sortedRows)
+
   return (
     <Card
       title="Asset Summary Statistics"
       subtitle={
         sortedRows.length > 0
-          ? `${sortedRows.length} of ${selectedTickers.length} assets · ${dateRange.start} to ${dateRange.end} · Sharpe assumes rf = 0`
+          ? `${sortedRows.length} of ${selectedTickers.length} assets · ${dateRange.start} to ${dateRange.end}${sharpeBasis ? ` · ${sharpeBasis}` : ''}`
           : undefined
       }
       actions={
@@ -206,7 +209,10 @@ export default function AssetStatsTable() {
                     {formatSignedPercent(row.ann_return)}
                   </td>
                   <td className="is-num mono">{formatAnnVol(row.ann_vol, row.kind)}</td>
-                  <td className={`is-num mono ${toneClass(row.sharpe)}`}>
+                  <td
+                    className={`is-num mono ${toneClass(row.sharpe)}`}
+                    title={row.investable ? formatSharpeLabel(row.risk_free) : undefined}
+                  >
                     {formatSignedRatio(row.sharpe)}
                   </td>
                   <td className={`is-num mono ${toneClass(row.max_drawdown)}`}>

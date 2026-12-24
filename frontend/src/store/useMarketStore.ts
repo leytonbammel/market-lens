@@ -16,6 +16,7 @@ import {
   type AppliedWeightPreset,
 } from '../utils/portfolio.ts'
 import { canonicalTicker, getKnownTickerName, MAX_TICKERS, PresetAsset, sanitizeTickers, TICKER_RE } from '../utils/presets.ts'
+import { isRiskFreeChoice, type RiskFreeChoice } from '../utils/riskFree.ts'
 import {
   DEFAULT_REGIME,
   DEFAULT_STRESS_BENCHMARK,
@@ -44,6 +45,8 @@ interface PersistedSlice {
   portfolioBenchmark: string
   /** Prices are converted to it; null shows them as quoted. */
   baseCurrency: string | null
+  /** What Sharpe ratios are measured against; null is a rate of 0. */
+  riskFree: RiskFreeChoice | null
 }
 
 export interface MarketStore extends PersistedSlice {
@@ -75,6 +78,7 @@ export interface MarketStore extends PersistedSlice {
   resetPortfolioWeights: () => void
   setPortfolioBenchmark: (benchmark: string) => void
   setBaseCurrency: (base: string | null) => void
+  setRiskFree: (choice: RiskFreeChoice | null) => void
   setAppliedWeightPreset: (preset: AppliedWeightPreset | null) => void
 
   setHeatmapClustered: (clustered: boolean) => void
@@ -190,6 +194,7 @@ function applyUrlOverrides(base: PersistedSlice): PersistedSlice {
     stressBenchmark: parsed.stressBenchmark ?? base.stressBenchmark,
     portfolioBenchmark: parsed.portfolioBenchmark ?? base.portfolioBenchmark,
     baseCurrency: parsed.baseCurrency !== undefined ? parsed.baseCurrency : base.baseCurrency,
+    riskFree: parsed.riskFree !== undefined ? parsed.riskFree : base.riskFree,
   }
 }
 
@@ -207,6 +212,7 @@ const initialPersisted: PersistedSlice = applyUrlOverrides({
   stressBenchmark: DEFAULT_STRESS_BENCHMARK,
   portfolioBenchmark: DEFAULT_PORTFOLIO_BENCHMARK,
   baseCurrency: null,
+  riskFree: null,
 })
 
 export const useMarketStore = create<MarketStore>()(
@@ -346,6 +352,8 @@ export const useMarketStore = create<MarketStore>()(
 
       setBaseCurrency: (base) => set({ baseCurrency: isBaseCurrency(base) ? base : null }),
 
+      setRiskFree: (choice) => set({ riskFree: isRiskFreeChoice(choice) ? choice : null }),
+
       setAppliedWeightPreset: (appliedWeightPreset) => set({ appliedWeightPreset }),
 
       setHeatmapClustered: (heatmapClustered) => set({ heatmapClustered }),
@@ -376,6 +384,7 @@ export const useMarketStore = create<MarketStore>()(
         stressBenchmark: state.stressBenchmark,
         portfolioBenchmark: state.portfolioBenchmark,
         baseCurrency: state.baseCurrency,
+        riskFree: state.riskFree,
       }),
       merge: (persistedState, currentState) => {
         const persisted = (persistedState ?? {}) as Partial<PersistedSlice>
@@ -409,6 +418,7 @@ export const useMarketStore = create<MarketStore>()(
             currentState.portfolioBenchmark
           ),
           baseCurrency: isBaseCurrency(persisted.baseCurrency) ? persisted.baseCurrency : null,
+          riskFree: isRiskFreeChoice(persisted.riskFree) ? persisted.riskFree : null,
         }
         if (combined.focusPair && !isPairSelected(combined.focusPair, combined.selectedTickers)) {
           combined.focusPair = null

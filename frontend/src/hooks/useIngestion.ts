@@ -25,6 +25,7 @@ const DATA_QUERY_KEYS = [
   ['correlationMatrix'],
   ['stressCorrelations'],
   ['portfolio'],
+  ['weightPreset'],
   ['pairChart'],
   ['ccf'],
   ['cointegration'],

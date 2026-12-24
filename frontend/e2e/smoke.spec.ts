@@ -1297,3 +1297,70 @@ test('currencies that cannot be loaded are reported with a retry', async ({ page
   await expect(notice).toContainText('Mixed currencies')
   await expect(alert).toHaveCount(0)
 })
+
+for (const width of [1440, 390]) {
+  test(`every Sharpe ratio can be taken over the T-bill at ${width}px`, async ({ page }) => {
+    const loaded: string[] = []
+    page.on('request', (req) => {
+      if (req.url().endsWith('/api/assets/load')) loaded.push(...req.postDataJSON().tickers)
+    })
+    await page.setViewportSize({ width, height: 900 })
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=SPY,GLD&view=portfolio')
+    const growth = page.locator('#portfolio-growth')
+    const holdout = page.locator('#portfolio-holdout')
+    await expect(growth).toContainText('Sharpe (rf = 0)')
+    await page.getByRole('button', { name: 'Minimum variance' }).click()
+    await expect(holdout).toContainText('Sharpe (rf = 0)')
+    expect(loaded).not.toContain('FRED:DTB3')
+
+    await page.getByLabel('Risk-free rate').selectOption('tbill')
+    await expect(growth).toContainText('Sharpe (rf = 4.3% US T-bill)')
+    await expect(growth).toContainText('+0.84')
+    await expect(holdout).toContainText('Sharpe (rf = 4.3% US T-bill)') // the weights stay applied
+    await expect(page.getByText('Sharpe (rf = 0)')).toHaveCount(0)
+    await expect.poll(() => loaded).toContain('FRED:DTB3')
+    await expect(page.locator('.ticker-chip')).toHaveCount(2)
+    await expect(page).toHaveURL(/[?&]rf=tbill/)
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+    ).toBe(true)
+
+    await page.emulateMedia({ media: 'print' })
+    await expect(page.locator('.risk-free-notice')).toContainText('FRED:DTB3')
+    await expect(page.getByLabel('Risk-free rate')).toBeHidden()
+    await page.emulateMedia({ media: 'screen' })
+
+    await page.reload()
+    await expect(growth).toContainText('Sharpe (rf = 4.3% US T-bill)')
+    await page.getByRole('tab', { name: /Stats/ }).click()
+    await expect(page.getByText(/Sharpe over the US T-bill, rf = 4\.3%/)).toBeVisible()
+    await page.getByLabel('Risk-free rate').selectOption('')
+    await expect(page.getByText(/Sharpe assumes rf = 0/)).toBeVisible()
+    await expect(page).not.toHaveURL(/rf=/)
+  })
+}
+
+test('the T-bill rate says that it is in dollars, and that it could not be loaded', async ({
+  page,
+}) => {
+  await mockAllApiRoutes(page)
+  const forced: string[] = []
+  await page.route('**/api/assets/load', (route) => {
+    const { tickers, force } = route.request().postDataJSON()
+    if (force) forced.push(...tickers)
+    const isBill = tickers.includes('FRED:DTB3')
+    const jobs = isBill ? [{ ticker: 'FRED:DTB3', job_id: 'b' }] : []
+    return route.fulfill({ json: { jobs, fresh: isBill ? [] : tickers } })
+  })
+  await page.route('**/api/assets/jobs?*', (route) =>
+    route.fulfill({ json: [{ job_id: 'b', state: 'error', detail: 'FRED_API_KEY is not set' }] })
+  )
+  await page.goto('/?t=7203.T,SPY&view=stats&rf=tbill')
+  const notice = page.locator('.risk-free-notice')
+  await expect(notice).toContainText('US dollar rate, but these returns are not in dollars: 7203.T (JPY)')
+  await expect(notice).toContainText('Loading')
+  await expect(notice).toContainText('FRED:DTB3 failed to load: FRED_API_KEY is not set')
+  await notice.getByRole('button', { name: 'Retry' }).click()
+  await expect.poll(() => forced).toEqual(['FRED:DTB3'])
+})

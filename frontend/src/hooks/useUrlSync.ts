@@ -13,6 +13,7 @@ export function useUrlSync(): string {
   const stressBenchmark = useMarketStore((s) => s.stressBenchmark)
   const portfolioBenchmark = useMarketStore((s) => s.portfolioBenchmark)
   const baseCurrency = useMarketStore((s) => s.baseCurrency)
+  const riskFree = useMarketStore((s) => s.riskFree)
   const dateRange = useResolvedDateRange()
 
   const queryString = serializeUrlState({
@@ -27,6 +28,7 @@ export function useUrlSync(): string {
     stressBenchmark,
     portfolioBenchmark,
     baseCurrency,
+    riskFree,
   })
 
   useEffect(() => {

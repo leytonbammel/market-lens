@@ -7,6 +7,30 @@ import {
 } from '../src/utils/csv.ts'
 
 describe('CSV export utilities', () => {
+  it('says which risk-free rate each Sharpe ratio uses', () => {
+    const row = {
+      ticker: 'SPY',
+      kind: 'price' as const,
+      investable: true,
+      observations: 2,
+      start: '2025-01-02',
+      end: '2025-12-31',
+      last: 1,
+      total_return: 0,
+      ann_return: 0,
+      ann_vol: 0.1,
+      sharpe: 0,
+      max_drawdown: 0,
+      change: 0,
+      currency: 'USD',
+      risk_free: null,
+    }
+    const missing = { ticker: 'FRED:DTB3', currency: 'USD', rate: null }
+    const lines = buildAssetStatsCsv([row, { ...row, sharpe: null, risk_free: missing }]).split('\r\n')
+    expect(lines[1]).toMatch(/,USD,0,$/)
+    expect(lines[2]).toMatch(/,USD,,FRED:DTB3$/)
+  })
+
   it('escapes commas, quotes, and newlines per RFC 4180', () => {
     expect(escapeCsvCell('SPY')).toBe('SPY')
     expect(escapeCsvCell('CL=F')).toBe('CL=F')
@@ -98,6 +122,7 @@ describe('CSV export utilities', () => {
         max_drawdown: -0.084,
         change: 73.4,
         currency: 'USD',
+        risk_free: { ticker: 'FRED:DTB3', currency: 'USD', rate: 0.0431 },
       },
       {
         ticker: 'FRED:DGS10',
@@ -117,11 +142,11 @@ describe('CSV export utilities', () => {
     ])
     const lines = csv.trim().split('\r\n')
     expect(lines[0]).toBe(
-      'Ticker,Kind,Start,End,Observations,Last,Change,Total Return,Annualized Return,Annualized Volatility,Sharpe Ratio,Max Drawdown,Currency'
+      'Ticker,Kind,Start,End,Observations,Last,Change,Total Return,Annualized Return,Annualized Volatility,Sharpe Ratio,Max Drawdown,Currency,Sharpe Risk-Free Rate,Risk-Free Series'
     )
     expect(lines[1]).toBe(
-      'SPY,price,2025-01-02,2025-12-31,252,580.12,73.4,0.145,0.146,0.152,0.96,-0.084,USD'
+      'SPY,price,2025-01-02,2025-12-31,252,580.12,73.4,0.145,0.146,0.152,0.96,-0.084,USD,0.0431,FRED:DTB3'
     )
-    expect(lines[2]).toBe('FRED:DGS10,rate,2025-01-02,2025-12-31,250,4.25,0.35,,,0.88,,,')
+    expect(lines[2]).toBe('FRED:DGS10,rate,2025-01-02,2025-12-31,250,4.25,0.35,,,0.88,,,,,')
   })
 })

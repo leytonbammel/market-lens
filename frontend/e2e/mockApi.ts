@@ -54,6 +54,13 @@ export const SAMPLE_HOLDOUT = {
   },
 }
 
+/** What the API returns beside a Sharpe ratio when `rf=tbill` is asked for. */
+function mockRiskFree(url: URL) {
+  return url.searchParams.get('rf') === 'tbill'
+    ? { ticker: 'FRED:DTB3', currency: 'USD', rate: 0.0431 }
+    : null
+}
+
 /** Monthly returns of a line on SAMPLE_DATES, whose first month holds only its base value. */
 export function sampleCalendarReturns(returns: number[]) {
   return {
@@ -297,6 +304,7 @@ export async function mockAllApiRoutes(page: Page) {
             ann_return: totalReturn,
             ann_vol: rate ? 0.45 : 0.14 + idx * 0.03,
             sharpe: investable ? Number((1.1 - idx * 0.2).toFixed(2)) : null,
+            risk_free: investable ? mockRiskFree(url) : null,
             max_drawdown: investable ? Number((-0.05 - idx * 0.02).toFixed(3)) : null,
             change: rate ? 0.35 : 12.5,
           }
@@ -410,7 +418,7 @@ export async function mockAllApiRoutes(page: Page) {
         limited_by: null,
         note: 'In-sample.',
         data_version: 'mock-v1',
-        holdout: SAMPLE_HOLDOUT,
+        holdout: { ...SAMPLE_HOLDOUT, risk_free: mockRiskFree(url) },
       })
     }
 
@@ -434,7 +442,8 @@ export async function mockAllApiRoutes(page: Page) {
         calendar_returns: sampleCalendarReturns([0.024, 0.0166, -0.0058, 0.0357, 0.0299]),
         ann_return: 0.142,
         ann_vol: 0.118,
-        sharpe: 1.2,
+        sharpe: mockRiskFree(url) ? 0.84 : 1.2,
+        risk_free: mockRiskFree(url),
         max_drawdown: -0.042,
         risk_contribution: riskContribution,
         excluded,

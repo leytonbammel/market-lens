@@ -20,6 +20,7 @@ import {
   isHeatmapRegime,
   type HeatmapRegime,
 } from './stress.ts'
+import { isRiskFreeChoice, type RiskFreeChoice } from './riskFree.ts'
 import type { DashboardView } from './views.ts'
 import { parseViewParam } from './views.ts'
 
@@ -44,6 +45,8 @@ export interface ParsedUrlState {
   portfolioBenchmark?: string
   /** Null is "as quoted". */
   baseCurrency?: string | null
+  /** Null is a rate of 0. */
+  riskFree?: RiskFreeChoice | null
 }
 
 export interface SerializableUrlState {
@@ -59,6 +62,8 @@ export interface SerializableUrlState {
   portfolioBenchmark?: string
   /** Null is "as quoted". */
   baseCurrency?: string | null
+  /** Null is a rate of 0. */
+  riskFree?: RiskFreeChoice | null
 }
 
 const VALID_MIN_WINDOW = 10
@@ -195,6 +200,14 @@ export function parseUrlState(search: string, today: string = todayIso()): Parse
     result.baseCurrency = null
   }
 
+  const rawRiskFree = params.get('rf')?.trim().toLowerCase()
+  if (isRiskFreeChoice(rawRiskFree)) {
+    result.hasParams = true
+    result.riskFree = rawRiskFree
+  } else if (result.selectedTickers !== undefined) {
+    result.riskFree = null
+  }
+
   return result
 }
 
@@ -236,5 +249,6 @@ export function serializeUrlState(state: SerializableUrlState): string {
     parts.push(`bench_p=${encodeURIComponent(state.portfolioBenchmark)}`)
   }
   if (state.baseCurrency) parts.push(`cur=${state.baseCurrency}`)
+  if (state.riskFree) parts.push(`rf=${state.riskFree}`)
   return `?${parts.join('&')}`
 }

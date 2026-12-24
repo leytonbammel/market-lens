@@ -70,6 +70,8 @@ export function buildAssetStatsCsv(rows: AssetStatRow[]): string {
     'Sharpe Ratio',
     'Max Drawdown',
     'Currency',
+    'Sharpe Risk-Free Rate',
+    'Risk-Free Series',
   ]
 
   const body = rows.map((row) => [
@@ -86,6 +88,9 @@ export function buildAssetStatsCsv(rows: AssetStatRow[]): string {
     row.sharpe,
     row.max_drawdown,
     row.currency,
+    // Blank for what has no Sharpe ratio, and where the rate is not known.
+    row.investable ? (row.risk_free ? row.risk_free.rate : 0) : null,
+    row.risk_free?.ticker,
   ])
 
   return serializeCsvRows([header, ...body])

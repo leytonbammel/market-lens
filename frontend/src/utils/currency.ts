@@ -33,7 +33,7 @@ export function isBaseCurrency(raw: unknown): raw is string {
   return (BASE_CURRENCIES as readonly unknown[]).includes(raw)
 }
 
-function list(items: string[]): string {
+export function listShort(items: string[]): string {
   if (items.length <= MAX_LISTED + 1) return items.join(', ')
   return `${items.slice(0, MAX_LISTED).join(', ')} and ${items.length - MAX_LISTED} more`
 }
@@ -122,7 +122,7 @@ export function buildCurrencyNotice(
     for (const { ticker, currency } of data.assets) {
       if (currency) byCurrency.set(currency, [...(byCurrency.get(currency) ?? []), ticker])
     }
-    const groups = Array.from(byCurrency, ([code, tickers]) => `${code} (${list(tickers)})`)
+    const groups = Array.from(byCurrency, ([code, tickers]) => `${code} (${listShort(tickers)})`)
     // The first load of a ticker is what stores its currency.
     const isSettled = ({ ticker, reason }: AssetCurrency) =>
       reason !== 'unknown' ||
@@ -136,7 +136,7 @@ export function buildCurrencyNotice(
       return {
         tag: 'Currency not known',
         text:
-          `The currency of ${list(unknown)} is not known; the other prices are in ` +
+          `The currency of ${listShort(unknown)} is not known; the other prices are in ` +
           `${groups.join(', ')}. If they differ, exchange-rate moves are missing from the ` +
           'comparison, including portfolio returns, beta and weight presets.',
         failedRates: [],
@@ -148,7 +148,7 @@ export function buildCurrencyNotice(
         `Prices are in ${groups.join(', ')}. Every return is measured in its own currency, so ` +
         'exchange-rate moves are missing from the comparison, including portfolio returns, beta ' +
         'and weight presets.' +
-        (unknown.length > 0 ? ` The currency of ${list(unknown)} is not known.` : ''),
+        (unknown.length > 0 ? ` The currency of ${listShort(unknown)} is not known.` : ''),
       failedRates: [],
     }
   }
@@ -164,12 +164,12 @@ export function buildCurrencyNotice(
   const left = data.assets.filter((a) => isLeftOut(a, base))
   const parts = [
     converted.length > 0
-      ? `Converted with Yahoo's daily exchange rates: ${list(converted.map((a) => `${a.ticker} (${a.currency})`))}. ` +
+      ? `Converted with Yahoo's daily exchange rates: ${listShort(converted.map((a) => `${a.ticker} (${a.currency})`))}. ` +
         'Exchanges and currency markets close at different hours, so converted daily moves can be off by part of a day.'
       : left.length === 0
         ? `Every price is already in ${base}.`
         : '',
-    left.length > 0 ? `Not converted: ${list(left.map(describeUnconverted))}.` : '',
+    left.length > 0 ? `Not converted: ${listShort(left.map(describeUnconverted))}.` : '',
   ]
   return {
     tag,

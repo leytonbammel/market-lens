@@ -20,6 +20,7 @@ import PairSelectorBar from '../components/PairSelectorBar.tsx'
 import PerformanceCard from '../components/PerformanceCard.tsx'
 import PortfolioView from '../components/PortfolioView.tsx'
 import PresetsMenu from '../components/PresetsMenu.tsx'
+import RiskFreeControl from '../components/RiskFreeControl.tsx'
 import RollingPairCard from '../components/RollingPairCard.tsx'
 import SectionNav from '../components/SectionNav.tsx'
 import ShortcutsHelpModal from '../components/ShortcutsHelpModal.tsx'
@@ -37,6 +38,7 @@ import { getRatesToLoad, withRateStatuses } from '../utils/currency.ts'
 import { formatRangeToggleLabel } from '../utils/dates.ts'
 import { isJobTerminal } from '../utils/ingestion.ts'
 import { getPortfolioBenchmarkToLoad } from '../utils/portfolio.ts'
+import { getRiskFreeTickerToLoad } from '../utils/riskFree.ts'
 import { getOverviewSections, getPairSections } from '../utils/sections.ts'
 import { matchGlobalShortcut } from '../utils/shortcuts.ts'
 import { getStressBenchmarkToLoad } from '../utils/stress.ts'
@@ -57,6 +59,7 @@ export default function Dashboard() {
   const { resolvedTheme, toggleTheme } = useResolvedTheme()
   const queryString = useUrlSync()
   const baseCurrency = useMarketStore((s) => s.baseCurrency)
+  const riskFree = useMarketStore((s) => s.riskFree)
   const outsideStress = getStressBenchmarkToLoad(heatmapRegime, selectedTickers, stressBenchmark)
   const outsidePortfolio = getPortfolioBenchmarkToLoad(
     activeView,
@@ -84,7 +87,12 @@ export default function Dashboard() {
     retryTicker,
     retryAllFailed,
     isAnyLoading: areAssetsLoading,
-  } = useIngestion(selectedTickers, dateRange, [outsideStress, outsidePortfolio, ...rates])
+  } = useIngestion(selectedTickers, dateRange, [
+    outsideStress,
+    outsidePortfolio,
+    getRiskFreeTickerToLoad(riskFree, selectedTickers),
+    ...rates,
+  ])
   // The views wait for exchange rates as they do for prices; the chips show the prices alone.
   const statuses = useMemo(
     () =>
@@ -494,6 +502,13 @@ export default function Dashboard() {
               onRetry={() => void refetchCurrencies()}
               onRetryTicker={retryTicker}
             />
+            {activeView === 'stats' || activeView === 'portfolio' ? (
+              <RiskFreeControl
+                currencies={currencies}
+                statuses={loadStatuses}
+                onRetryTicker={retryTicker}
+              />
+            ) : null}
             <IngestionStatusContext.Provider value={statuses}>
               {renderActiveView()}
             </IngestionStatusContext.Provider>

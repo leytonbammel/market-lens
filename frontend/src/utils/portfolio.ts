@@ -11,6 +11,7 @@ import type {
   WeightPresetMethod,
   WeightPresetResponse,
 } from '../api/marketApi.ts'
+import type { RiskFreeChoice } from './riskFree.ts'
 import { isJobTerminal, type JobState, type TickerIngestionStatus } from './ingestion.ts'
 import { isCsvTicker } from './presets.ts'
 import type { DashboardView } from './views.ts'
@@ -502,6 +503,8 @@ export interface AppliedWeightPreset {
   weights: Record<string, number>
   tickersKey: string
   rangeKey: string
+  /** The risk-free rate asked for with `response`. */
+  riskFree: RiskFreeChoice | null
 }
 
 export type PresetSampleStatus = 'in_sample' | 'partly_in_sample' | 'other_range'

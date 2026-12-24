@@ -52,6 +52,17 @@ describe('stress settings across reloads', () => {
     expect(linked.store.getState().portfolioBenchmark).toBe('SPY')
   })
 
+  it('keeps the risk-free rate, which is 0 unless chosen', async () => {
+    const first = await loadStore({ selectedTickers: ['XLK'] })
+    expect(first.store.getState().riskFree).toBeNull()
+    first.store.getState().setRiskFree('tbill')
+    expect(first.saved()).toMatchObject({ riskFree: 'tbill' })
+    expect((await loadStore(first.saved())).store.getState().riskFree).toBe('tbill')
+    expect((await loadStore(first.saved(), '?t=GLD')).store.getState().riskFree).toBeNull()
+    expect((await loadStore({}, '?t=GLD&rf=tbill')).store.getState().riskFree).toBe('tbill')
+    expect((await loadStore({ riskFree: 'x' })).store.getState().riskFree).toBeNull()
+  })
+
   it('replaces unusable stored values by the defaults', async () => {
     const { store } = await loadStore({ heatmapRegime: 'panic', stressBenchmark: 'a/b' })
     expect(store.getState()).toMatchObject({ heatmapRegime: 'all', stressBenchmark: 'SPY' })
@@ -115,6 +126,7 @@ describe('ticker spelling in stored state', () => {
       weights: { SPY: 60, GLD: 40 },
       tickersKey: 'SPY\u0000GLD',
       rangeKey: '2025-01-01 2025-12-01',
+      riskFree: null,
     })
     expect(first.store.getState().appliedWeightPreset).not.toBeNull()
     expect(first.saved()).not.toHaveProperty('appliedWeightPreset')

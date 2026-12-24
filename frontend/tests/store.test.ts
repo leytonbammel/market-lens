@@ -112,6 +112,7 @@ describe('useMarketStore view & pair state', () => {
       weights: { SPY: 70, GLD: 30, TLT: 0 },
       tickersKey: 'SPY\u0000GLD\u0000TLT',
       rangeKey: '2025-01-01 2025-12-01',
+      riskFree: null,
     }
     store.setPortfolioWeights(applied.weights)
     store.setAppliedWeightPreset(applied)
