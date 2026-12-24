@@ -1,43 +1,130 @@
-import React from 'react'
-import { useMarketStore } from '../store/useMarketStore'
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
+import { DATE_PRESETS, isCommitableDateRange, todayIso } from '../utils/dates.ts'
+
+const COMMIT_DELAY_MS = 500
 
 export default function DateRangePicker() {
-  const { dateRange, setDateRange } = useMarketStore()
-  const today = new Date().toISOString().split('T')[0]
+  const datePreset = useMarketStore((s) => s.datePreset)
+  const setDatePreset = useMarketStore((s) => s.setDatePreset)
+  const setCustomDateRange = useMarketStore((s) => s.setCustomDateRange)
+  const dateRange = useResolvedDateRange()
+
+  const [draftStart, setDraftStart] = useState(dateRange.start)
+  const [draftEnd, setDraftEnd] = useState(dateRange.end)
+
+  const startId = useId()
+  const endId = useId()
+  const today = todayIso()
+
+  // Typing or spinning a date fires a change per step; only the settled value is loaded.
+  const commitTimer = useRef<number | undefined>(undefined)
+  const cancelCommit = useCallback(() => window.clearTimeout(commitTimer.current), [])
+  useEffect(() => cancelCommit, [cancelCommit])
+
+  useEffect(() => {
+    cancelCommit()
+    setDraftStart(dateRange.start)
+    setDraftEnd(dateRange.end)
+  }, [dateRange.start, dateRange.end, cancelCommit])
+
+  const commitDraft = (nextStart: string, nextEnd: string) => {
+    cancelCommit()
+    if (isCommitableDateRange(nextStart, nextEnd, today)) {
+      if (nextStart !== dateRange.start || nextEnd !== dateRange.end) {
+        setCustomDateRange({ start: nextStart, end: nextEnd })
+      }
+      return true
+    }
+    return false
+  }
+
+  const scheduleCommit = (nextStart: string, nextEnd: string) => {
+    cancelCommit()
+    commitTimer.current = window.setTimeout(
+      () => commitDraft(nextStart, nextEnd),
+      COMMIT_DELAY_MS
+    )
+  }
+
+  const handleStartChange = (nextStart: string) => {
+    setDraftStart(nextStart)
+    scheduleCommit(nextStart, draftEnd)
+  }
+
+  const handleEndChange = (nextEnd: string) => {
+    setDraftEnd(nextEnd)
+    scheduleCommit(draftStart, nextEnd)
+  }
+
+  const handleBlur = () => {
+    if (!commitDraft(draftStart, draftEnd)) {
+      setDraftStart(dateRange.start)
+      setDraftEnd(dateRange.end)
+    }
+  }
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter') {
+      if (!commitDraft(draftStart, draftEnd)) {
+        setDraftStart(dateRange.start)
+        setDraftEnd(dateRange.end)
+      }
+    }
+  }
 
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-      <span style={styles.label}>From</span>
-      <input
-        type="date"
-        value={dateRange.start}
-        max={dateRange.end}
-        onChange={(e) => setDateRange({ ...dateRange, start: e.target.value })}
-        style={styles.input}
-      />
-      <span style={styles.label}>To</span>
-      <input
-        type="date"
-        value={dateRange.end}
-        min={dateRange.start}
-        max={today}
-        onChange={(e) => setDateRange({ ...dateRange, end: e.target.value })}
-        style={styles.input}
-      />
+    <div className="control-group" role="group" aria-label="Date range">
+      <div className="segmented" role="group" aria-label="Relative date presets">
+        {DATE_PRESETS.map((preset) => {
+          const active = datePreset === preset
+          return (
+            <button
+              key={preset}
+              type="button"
+              className={active ? 'segmented-btn is-active' : 'segmented-btn'}
+              aria-pressed={active}
+              onClick={() => {
+                cancelCommit()
+                setDatePreset(preset)
+              }}
+            >
+              {preset}
+            </button>
+          )
+        })}
+      </div>
+
+      <div className="date-inputs">
+        <label htmlFor={startId} className="control-label">
+          From
+        </label>
+        <input
+          id={startId}
+          type="date"
+          value={draftStart}
+          min="1900-01-01"
+          max={draftEnd || today}
+          onChange={(e) => handleStartChange(e.target.value)}
+          onBlur={handleBlur}
+          onKeyDown={handleKeyDown}
+          className="date-input"
+        />
+        <label htmlFor={endId} className="control-label">
+          To
+        </label>
+        <input
+          id={endId}
+          type="date"
+          value={draftEnd}
+          min={draftStart || '1900-01-01'}
+          max={today}
+          onChange={(e) => handleEndChange(e.target.value)}
+          onBlur={handleBlur}
+          onKeyDown={handleKeyDown}
+          className="date-input"
+        />
+      </div>
     </div>
   )
-}
-
-const styles: Record<string, React.CSSProperties> = {
-  label: { fontSize: 13, color: '#6b7280', flexShrink: 0 },
-  input: {
-    padding: '6px 10px',
-    background: '#1e2130',
-    border: '1px solid #374151',
-    borderRadius: 6,
-    color: '#e6e8ed',
-    fontSize: 13,
-    outline: 'none',
-    colorScheme: 'dark',
-  },
 }

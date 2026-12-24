@@ -1,5 +1,5 @@
-version: '3.9'
-
+# Ports are published on this computer only: there is no login, and the database password
+# is public. BIND_ADDRESS=0.0.0.0 opens the web app, and nothing else, to the network.
 services:
   db:
     image: timescale/timescaledb:latest-pg16
@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: marketlens
       POSTGRES_DB: marketlens
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -16,16 +16,18 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+    restart: unless-stopped
 
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 5
+    restart: unless-stopped
 
   backend:
     build: ./backend
@@ -33,17 +35,25 @@ services:
     volumes:
       - ./backend:/app
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     env_file: .env
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
 
   worker:
     build: ./backend
-    command: celery -A workers.celery_app worker --loglevel=info --concurrency=2
+    # --concurrency is the only limit on parallel Yahoo requests (see docs/NOTES.md, Task 18).
+    command: celery -A workers.celery_app worker --loglevel=info -Q celery --concurrency=${YAHOO_CONCURRENCY:-4}
     volumes:
       - ./backend:/app
     env_file: .env
@@ -54,16 +64,53 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    restart: unless-stopped
+
+  worker-fred:
+    build: ./backend
+    command: celery -A workers.celery_app worker --loglevel=info -Q fred --concurrency=2
+    volumes:
+      - ./backend:/app
+    env_file: .env
+    environment:
+      - PYTHONPATH=/app
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  beat:
+    build: ./backend
+    command: celery -A workers.celery_app beat --loglevel=info --schedule=/tmp/celerybeat-schedule
+    volumes:
+      - ./backend:/app
+    env_file: .env
+    environment:
+      - PYTHONPATH=/app
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      target: dev
     ports:
-      - "5173:5173"
+      - "${BIND_ADDRESS:-127.0.0.1}:5173:5173"
     volumes:
       - ./frontend:/app
       - /app/node_modules
     environment:
       - VITE_API_BASE=http://backend:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   pgdata:
