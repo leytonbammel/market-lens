@@ -1,8 +1,8 @@
 # Progress
 
 ## Status
-Branch `improvements` (local, never pushed, not merged). Tasks 1-28 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23 after Task 28: 630 backend tests, 230 frontend tests, 26 Playwright E2E tests, build, live development stack. The production stack was last checked at 83198ac.
+Branch `improvements` (local, never pushed, not merged). Tasks 1-29 of `docs/ROADMAP.md` are done.
+Verified 2026-12-23 after Task 29: 635 backend tests, 236 frontend tests, 33 Playwright E2E tests, build, live development stack. The production stack was last checked at 83198ac.
 Upgrade from `main` last checked at `1e01459` (before FRED search and ingest locks).
 
 - [x] Task 1 statistics
@@ -39,7 +39,7 @@ Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 
 Judgment calls (cost if wrong):
 - A running ingest job is shared through a lock that expires after 300 s (after a worker crash a reload can wait on a dead job for up to 5 min; Retry is immediate).
-- FRED search timeout is 8 s (a FRED outage delays search that long).
+- FRED search timeout is 8 s. Tickers show without it, but during a FRED outage Enter on a loose one-word match (`apple`) waits that long, because the word could be a FRED id.
 - A FRED id typed in full ranks first (`treasury` lists `FRED:TREASURY` above the 10-year yield).
 - Walk-forward uses up to five splits.
 - Fix wave 4 was reviewed late, after Tasks 13-15 (later work was built on it unreviewed for a while).
@@ -81,7 +81,7 @@ Judgment calls (cost if wrong):
 - Preset messages (what the weights were fitted to) are not kept over a reload; the weights are.
 
 ## Report for the user
-- What changed: all of Tasks 1-28 below (statistics fixes, speed, new views, portfolio tools, FRED search, CSV import, production setup). Details in `docs/NOTES.md`; judgment calls under Decisions.
+- What changed: all of Tasks 1-29 below (statistics fixes, speed, new views, portfolio tools, FRED search, CSV import, production setup). Details in `docs/NOTES.md`; judgment calls under Decisions.
 - The branch `improvements` is not pushed and not merged.
 - To upgrade a running install: `docker compose up -d --build -V`.
 - Ports now bind to 127.0.0.1. For LAN access set `BIND_ADDRESS` and `ALLOWED_HOSTS`.
@@ -89,7 +89,7 @@ Judgment calls (cost if wrong):
 - Test leftovers safe to remove by hand: `mlverify_pgdata` volume, `mlverify`/`mlfresh`/`mlprod` images, some unlabelled dangling volumes (check before removing; do not `docker volume prune` blindly).
 
 ## Next steps
-Wave 10 in `docs/ROADMAP.md` (faster search, risk-free rate, small items, accessibility). Re-run the production check after it.
+Wave 10 in `docs/ROADMAP.md` (risk-free rate, small items, accessibility). Re-run the production check after it.
 
 - [x] Task 13 fresh-data skip
 - [x] Task 14 rate-kind CSV imports
@@ -109,7 +109,7 @@ Wave 10 in `docs/ROADMAP.md` (faster search, risk-free rate, small items, access
 - [x] Task 27 calendar show-all, printable report, search review fixes
 - [x] Review fixes for Tasks 25-27: takeover of ended jobs' locks, walk-forward test counts and frequency, printed report
 - [x] Task 28 mixed currencies
-- [ ] Task 29 search speed and ranking
+- [x] Task 29 search speed and ranking
 - [ ] Task 30 risk-free rate
 - [ ] Task 31 small items
 - [ ] Task 32 accessibility
