@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
 import { mockAllApiRoutes, SAMPLE_DATES, SAMPLE_HOLDOUT, sampleCalendarReturns } from './mockApi.ts'
 
@@ -1202,4 +1203,53 @@ test('a failed exchange rate is reported with a retry', async ({ page }) => {
   const alert = page.locator('.currency-notice').getByRole('alert')
   await expect(alert).toContainText('JPYUSD=X')
   await expect(alert.getByRole('button', { name: 'Retry' })).toBeVisible()
+})
+
+test('series that are not converted are named on screen, in print and in the export', async ({
+  page,
+}) => {
+  await mockAllApiRoutes(page)
+  const notice = page.locator('.currency-notice')
+
+  await page.goto('/?t=SPY,^VIX&range=1Y&w=90&view=stats')
+  await expect(page.getByRole('table')).toBeVisible()
+  await expect(notice).toHaveCount(0)
+
+  await page.goto('/?t=SPY,^STOXX50E&range=1Y&w=90&view=stats')
+  await expect(notice).toContainText('The currency of ^STOXX50E is not known')
+
+  await page.goto('/?t=SPY,^N225&range=1Y&w=90&view=portfolio&cur=USD')
+  await expect(notice).toContainText('^N225 (index points, returns stay in JPY)')
+  await page.emulateMedia({ media: 'print' })
+  await expect(page.locator('.portfolio-print-header')).toContainText(
+    'Prices converted to USD, except ^N225 (index points, returns stay in JPY)'
+  )
+  await page.emulateMedia({ media: 'screen' })
+
+  await page.goto('/?t=SPY,^N225&range=1Y&w=90&view=overview&cur=USD')
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export matrix as CSV' }).click()
+  const csv = await readFile(await (await download).path(), 'utf8')
+  expect(csv).toContain('base currency USD')
+})
+
+test('currencies that cannot be loaded are reported with a retry', async ({ page }) => {
+  await mockAllApiRoutes(page)
+  let broken = true
+  await page.route('**/api/assets/currencies?*', (route) =>
+    broken ? route.fulfill({ status: 400, json: { detail: 'no' } }) : route.fallback()
+  )
+  const notice = page.locator('.currency-notice')
+  const alert = notice.getByRole('alert')
+
+  await page.goto('/?t=SPY,7203.T&range=1Y&w=90&view=stats&cur=USD')
+  await expect(alert).toContainText('could not be loaded')
+  await expect(notice).not.toContainText('Loading')
+  await notice.getByLabel('Show in').selectOption('')
+  await expect(alert).toContainText('could not be loaded')
+
+  broken = false
+  await alert.getByRole('button', { name: 'Retry' }).click()
+  await expect(notice).toContainText('Mixed currencies')
+  await expect(alert).toHaveCount(0)
 })

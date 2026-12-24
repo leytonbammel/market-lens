@@ -3,6 +3,7 @@ import type { AssetCurrenciesResponse, AssetCurrency } from '../src/api/marketAp
 import {
   BASE_CURRENCIES,
   buildCurrencyNotice,
+  formatPrintCurrency,
   getRatesToLoad,
   isBaseCurrency,
   withRateStatuses,
@@ -33,12 +34,15 @@ const status = (state: JobState): TickerIngestionStatus => ({
 const TOYOTA = asset('7203.T', 'JPY')
 const SPY = asset('SPY', 'USD')
 const NIKKEI = asset('^N225', 'JPY', { reason: 'index' })
+const STOXX = asset('^STOXX50E', null, { reason: 'index' })
+const VIX = asset('^VIX', 'USD', { currency: null, reason: 'gauge' })
 const CSV = asset('CSV:x', null, { reason: 'unknown' })
 const YIELD = asset('FRED:DGS10', null, { reason: 'not_a_price' })
 
 describe('buildCurrencyNotice', () => {
   it('says nothing about a basket in one currency', () => {
-    expect(buildCurrencyNotice(answer([SPY, YIELD, CSV]), null, {})).toBeNull()
+    expect(buildCurrencyNotice(answer([SPY, YIELD, VIX]), null, {})).toBeNull()
+    expect(buildCurrencyNotice(answer([CSV, YIELD, VIX]), null, {})).toBeNull()
     expect(buildCurrencyNotice(undefined, null, {})).toBeNull()
   })
 
@@ -55,6 +59,24 @@ describe('buildCurrencyNotice', () => {
     expect(notice.text).not.toContain('FRED:DGS10')
   })
 
+  it('names a series of unknown currency beside a known one', () => {
+    const notice = buildCurrencyNotice(answer([SPY, STOXX, CSV, VIX, YIELD]), null, {})!
+    expect(notice.tag).toBe('Currency not known')
+    expect(notice.text).toContain('The currency of ^STOXX50E, CSV:x is not known')
+    expect(notice.text).toContain('USD (SPY)')
+    expect(notice.text).not.toMatch(/VIX|DGS10/)
+  })
+
+  it('waits for the first load of a ticker before calling its currency unknown', () => {
+    const data = answer([SPY, asset('NEW', null, { reason: 'unknown' })])
+    expect(buildCurrencyNotice(data, null, {})).toBeNull()
+    expect(buildCurrencyNotice(data, null, { NEW: status('running') })).toBeNull()
+    const loaded = { NEW: status('ok') }
+    expect(buildCurrencyNotice(data, null, loaded)!.text).toContain('NEW')
+    // Its load has stored the currency, but this answer is from before that.
+    expect(buildCurrencyNotice(data, null, loaded, { refreshing: true })).toBeNull()
+  })
+
   it('says what is converted and what is not', () => {
     const data = answer(
       [{ ...TOYOTA, fx: ['JPYUSD=X'] }, SPY, asset('KC=F', 'USX', { currency: 'USD' }), NIKKEI, CSV],
@@ -63,7 +85,9 @@ describe('buildCurrencyNotice', () => {
     const notice = buildCurrencyNotice(data, 'USD', { 'JPYUSD=X': status('ok') })!
     expect(notice.tag).toBe('In USD')
     expect(notice.text).toContain('7203.T (JPY)')
-    expect(notice.text).toContain('Not converted: ^N225 (index points), CSV:x (currency not known)')
+    expect(notice.text).toContain(
+      'Not converted: ^N225 (index points, returns stay in JPY), CSV:x (currency not known)'
+    )
     expect(notice.text).not.toMatch(/SPY|KC=F/)
     expect(notice.failedRates).toEqual([])
     expect(buildCurrencyNotice(data, 'USD', { 'JPYUSD=X': status('error') })!.failedRates).toEqual([
@@ -77,6 +101,19 @@ describe('buildCurrencyNotice', () => {
     expect(buildCurrencyNotice(old, 'USD', {})!.text).toContain('Loading')
   })
 
+  it('does not claim to be loading after a failure', () => {
+    const notice = buildCurrencyNotice(undefined, 'USD', {}, { failed: true })!
+    expect(notice.tag).toBe('In USD')
+    expect(notice.text).not.toContain('Loading')
+    expect(notice.text).toContain('left out')
+    expect(buildCurrencyNotice(undefined, null, {}, { failed: true })).toBeNull()
+  })
+
+  it('has nothing to say about an index that is quoted in the base', () => {
+    const data = answer([SPY, asset('^GSPC', 'USD', { reason: 'index' })], { base: 'USD' })
+    expect(buildCurrencyNotice(data, 'USD', {})!.text).toBe('Every price is already in USD.')
+  })
+
   it('confirms a base that needs no conversion', () => {
     const notice = buildCurrencyNotice(answer([SPY], { base: 'USD' }), 'USD', {})!
     expect(notice.text).toBe('Every price is already in USD.')
@@ -86,6 +123,27 @@ describe('buildCurrencyNotice', () => {
     const many = Array.from({ length: 9 }, (_, i) => asset(`A${i}`, 'EUR'))
     const { text } = buildCurrencyNotice(answer([...many, SPY], { mixed: true }), null, {})!
     expect(text).toContain('EUR (A0, A1, A2, A3 and 5 more)')
+  })
+})
+
+describe('formatPrintCurrency', () => {
+  const all = [SPY, NIKKEI, STOXX, VIX, YIELD]
+  const data = answer(all, { base: 'USD' })
+  const names = all.map((a) => a.ticker)
+
+  it('does not claim that everything is converted', () => {
+    expect(formatPrintCurrency(data, null, names)).toBe('As quoted')
+    expect(formatPrintCurrency(data, 'USD', ['SPY', 'FRED:DGS10'])).toBe('Prices converted to USD')
+    expect(formatPrintCurrency(data, 'USD', names)).toBe(
+      'Prices converted to USD, except ^N225 (index points, returns stay in JPY), ' +
+        '^STOXX50E (index points, currency not known), ^VIX (no currency)'
+    )
+  })
+
+  it('says when it does not know', () => {
+    for (const unknown of [undefined, data]) {
+      expect(formatPrintCurrency(unknown, 'EUR', names)).toContain('EUR where possible')
+    }
   })
 })
 

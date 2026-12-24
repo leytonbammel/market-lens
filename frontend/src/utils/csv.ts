@@ -34,10 +34,12 @@ export function buildMatrixCsv(
   tickers: string[],
   values: Record<string, Record<string, number | null>>,
   mode: HeatmapViewMode = 'corr',
-  customCorner?: string
+  customCorner?: string,
+  base: string | null = null
 ): string {
-  const corner =
+  const title =
     customCorner ?? (mode === 'change' ? 'Ticker (Delta vs Prior)' : 'Ticker (Correlation)')
+  const corner = base ? title.replace(/\)$/, `, base currency ${base})`) : title
   const header: Array<string | number | null> = [corner, ...tickers]
   const rows: Array<Array<string | number | null>> = [header]
 

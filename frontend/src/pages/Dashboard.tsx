@@ -72,7 +72,12 @@ export default function Dashboard() {
     ],
     [selectedTickers, outsideStress, outsidePortfolio]
   )
-  const { data: currencies, isError: currenciesFailed } = useAssetCurrencies(compared)
+  const {
+    data: currencies,
+    isError: currenciesFailed,
+    isFetching: currenciesFetching,
+    refetch: refetchCurrencies,
+  } = useAssetCurrencies(compared)
   const rates = getRatesToLoad(currencies, baseCurrency)
   const {
     statuses: loadStatuses,
@@ -383,6 +388,7 @@ export default function Dashboard() {
       return (
         <div className="workspace-stack">
           <PortfolioView
+            currencies={currencies}
             statuses={statuses}
             isAnyLoading={isAnyLoading}
             onRetryTicker={retryTicker}
@@ -483,6 +489,9 @@ export default function Dashboard() {
             <CurrencyNotice
               currencies={currencies}
               statuses={loadStatuses}
+              failed={currenciesFailed}
+              refreshing={currenciesFetching}
+              onRetry={() => void refetchCurrencies()}
               onRetryTicker={retryTicker}
             />
             <IngestionStatusContext.Provider value={statuses}>

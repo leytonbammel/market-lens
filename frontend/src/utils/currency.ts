@@ -1,5 +1,6 @@
 import type { AssetCurrenciesResponse, AssetCurrency } from '../api/marketApi.ts'
 import { isJobTerminal, isJobUnsatisfied, type TickerIngestionStatus } from './ingestion.ts'
+import { isCsvTicker } from './presets.ts'
 
 /** Currencies that prices can be converted to; null in the store means "as quoted". */
 export const BASE_CURRENCIES = [
@@ -74,26 +75,73 @@ export function withRateStatuses(
   return next
 }
 
-function describeUnconverted(asset: AssetCurrency): string {
-  if (asset.reason === 'index') return `${asset.ticker} (index points)`
-  if (asset.reason === 'exchange_rate') return `${asset.ticker} (exchange rate)`
-  return `${asset.ticker} (currency not known)`
+/** Can be held, in a currency nobody told us. Gauges and exchange rates have none to know. */
+function isCurrencyUnknown(asset: AssetCurrency): boolean {
+  return !asset.currency && (asset.reason === 'unknown' || asset.reason === 'index')
+}
+
+/** Can be held, and has returns that are not in `base`. */
+function isLeftOut(asset: AssetCurrency, base: string): boolean {
+  if (!asset.reason || asset.reason === 'not_a_price') return false
+  return !(asset.reason === 'index' && asset.currency === base)
+}
+
+function describeUnconverted({ ticker, reason, currency }: AssetCurrency): string {
+  if (reason === 'exchange_rate') return `${ticker} (exchange rate)`
+  if (reason === 'gauge') return `${ticker} (no currency)`
+  if (reason !== 'index') return `${ticker} (currency not known)`
+  return `${ticker} (index points, ${currency ? `returns stay in ${currency}` : 'currency not known'})`
+}
+
+/** The currency line of the printed report on `tickers`. */
+export function formatPrintCurrency(
+  data: AssetCurrenciesResponse | undefined,
+  base: string | null,
+  tickers: readonly string[]
+): string {
+  if (!base) return 'As quoted'
+  if (data?.base !== base) {
+    return `Prices converted to ${base} where possible (the currencies were not loaded)`
+  }
+  const left = data.assets.filter((a) => tickers.includes(a.ticker) && isLeftOut(a, base))
+  const except = left.length > 0 ? `, except ${left.map(describeUnconverted).join(', ')}` : ''
+  return `Prices converted to ${base}${except}`
 }
 
 /** What to tell about currencies, or null when there is nothing to: one currency, as quoted. */
 export function buildCurrencyNotice(
   data: AssetCurrenciesResponse | undefined,
   base: string | null,
-  statuses: Statuses
+  statuses: Statuses,
+  /** Of the request for `data`: it failed, or a newer answer is on its way. */
+  { failed = false, refreshing = false } = {}
 ): CurrencyNotice | null {
   if (!base) {
-    if (!data?.mixed) return null
+    if (!data) return null
     const byCurrency = new Map<string, string[]>()
     for (const { ticker, currency } of data.assets) {
       if (currency) byCurrency.set(currency, [...(byCurrency.get(currency) ?? []), ticker])
     }
     const groups = Array.from(byCurrency, ([code, tickers]) => `${code} (${list(tickers)})`)
-    const unknown = data.assets.filter((a) => a.reason === 'unknown').map((a) => a.ticker)
+    // The first load of a ticker is what stores its currency.
+    const isSettled = ({ ticker, reason }: AssetCurrency) =>
+      reason !== 'unknown' ||
+      isCsvTicker(ticker) ||
+      (!refreshing && statuses[ticker] !== undefined && isJobTerminal(statuses[ticker].state))
+    const unknown = data.assets
+      .filter((a) => isCurrencyUnknown(a) && isSettled(a))
+      .map((a) => a.ticker)
+    if (!data.mixed) {
+      if (unknown.length === 0 || groups.length === 0) return null
+      return {
+        tag: 'Currency not known',
+        text:
+          `The currency of ${list(unknown)} is not known; the other prices are in ` +
+          `${groups.join(', ')}. If they differ, exchange-rate moves are missing from the ` +
+          'comparison, including portfolio returns, beta and weight presets.',
+        failedRates: [],
+      }
+    }
     return {
       tag: 'Mixed currencies',
       text:
@@ -107,10 +155,13 @@ export function buildCurrencyNotice(
 
   const tag = `In ${base}`
   if (data?.base !== base) {
-    return { tag, text: 'Loading the currencies of these assets…', failedRates: [] }
+    const text = failed
+      ? 'Assets whose exchange rates are not stored yet are left out.'
+      : 'Loading the currencies of these assets…'
+    return { tag, text, failedRates: [] }
   }
   const converted = data.assets.filter((a) => a.fx.length > 0)
-  const left = data.assets.filter((a) => a.reason && a.reason !== 'not_a_price')
+  const left = data.assets.filter((a) => isLeftOut(a, base))
   const parts = [
     converted.length > 0
       ? `Converted with Yahoo's daily exchange rates: ${list(converted.map((a) => `${a.ticker} (${a.currency})`))}. ` +

@@ -70,6 +70,17 @@ describe('CSV export utilities', () => {
     ])
   })
 
+  it('names the base currency of a matrix', () => {
+    const corner = (...args: [('corr' | 'change')?, string?, (string | null)?]) =>
+      buildMatrixCsv(['A', 'B'], {}, ...args).split(/,A,B\r\n/)[0]
+    expect(corner('corr', undefined, 'USD')).toBe('"Ticker (Correlation, base currency USD)"')
+    expect(corner('change', undefined, 'EUR')).toContain('(Delta vs Prior, base currency EUR)')
+    expect(corner('corr', 'Ticker (Calm Correlation vs SPY)', 'USD')).toContain(
+      'vs SPY, base currency USD)'
+    )
+    expect(corner('corr', undefined, null)).toBe('Ticker (Correlation)')
+  })
+
   it('serializes asset stats rows including nullable rate fields', () => {
     const csv = buildAssetStatsCsv([
       {

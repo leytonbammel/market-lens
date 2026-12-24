@@ -93,9 +93,17 @@ function isInvestableTicker(ticker: string): boolean {
   return !isRateTicker(ticker) && ticker !== 'FRED:CPIAUCSL'
 }
 
+const MOCK_INDICES: Record<string, { currency: string | null; reason: string }> = {
+  '^N225': { currency: 'JPY', reason: 'index' },
+  '^STOXX50E': { currency: null, reason: 'index' },
+  '^VIX': { currency: null, reason: 'gauge' },
+}
+
 /** Tokyo tickers are in yen, everything else that has a price in dollars. */
 function mockCurrencies(tickers: string[], base: string | null) {
   const assets = tickers.map((ticker) => {
+    const index = MOCK_INDICES[ticker]
+    if (index) return { ticker, unit: index.currency, ...index, fx: [] }
     const money = isInvestableTicker(ticker)
     const currency = money ? (ticker.endsWith('.T') ? 'JPY' : 'USD') : null
     const codes = money && base && currency !== base ? [base, currency] : []

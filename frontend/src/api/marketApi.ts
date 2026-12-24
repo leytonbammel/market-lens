@@ -121,11 +121,11 @@ export type AssetSeriesResponse = Record<string, AssetSeriesItem>
 
 export interface AssetCurrency {
   ticker: string
-  /** As Yahoo writes it, "GBp" for pence, and its major currency, "GBP". */
+  /** As Yahoo writes it, "GBp" for pence, and its major currency, "GBP" (null for gauges and exchange rates). */
   unit: string | null
   currency: string | null
   /** Why it is never converted. */
-  reason: 'not_a_price' | 'index' | 'exchange_rate' | 'unknown' | null
+  reason: 'not_a_price' | 'index' | 'gauge' | 'exchange_rate' | 'unknown' | null
   /** The exchange rates needed to convert it. */
   fx: string[]
 }

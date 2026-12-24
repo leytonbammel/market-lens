@@ -68,6 +68,7 @@ export default function CorrelationHeatmap({
   const stressBenchmark = useMarketStore((s) => s.stressBenchmark)
   const setStressBenchmark = useMarketStore((s) => s.setStressBenchmark)
   const dateRange = useResolvedDateRange()
+  const baseCurrency = useMarketStore((s) => s.baseCurrency)
   const tokens = useChartTokens()
 
   const isStressRegime = regime !== 'all'
@@ -386,7 +387,8 @@ export default function CorrelationHeatmap({
         orderedTickers,
         activeValues,
         cellFormatMode,
-        getStressCsvCorner(regime, stressData?.benchmark ?? stressBenchmark)
+        getStressCsvCorner(regime, stressData?.benchmark ?? stressBenchmark),
+        baseCurrency
       )
       triggerCsvDownload(
         `marketlens-${regime}-${benchSlug}-${dateRange.start}-to-${dateRange.end}.csv`,
@@ -394,7 +396,7 @@ export default function CorrelationHeatmap({
       )
       return
     }
-    const csv = buildMatrixCsv(orderedTickers, activeValues, viewMode)
+    const csv = buildMatrixCsv(orderedTickers, activeValues, viewMode, undefined, baseCurrency)
     const modeSlug = viewMode === 'change' ? 'changes' : 'correlations'
     triggerCsvDownload(
       `marketlens-${modeSlug}-${windowDays}d-${dateRange.start}-to-${dateRange.end}.csv`,

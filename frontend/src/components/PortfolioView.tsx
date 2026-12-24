@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import {
   fetchWeightPreset,
   usePortfolio,
+  type AssetCurrenciesResponse,
   type PortfolioResponse,
   type WeightPresetMethod,
 } from '../api/marketApi.ts'
@@ -62,6 +63,7 @@ import {
   type TickerIngestionStatus,
 } from '../utils/ingestion.ts'
 import { getStressBenchmarkOptions, getStressBenchmarkProblem } from '../utils/stress.ts'
+import { formatPrintCurrency } from '../utils/currency.ts'
 import { todayIso } from '../utils/dates.ts'
 import { getPortfolioSections } from '../utils/sections.ts'
 import CalendarReturnsCard from './CalendarReturnsCard.tsx'
@@ -95,12 +97,14 @@ function toneClass(value: number | null | undefined): string {
 }
 
 export interface PortfolioViewProps {
+  currencies: AssetCurrenciesResponse | undefined
   statuses: Record<string, TickerIngestionStatus>
   isAnyLoading: boolean
   onRetryTicker: (ticker: string) => void
 }
 
 export default function PortfolioView({
+  currencies,
   statuses,
   isAnyLoading,
   onRetryTicker,
@@ -705,7 +709,9 @@ export default function PortfolioView({
           </div>
           <div>
             <dt>Currency</dt>
-            <dd>{baseCurrency ? `Prices converted to ${baseCurrency}` : 'As quoted'}</dd>
+            <dd>
+              {formatPrintCurrency(currencies, baseCurrency, [...selectedTickers, benchmark])}
+            </dd>
           </div>
           {printSummary.benchmarkLabel && (
             <div>
