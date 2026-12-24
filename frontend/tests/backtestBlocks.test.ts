@@ -5,6 +5,7 @@ import {
   compileBlocks,
   compileBlocksWithMap,
   describeBlocks,
+  extractBlockParamValues,
   isPercentBlockParam,
   sanitizeBlocks,
   validateBlocks,
@@ -1324,5 +1325,401 @@ describe('asset_costs & distinct variation counter (Fix round 1)', () => {
     const corrupt2 = loadSavedStrategiesStateFromStorage(failingBackupStorage)
     expect(saveStrategiesToStorage([fiftyValid[0]], failingBackupStorage, [], corrupt2.corruptRaw)).toBe(false)
     expect(failMem[SAVED_STRATEGIES_STORAGE_KEY]).toBe('not-json{{{')
+  })
+})
+
+describe('condition times and within (Task 13)', () => {
+  it('compiles times alone, within alone, both, with crosses, and in negated groups', () => {
+    // times alone + step granularity (0.1 vs 0.05 vs 0.01)
+    const timesOnly = base({
+      enter: grp('e', [
+        {
+          id: 'c1',
+          type: 'condition',
+          left: { kind: 'volume' },
+          op: '>',
+          right: { kind: 'volume_sma', n: 20 },
+          times: 1.5,
+        },
+      ]),
+    })
+    const timesScript = compileBlocks(timesOnly)
+    expect(timesScript).toContain('param("Entry volume average multiple", 1.5, 0.5, 3, 0.1)')
+    expect(timesScript).toContain('enter(volume > entry_mult * entry_vol_avg)')
+
+    const fineStep05 = base({
+      enter: grp('e', [
+        {
+          id: 'c1',
+          type: 'condition',
+          left: { kind: 'price' },
+          op: '>',
+          right: { kind: 'sma', n: 50 },
+          times: 1.05,
+        },
+      ]),
+    })
+    expect(compileBlocks(fineStep05)).toContain('param("Entry SMA multiple", 1.05, 0.5, 3, 0.05)')
+
+    const fineStep01 = base({
+      enter: grp('e', [
+        {
+          id: 'c1',
+          type: 'condition',
+          left: { kind: 'price' },
+          op: '>',
+          right: { kind: 'sma', n: 50 },
+          times: 1.02,
+        },
+      ]),
+    })
+    expect(compileBlocks(fineStep01)).toContain('param("Entry SMA multiple", 1.02, 0.5, 3, 0.01)')
+
+    // within alone
+    const withinOnly = base({
+      enter: grp('e', [
+        {
+          id: 'c1',
+          type: 'condition',
+          left: { kind: 'rsi', n: 14 },
+          op: '<',
+          right: { kind: 'number', value: 30 },
+          days: 5,
+          within: true,
+        },
+      ]),
+    })
+    const withinScript = compileBlocks(withinOnly)
+    expect(withinScript).toContain('param("Entry recent bars", 5, 2, 30, 1)')
+    expect(withinScript).toContain('enter(any_in(entry_rsi < entry_level, entry_days))')
+
+    // both together
+    const both = base({
+      enter: grp('e', [
+        {
+          id: 'c1',
+          type: 'condition',
+          left: { kind: 'volume' },
+          op: '>',
+          right: { kind: 'volume_sma', n: 20 },
+          times: 1.5,
+          days: 5,
+          within: true,
+        },
+      ]),
+    })
+    const bothScript = compileBlocks(both)
+    expect(bothScript).toContain('param("Entry volume average multiple", 1.5, 0.5, 3, 0.1)')
+    expect(bothScript).toContain('param("Entry recent bars", 5, 2, 30, 1)')
+    expect(bothScript).toContain('enter(any_in(volume > entry_mult * entry_vol_avg, entry_days))')
+
+    // with crosses_above and crosses_below
+    const crosses = base({
+      enter: grp('e', [
+        {
+          id: 'c1',
+          type: 'condition',
+          left: { kind: 'volume' },
+          op: 'crosses_above',
+          right: { kind: 'volume_sma', n: 20 },
+          times: 1.5,
+        },
+      ]),
+      exit: grp('x', [
+        {
+          id: 'x1',
+          type: 'condition',
+          left: { kind: 'price' },
+          op: 'crosses_below',
+          right: { kind: 'sma', n: 50 },
+          times: 0.95,
+          days: 4,
+          within: true,
+        },
+      ]),
+    })
+    const crossesScript = compileBlocks(crosses)
+    expect(crossesScript).toContain('enter(crosses_above(volume, entry_mult * entry_vol_avg))')
+    expect(crossesScript).toContain('param("Exit SMA multiple", 0.95, 0.5, 3, 0.05)')
+    expect(crossesScript).toContain('param("Exit recent bars", 4, 2, 30, 1)')
+    expect(crossesScript).toContain('exit(any_in(crosses_below(close, exit_mult * exit_sma), exit_days))')
+
+    // inside negated group
+    const negated = base({
+      enter: grp(
+        'e',
+        [
+          {
+            id: 'c1',
+            type: 'condition',
+            left: { kind: 'volume' },
+            op: '>',
+            right: { kind: 'volume_sma', n: 20 },
+            times: 2,
+            days: 3,
+            within: true,
+          },
+        ],
+        'any',
+        true
+      ),
+    })
+    const negScript = compileBlocks(negated)
+    expect(negScript).toContain('not (any_in(volume > entry_mult * entry_vol_avg, entry_days))')
+  })
+
+  it('reads back and applies condition_times and condition_days (with within), including store undo', () => {
+    const start = base({
+      enter: grp('e', [
+        {
+          id: 'c1',
+          type: 'condition',
+          left: { kind: 'volume' },
+          op: '>',
+          right: { kind: 'volume_sma', n: 20 },
+          times: 1.5,
+          days: 5,
+          within: true,
+        },
+      ]),
+    })
+    const { paramMap } = compileBlocksWithMap(start)
+    expect(paramMap['Entry volume average multiple']).toEqual({
+      kind: 'condition_times',
+      section: 'enter',
+      conditionId: 'c1',
+    })
+    expect(paramMap['Entry recent bars']).toEqual({
+      kind: 'condition_days',
+      section: 'enter',
+      conditionId: 'c1',
+    })
+
+    const extracted = extractBlockParamValues(start)
+    expect(extracted['Entry volume average multiple']).toBe(1.5)
+    expect(extracted['Entry recent bars']).toBe(5)
+
+    let updated = applyBlockParamValue(start, paramMap['Entry volume average multiple'], 1.8)
+    updated = applyBlockParamValue(updated, paramMap['Entry recent bars'], 7)
+    const c1 = updated.enter.items[0] as Condition
+    expect(c1.times).toBe(1.8)
+    expect(c1.days).toBe(7)
+    expect(c1.within).toBe(true)
+
+    // Store slider edit + undo
+    useBacktestStore.getState().setBlocks(start)
+    useBacktestStore.getState().setParam('Entry volume average multiple', 2.2)
+    expect((useBacktestStore.getState().strategy.blocks!.enter.items[0] as Condition).times).toBe(2.2)
+    expect(useBacktestStore.getState().strategy.script).toContain(
+      'param("Entry volume average multiple", 2.2'
+    )
+    useBacktestStore.getState().undoBlocks()
+    expect((useBacktestStore.getState().strategy.blocks!.enter.items[0] as Condition).times).toBe(1.5)
+  })
+
+  it('sanitizes, validates, and preserves times and within across share links and saved strategies', async () => {
+    const clean = sanitizeBlocks({
+      version: 1,
+      style: 'rules',
+      enter: {
+        id: 'e',
+        type: 'group',
+        join: 'all',
+        items: [
+          // Valid times & within
+          {
+            id: 'c1',
+            type: 'condition',
+            left: { kind: 'volume' },
+            op: '>',
+            right: { kind: 'volume_sma', n: 20 },
+            times: 1.5,
+            days: 5,
+            within: true,
+          },
+          // times === 1 dropped; within without days > 1 dropped
+          {
+            id: 'c2',
+            type: 'condition',
+            left: { kind: 'price' },
+            op: '>',
+            right: { kind: 'sma', n: 50 },
+            times: 1,
+            days: 1,
+            within: true,
+          },
+          // times on number/month/weekday dropped; out-of-range times dropped
+          {
+            id: 'c3',
+            type: 'condition',
+            left: { kind: 'rsi', n: 14 },
+            op: '<',
+            right: { kind: 'number', value: 30 },
+            times: 1.5,
+            days: 4,
+            within: 'yes',
+          },
+          {
+            id: 'c4',
+            type: 'condition',
+            left: { kind: 'price' },
+            op: '>',
+            right: { kind: 'sma', n: 50 },
+            times: 200,
+          },
+          {
+            id: 'c5',
+            type: 'condition',
+            left: { kind: 'price' },
+            op: '>',
+            right: { kind: 'month' },
+            times: 1.5,
+          },
+          {
+            id: 'c6',
+            type: 'condition',
+            left: { kind: 'price' },
+            op: '>',
+            right: { kind: 'weekday' },
+            times: 1.5,
+          },
+        ],
+      },
+    })
+    expect(clean).not.toBeNull()
+    const items = clean!.enter.items as Condition[]
+    expect(items[0].times).toBe(1.5)
+    expect(items[0].days).toBe(5)
+    expect(items[0].within).toBe(true)
+    expect(items[1].times).toBeUndefined()
+    expect(items[1].days).toBeUndefined()
+    expect(items[1].within).toBeUndefined()
+    expect(items[2].times).toBeUndefined()
+    expect(items[2].days).toBe(4)
+    expect(items[2].within).toBeUndefined()
+    expect(items[3].times).toBeUndefined()
+    expect(items[4].times).toBeUndefined()
+    expect(items[5].times).toBeUndefined()
+
+    // validateBlocks flags bad times & bad within
+    const bad = base({
+      enter: grp('e', [
+        {
+          id: 'bad-range',
+          type: 'condition',
+          left: { kind: 'volume' },
+          op: '>',
+          right: { kind: 'volume_sma', n: 20 },
+          times: 0.001,
+        },
+        {
+          id: 'bad-kind',
+          type: 'condition',
+          left: { kind: 'rsi', n: 14 },
+          op: '<',
+          right: { kind: 'number', value: 30 },
+          times: 1.5,
+        },
+        {
+          id: 'bad-within',
+          type: 'condition',
+          left: { kind: 'price' },
+          op: '>',
+          right: { kind: 'sma', n: 20 },
+          within: true,
+        },
+      ]),
+    })
+    const issues = validateBlocks(bad)
+    expect(issues.some((i) => i.id === 'bad-range' && i.message.includes('0.01'))).toBe(true)
+    expect(issues.some((i) => i.id === 'bad-kind' && i.message.includes('Multiple'))).toBe(true)
+    expect(issues.some((i) => i.id === 'bad-within' && i.message.includes('1 bar'))).toBe(true)
+
+    // Preserved across share links and saved strategies import/export
+    const strat = base({
+      enter: grp('e', [
+        {
+          id: 'c1',
+          type: 'condition',
+          left: { kind: 'volume' },
+          op: '>',
+          right: { kind: 'volume_sma', n: 20 },
+          times: 1.5,
+          days: 5,
+          within: true,
+        },
+      ]),
+    })
+    const token = await encodeSharedStrategy({
+      strategy: {
+        id: 'sh1',
+        name: 'Vol burst',
+        kind: 'blocks',
+        script: compileBlocks(strat),
+        blocks: strat,
+        params: {},
+      },
+      settings: DEFAULT_BACKTEST_SETTINGS,
+      benchmark: 'SPY',
+    })
+    const decoded = await decodeSharedStrategy(token)
+    expect(decoded).not.toBeNull()
+    const dCond = decoded!.strategy.blocks!.enter.items[0] as Condition
+    expect(dCond.times).toBe(1.5)
+    expect(dCond.days).toBe(5)
+    expect(dCond.within).toBe(true)
+
+    const saved = toSavedStrategy(
+      {
+        id: 'sv1',
+        name: 'Vol burst',
+        kind: 'blocks',
+        script: compileBlocks(strat),
+        blocks: strat,
+        params: {},
+      },
+      DEFAULT_BACKTEST_SETTINGS,
+      'SPY'
+    )
+    const imp = importStrategiesJson(JSON.stringify([saved]), [])
+    expect(imp.ok).toBe(true)
+    const iCond = imp.imported[0].blocks!.enter.items[0] as Condition
+    expect(iCond.times).toBe(1.5)
+    expect(iCond.days).toBe(5)
+    expect(iCond.within).toBe(true)
+  })
+
+  it('describes times and within in plain language and keeps output unchanged without them', () => {
+    const strat = base({
+      enter: grp('e', [
+        {
+          id: 'c1',
+          type: 'condition',
+          left: { kind: 'volume' },
+          op: '>',
+          right: { kind: 'volume_sma', n: 20 },
+          times: 1.5,
+          days: 5,
+          within: true,
+        },
+      ]),
+    })
+    const desc = describeBlocks(strat)
+    expect(desc).toContain('volume is above 1.5 × 20-bar average volume on any of the last 5 bars')
+
+    // Unchanged output without the new fields
+    const plain = base({
+      enter: grp('e', [cond('c1', { kind: 'price' }, '>', { kind: 'lag', n: 5 }, 3)]),
+    })
+    expect(describeBlocks(plain)).toContain('price is above price 5 bars ago for 3 bars in a row')
+    expect(compileBlocks(plain)).toContain('param("Entry consecutive bars", 3, 2, 30, 1)')
+    expect(compileBlocks(plain)).toContain('enter(every(close > entry_prev, entry_days))')
+
+    // Volume breakout template is now a blocks template
+    const vb = BACKTEST_TEMPLATES.find((t) => t.id === 'volume-breakout')!
+    expect(vb.blocks).toBeDefined()
+    expect(validateBlocks(vb.blocks!)).toEqual([])
+    expect((vb.blocks!.enter.items[1] as Condition).times).toBe(1.2)
+    expect(describeBlocks(vb.blocks!)).toContain('volume is above 1.2 × 20-bar average volume')
   })
 })

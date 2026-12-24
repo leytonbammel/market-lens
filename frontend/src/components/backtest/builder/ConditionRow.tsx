@@ -1,9 +1,13 @@
 import React, { useId } from 'react'
-import type {
-  BlockValidationIssue,
-  Condition,
-  Op,
-  Operand,
+import {
+  defaultConditionTimes,
+  MAX_CONDITION_TIMES,
+  MIN_CONDITION_TIMES,
+  supportsConditionTimes,
+  type BlockValidationIssue,
+  type Condition,
+  type Op,
+  type Operand,
 } from '../../../utils/backtest/blocks.ts'
 import {
   ALL_OPS,
@@ -40,20 +44,37 @@ export default function ConditionRow({
   onMoveDown,
 }: ConditionRowProps) {
   const opId = useId()
+  const timesCheckId = useId()
+  const timesInputId = useId()
   const daysCheckId = useId()
+  const barsModeId = useId()
   const daysInputId = useId()
 
   const ownIssues = issues.filter((i) => i.id === condition.id)
   const leftPercent = isPercentOperand(condition.left.kind)
   const rightPercent = isPercentOperand(condition.right.kind)
+  const timesAllowed = supportsConditionTimes(condition.right.kind)
+  const timesEnabled = timesAllowed && condition.times !== undefined
+
+  const withRight = (base: Condition, nextRight: Operand): Condition => {
+    if (!supportsConditionTimes(nextRight.kind) && base.times !== undefined) {
+      const { times: _drop, ...rest } = base
+      return { ...rest, right: nextRight }
+    }
+    return { ...base, right: nextRight }
+  }
 
   const handleLeftChange = (nextLeft: Operand) => {
     if (nextLeft.kind !== condition.left.kind) {
       const companion = defaultCompanionOperand(nextLeft.kind, condition.op)
-      onChange({ ...condition, left: nextLeft, right: companion })
+      onChange(withRight({ ...condition, left: nextLeft }, companion))
       return
     }
     onChange({ ...condition, left: nextLeft })
+  }
+
+  const handleRightChange = (nextRight: Operand) => {
+    onChange(withRight(condition, nextRight))
   }
 
   const handleOpChange = (nextOp: Op) => {
@@ -100,11 +121,50 @@ export default function ConditionRow({
           </select>
         </div>
 
+        {timesAllowed ? (
+          <div className="bt-cond-times">
+            <label htmlFor={timesCheckId} className="bt-mini-check">
+              <input
+                id={timesCheckId}
+                type="checkbox"
+                checked={timesEnabled}
+                onChange={(e) => {
+                  if (e.target.checked) {
+                    onChange({
+                      ...condition,
+                      times: defaultConditionTimes(condition.right.kind),
+                    })
+                  } else {
+                    const { times: _drop, ...rest } = condition
+                    onChange(rest)
+                  }
+                }}
+              />
+              <span>Multiply</span>
+            </label>
+            {timesEnabled ? (
+              <label htmlFor={timesInputId} className="bt-inline-num-wrap">
+                <NumberField
+                  id={timesInputId}
+                  ariaLabel={`Condition ${index + 1} right multiple`}
+                  value={condition.times ?? defaultConditionTimes(condition.right.kind)}
+                  min={MIN_CONDITION_TIMES}
+                  max={MAX_CONDITION_TIMES}
+                  step={0.1}
+                  clamp={false}
+                  onCommit={(times) => onChange({ ...condition, times })}
+                />
+                <span className="bt-inline-text">×</span>
+              </label>
+            ) : null}
+          </div>
+        ) : null}
+
         <OperandPicker
           operand={condition.right}
           label={`Condition ${index + 1} right value`}
           percentMode={condition.right.kind === 'number' && leftPercent}
-          onChange={(nextRight) => onChange({ ...condition, right: nextRight })}
+          onChange={handleRightChange}
         />
       </div>
 
@@ -115,30 +175,51 @@ export default function ConditionRow({
               id={daysCheckId}
               type="checkbox"
               checked={holdEnabled}
-              onChange={(e) =>
-                onChange({
-                  ...condition,
-                  days: e.target.checked ? 3 : undefined,
-                })
-              }
+              onChange={(e) => {
+                if (e.target.checked) {
+                  onChange({ ...condition, days: 3 })
+                } else {
+                  const { days: _d, within: _w, ...rest } = condition
+                  onChange(rest)
+                }
+              }}
             />
-            <span>For multiple bars</span>
+            <span>Over several bars</span>
           </label>
           {holdEnabled ? (
-            <label htmlFor={daysInputId} className="bt-inline-num-wrap">
-              <NumberField
-                id={daysInputId}
-                ariaLabel={`Condition ${index + 1} consecutive bars`}
-                value={condition.days ?? 3}
-                min={2}
-                max={2000}
-                step={1}
-                whole
-                clamp={false}
-                onCommit={(days) => onChange({ ...condition, days })}
-              />
-              <span className="bt-inline-text">bars in a row</span>
-            </label>
+            <>
+              <select
+                id={barsModeId}
+                aria-label={`Condition ${index + 1} multi-bar mode`}
+                className="bt-select bt-bars-mode-select"
+                value={condition.within ? 'any' : 'every'}
+                onChange={(e) => {
+                  if (e.target.value === 'any') {
+                    onChange({ ...condition, within: true })
+                  } else {
+                    const { within: _w, ...rest } = condition
+                    onChange(rest)
+                  }
+                }}
+              >
+                <option value="every">on every one of the last</option>
+                <option value="any">on any of the last</option>
+              </select>
+              <label htmlFor={daysInputId} className="bt-inline-num-wrap">
+                <NumberField
+                  id={daysInputId}
+                  ariaLabel={`Condition ${index + 1} bars`}
+                  value={condition.days ?? 3}
+                  min={2}
+                  max={2000}
+                  step={1}
+                  whole
+                  clamp={false}
+                  onCommit={(days) => onChange({ ...condition, days })}
+                />
+                <span className="bt-inline-text">bars</span>
+              </label>
+            </>
           ) : null}
         </div>
 

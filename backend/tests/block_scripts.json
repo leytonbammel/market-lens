@@ -50,5 +50,9 @@
  {
   "name": "Pair trade",
   "script": "# Pair trade: hold one asset against another when their spread stretches\n# Requires \"Short positions\" enabled in Assumptions.\nlookback = param(\"Spread days\", 120, 30, 252, 10)\nentry_z = param(\"Entry z-score\", 1.5, 0.5, 3, 0.25)\nexit_z = param(\"Exit z-score\", 0.2, 0.1, 1, 0.1)\nleg_pct = param(\"Size per leg (%)\", 50, 5, 100, 5)\nz = zscore(log(series(\"SPY\")) - log(series(\"QQQ\")), lookback)\nb_long = bars_since(z < -entry_z)\nb_short = bars_since(z > entry_z)\nb_exit = bars_since(abs(z) < exit_z)\nlong_age = where(known(b_long), b_long, 1000000)\nshort_age = where(known(b_short), b_short, 1000000)\nexit_age = where(known(b_exit), b_exit, 1000000)\nlong_a = known(b_long) and (long_age < exit_age) and (long_age < short_age)\nshort_a = known(b_short) and (short_age < exit_age) and (short_age < long_age)\nside_a = where(long_a, 1, where(short_a, -1, 0))\nleg = leg_pct / 100\nleg_a = where(is_asset(\"SPY\"), side_a * leg, 0)\nleg_b = where(is_asset(\"QQQ\"), -side_a * leg, 0)\ntarget(leg_a + leg_b)\nrebalance(\"daily\")"
+ },
+ {
+  "name": "Volume breakout",
+  "script": "# Entry rules\nhigh_days = param(\"Entry prior high days\", 20, 5, 250, 5)\nentry_high = lag(highest(close, high_days), 1)\nentry_cond = close > entry_high\nvol_avg_days = param(\"Entry volume average days\", 20, 2, 252, 1)\nentry_vol_avg = sma(volume, vol_avg_days)\nentry_mult = param(\"Entry volume average multiple\", 1.2, 0.5, 3, 0.1)\nentry_cond_2 = volume > entry_mult * entry_vol_avg\nenter(entry_cond and entry_cond_2)\n\n# Exit rules\nlow_days = param(\"Exit prior low days\", 10, 5, 250, 5)\nexit_low = lag(lowest(close, low_days), 1)\nexit(close < exit_low)"
  }
 ]

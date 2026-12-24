@@ -581,6 +581,47 @@ exit_n = param("Exit low days", 10, 5, 60, 5)
 enter((close > lag(highest(close, breakout_n), 1)) and (volume > sma(volume, vol_n) * vol_mult))
 exit(close < lag(lowest(close, exit_n), 1))
 allocate("slots")`,
+    blocks: makeBlocks({
+      style: 'rules',
+      enter: {
+        id: 'tpl-vb-enter',
+        type: 'group',
+        join: 'all',
+        items: [
+          {
+            id: 'tpl-vb-e1',
+            type: 'condition',
+            left: { kind: 'price' },
+            op: '>',
+            right: { kind: 'highest', n: 20 },
+          },
+          {
+            id: 'tpl-vb-e2',
+            type: 'condition',
+            left: { kind: 'volume' },
+            op: '>',
+            right: { kind: 'volume_sma', n: 20 },
+            times: 1.2,
+          },
+        ],
+      },
+      exit: {
+        id: 'tpl-vb-exit',
+        type: 'group',
+        join: 'all',
+        items: [
+          {
+            id: 'tpl-vb-x1',
+            type: 'condition',
+            left: { kind: 'price' },
+            op: '<',
+            right: { kind: 'lowest', n: 10 },
+          },
+        ],
+      },
+      size: { method: 'slots', n: 60 },
+      rebalance: 'signal',
+    }),
   },
   {
     id: 'trend-distance-fn',

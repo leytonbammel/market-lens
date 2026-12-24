@@ -49,7 +49,9 @@ export interface Condition {
   left: Operand
   op: Op
   right: Operand
+  times?: number
   days?: number
+  within?: true
 }
 
 export interface Group {
@@ -110,6 +112,7 @@ export type GroupSection = 'enter' | 'exit' | 'short_enter' | 'short_exit' | 'ro
 export type BlockParamTarget =
   | { kind: 'operand_n'; section: GroupSection; conditionId: string; side: 'left' | 'right' }
   | { kind: 'operand_value'; section: GroupSection; conditionId: string; side: 'left' | 'right' }
+  | { kind: 'condition_times'; section: GroupSection; conditionId: string }
   | { kind: 'condition_days'; section: GroupSection; conditionId: string }
   | { kind: 'size_n' }
   | { kind: 'limit_count' }
@@ -151,6 +154,16 @@ export const MIN_VOL_STOP_WINDOW = 5
 export const MAX_VOL_STOP_WINDOW = 250
 export const DEFAULT_VOL_STOP_WINDOW = 20
 export const MIN_PAIR_EXIT_Z = 0.05
+export const MIN_CONDITION_TIMES = 0.01
+export const MAX_CONDITION_TIMES = 100
+
+export function supportsConditionTimes(kind: OperandKind): boolean {
+  return kind !== 'number' && kind !== 'month' && kind !== 'weekday'
+}
+
+export function defaultConditionTimes(kind: OperandKind): number {
+  return kind === 'volume' || kind === 'volume_sma' ? 1.5 : 1.05
+}
 
 export function hasAnyStops(stops: BlockStops): boolean {
   return stops.loss > 0 || stops.trail > 0 || stops.gain > 0 || stops.days > 0
@@ -288,6 +301,19 @@ function numberBounds(value: number, peerKind?: OperandKind): ParamBounds {
   if (peerKind === 'zscore') return computeBounds(value, -3, 3, 0.25, -10, 10, false)
   const whole = Number.isInteger(value) && Math.abs(value) >= 2
   return computeBounds(value, -10, 10, whole ? 1 : 0.1, null, null, whole)
+}
+
+function timesBounds(value: number): ParamBounds {
+  const clean = Number.isFinite(value) ? Number(value.toFixed(6)) : 1
+  let step = 0.1
+  if (Math.abs(clean * 10 - Math.round(clean * 10)) > 1e-6) {
+    if (Math.abs(clean * 20 - Math.round(clean * 20)) <= 1e-6) {
+      step = 0.05
+    } else {
+      step = 0.01
+    }
+  }
+  return computeBounds(clean, 0.5, 3, step, MIN_CONDITION_TIMES, MAX_CONDITION_TIMES, false)
 }
 
 function slugVar(raw: string): string {
@@ -512,21 +538,48 @@ class Compiler {
       cond.left.kind !== 'number' ? cond.left.kind : undefined
     )
 
+    let effectiveRight = rightExpr
+    if (
+      supportsConditionTimes(cond.right.kind) &&
+      cond.times !== undefined &&
+      Number.isFinite(cond.times) &&
+      cond.times > 0 &&
+      cond.times !== 1
+    ) {
+      const rightMeta = OPERAND_META[cond.right.kind]
+      const rightTickerTag =
+        rightMeta.supportsTicker &&
+        typeof cond.right.ticker === 'string' &&
+        cond.right.ticker.trim()
+          ? `${canonicalTicker(cond.right.ticker)} `
+          : ''
+      const multVar = this.emitParam(
+        `${secVar}_mult`,
+        `${secLabel} ${rightTickerTag}${rightMeta.shortLabel} multiple`,
+        timesBounds(cond.times),
+        { kind: 'condition_times', section, conditionId: cond.id }
+      )
+      const needsParens =
+        /[+\-*/\s]/.test(rightExpr) && !/^[a-zA-Z_][a-zA-Z0-9_]*\([^()]*\)$/.test(rightExpr)
+      effectiveRight = `${multVar} * ${needsParens ? `(${rightExpr})` : rightExpr}`
+    }
+
     let expr: string
     if (cond.op === 'crosses_above' || cond.op === 'crosses_below') {
-      expr = `${cond.op}(${leftExpr}, ${rightExpr})`
+      expr = `${cond.op}(${leftExpr}, ${effectiveRight})`
     } else {
-      expr = `${leftExpr} ${cond.op} ${rightExpr}`
+      expr = `${leftExpr} ${cond.op} ${effectiveRight}`
     }
 
     if (cond.days && cond.days > 1) {
+      const within = cond.within === true
       const daysVar = this.emitParam(
         `${secVar}_days`,
-        `${secLabel} consecutive bars`,
+        within ? `${secLabel} recent bars` : `${secLabel} consecutive bars`,
         computeBounds(cond.days, 2, 30, 1, 1, MAX_WINDOW, true),
         { kind: 'condition_days', section, conditionId: cond.id }
       )
-      expr = `every(${expr}, ${daysVar})`
+      expr = `${within ? 'any_in' : 'every'}(${expr}, ${daysVar})`
     }
     return expr
   }
@@ -977,6 +1030,11 @@ export function getBlockParamValue(
       if (!cond) return undefined
       return target.kind === 'operand_n' ? cond[target.side].n : cond[target.side].value
     }
+    case 'condition_times': {
+      const grp = getSectionGroup(strategy, target.section)
+      const cond = grp ? findConditionInGroup(grp, target.conditionId) : null
+      return cond?.times
+    }
     case 'condition_days': {
       const grp = getSectionGroup(strategy, target.section)
       const cond = grp ? findConditionInGroup(grp, target.conditionId) : null
@@ -1099,6 +1157,13 @@ export function applyBlockParamValue(
         updateGroupCondition(g, target.conditionId, (c) => ({
           ...c,
           [target.side]: { ...c[target.side], value },
+        }))
+      )
+    case 'condition_times':
+      return updateSectionGroup(strategy, target.section, (g) =>
+        updateGroupCondition(g, target.conditionId, (c) => ({
+          ...c,
+          times: value,
         }))
       )
     case 'condition_days':
@@ -1300,6 +1365,23 @@ export function validateBlocks(
       } else {
         checkOperand(item.id, item.left, false, item.right.kind !== 'number' ? item.right.kind : undefined)
         checkOperand(item.id, item.right, false, item.left.kind !== 'number' ? item.left.kind : undefined)
+        if (item.times !== undefined) {
+          if (!supportsConditionTimes(item.right.kind)) {
+            issues.push({
+              id: item.id,
+              message: `Multiple cannot be used with ${OPERAND_META[item.right.kind].label.toLowerCase()}.`,
+            })
+          } else if (
+            !Number.isFinite(item.times) ||
+            item.times < MIN_CONDITION_TIMES ||
+            item.times > MAX_CONDITION_TIMES
+          ) {
+            issues.push({
+              id: item.id,
+              message: `Multiple must be between ${MIN_CONDITION_TIMES} and ${MAX_CONDITION_TIMES}.`,
+            })
+          }
+        }
         if (item.days !== undefined) {
           if (
             !Number.isFinite(item.days) ||
@@ -1309,9 +1391,15 @@ export function validateBlocks(
           ) {
             issues.push({
               id: item.id,
-              message: `Consecutive bars must be a whole number from 1 to ${MAX_WINDOW}.`,
+              message: `${item.within ? 'Recent bars' : 'Consecutive bars'} must be a whole number from 1 to ${MAX_WINDOW}.`,
             })
           }
+        }
+        if (item.within !== undefined && (item.within !== true || !(item.days && item.days > 1))) {
+          issues.push({
+            id: item.id,
+            message: 'Recent bars option requires more than 1 bar.',
+          })
         }
       }
     }
@@ -1559,8 +1647,21 @@ function sanitizeGroup(raw: unknown, depth: number, fallbackId: string): Group |
       const left = sanitizeOperand(itemRec.left, { kind: 'price' })
       const right = sanitizeOperand(itemRec.right, { kind: 'sma', n: 200 })
       const cond: Condition = { id: cid, type: 'condition', left, op, right }
+      if (
+        supportsConditionTimes(right.kind) &&
+        typeof itemRec.times === 'number' &&
+        Number.isFinite(itemRec.times) &&
+        itemRec.times >= MIN_CONDITION_TIMES &&
+        itemRec.times <= MAX_CONDITION_TIMES &&
+        itemRec.times !== 1
+      ) {
+        cond.times = Number(itemRec.times.toFixed(6))
+      }
       if (typeof itemRec.days === 'number' && Number.isFinite(itemRec.days) && itemRec.days > 1) {
         cond.days = Math.min(MAX_WINDOW, Math.max(1, Math.round(itemRec.days)))
+        if (itemRec.within === true) {
+          cond.within = true
+        }
       }
       items.push(cond)
     }
@@ -1840,8 +1941,21 @@ function describeGroup(group: Group): string {
       return item.items.length > 1 ? `(${inner})` : inner
     }
     const left = describeOperand(item.left, item.right.kind !== 'number' ? item.right.kind : undefined)
-    const right = describeOperand(item.right, item.left.kind !== 'number' ? item.left.kind : undefined)
-    const holdSuffix = item.days && item.days > 1 ? ` for ${item.days} bars in a row` : ''
+    const rightBase = describeOperand(item.right, item.left.kind !== 'number' ? item.left.kind : undefined)
+    const right =
+      supportsConditionTimes(item.right.kind) &&
+      item.times !== undefined &&
+      Number.isFinite(item.times) &&
+      item.times > 0 &&
+      item.times !== 1
+        ? `${fmtNum(item.times)} × ${rightBase}`
+        : rightBase
+    const holdSuffix =
+      item.days && item.days > 1
+        ? item.within
+          ? ` on any of the last ${item.days} bars`
+          : ` for ${item.days} bars in a row`
+        : ''
     return `${left} ${OP_LABELS[item.op].prose} ${right}${holdSuffix}`
   })
   const joined = parts.join(group.join === 'any' ? ' or ' : ' and ')

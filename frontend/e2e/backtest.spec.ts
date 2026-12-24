@@ -1529,4 +1529,50 @@ test.describe('Backtest view', () => {
     await undoToast.getByRole('button', { name: 'Undo', exact: true }).click()
     await expect(page.getByLabel('Strategy name')).toHaveValue('Earlier custom strategy')
   })
+
+  test('builds "Volume above 1.5 times average volume, on any of the last 5 bars" and shows matching script and description', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=SPY,GLD&view=backtest')
+    await expect(page.getByRole('heading', { name: 'Backtest Strategy' })).toBeVisible()
+
+    // Configure condition 1: volume > 1.5 * volume_sma(20) on any of the last 5 bars
+    await page.getByLabel('Condition 1 left value', { exact: true }).selectOption('volume')
+    await page.getByLabel('Condition 1 comparison', { exact: true }).selectOption('>')
+    await page.getByLabel('Condition 1 right value', { exact: true }).selectOption('volume_sma')
+
+    await page.getByLabel('Multiply', { exact: true }).check()
+    const multInput = page.getByLabel('Condition 1 right multiple', { exact: true })
+    await expect(multInput).toHaveValue('1.5')
+
+    await page.getByLabel('Over several bars', { exact: true }).check()
+    await page.getByLabel('Condition 1 multi-bar mode', { exact: true }).selectOption('any')
+    const barsInput = page.getByLabel('Condition 1 bars', { exact: true })
+    await barsInput.fill('5')
+    await barsInput.press('Enter')
+
+    // Plain-English description matches
+    await expect(page.locator('.bt-blocks-summary')).toContainText(
+      'volume is above 1.5 × 20-bar average volume on any of the last 5 bars'
+    )
+
+    // Generated script preview matches
+    await page.getByRole('button', { name: /Generated script/i }).click()
+    const preview = page.locator('.bt-script-preview')
+    await expect(preview).toBeVisible()
+    await expect(preview).toContainText('param("Entry volume average days", 20, 2, 252, 1)')
+    await expect(preview).toContainText('entry_vol_avg = sma(volume, vol_avg_days)')
+    await expect(preview).toContainText('param("Entry volume average multiple", 1.5, 0.5, 3, 0.1)')
+    await expect(preview).toContainText('param("Entry recent bars", 5, 2, 30, 1)')
+    await expect(preview).toContainText('enter(any_in(volume > entry_mult * entry_vol_avg, entry_days))')
+
+    // Narrow mobile check at 390px: no horizontal page overflow
+    await page.setViewportSize({ width: 390, height: 844 })
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth
+    )
+    expect(overflow).toBe(false)
+  })
 })

@@ -1232,6 +1232,19 @@
   flex: 0 0 auto;
 }
 
+.bt-cond-times {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+}
+
+.bt-bars-mode-select {
+  width: auto;
+  max-width: 100%;
+}
+
 .bt-op-select {
   width: auto;
   min-width: 145px;
