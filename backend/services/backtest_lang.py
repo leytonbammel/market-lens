@@ -120,9 +120,9 @@ class Program:
     order_by: Val | None = None
     rebalance: str | None = None
     drift: float = 0.0  # rebalance only if a weight is off by this much
-    stop_loss: float = 0.0
-    trailing_stop: float = 0.0
-    take_profit: float = 0.0
+    stop_loss: float | Val = 0.0  # a series is read on the day of the entry
+    trailing_stop: float | Val = 0.0
+    take_profit: float | Val = 0.0
     max_hold: int = 0
     plots: list[tuple[str, Val]] = field(default_factory=list)
     params: list[dict[str, Any]] = field(default_factory=list)
@@ -329,7 +329,9 @@ class _Interpreter:
             self.fail("exit() needs enter().")
         elif program.exit_short is not None and program.enter_short is None:
             self.fail("exit_short() needs enter_short().")
-        needs = [v.need for v in [*rules, program.target, program.order_by] if v is not None]
+        stops = [program.stop_loss, program.trailing_stop, program.take_profit]
+        values = [*rules, program.target, program.order_by, *stops]
+        needs = [v.need for v in values if isinstance(v, Val)]
         needs += [value.need for _, value in program.plots]
         if program.allocate == "inverse_volatility":
             needs.append(1.5 * program.allocate_window)
@@ -888,6 +890,15 @@ class _Interpreter:
             self.fail(f"Choose {_choices(REBALANCE)}.")
         self.program.rebalance = when
 
+    def distance(self, name: str, x: Any, below: float):
+        """A stop: a fixed share, or a series such as a multiple of the volatility."""
+        if not isinstance(x, Val):
+            return self.fraction(name, x, below)
+        self.once(name)
+        if x.yes_no:
+            self.fail(f"{name}() takes a share, such as 0.1 for 10%.")
+        setattr(self.program, name, self.per_asset(x, name))
+
     def fraction(self, name: str, x: Any, below: float):
         self.once(name)
         value = self.number(x, f"{name}()")
@@ -896,13 +907,13 @@ class _Interpreter:
         setattr(self.program, "drift" if name == "rebalance" else name, value)
 
     def _fn_stop_loss(self, x):
-        self.fraction("stop_loss", x, 1)
+        self.distance("stop_loss", x, 1)
 
     def _fn_trailing_stop(self, x):
-        self.fraction("trailing_stop", x, 1)
+        self.distance("trailing_stop", x, 1)
 
     def _fn_take_profit(self, x):
-        self.fraction("take_profit", x, 100)
+        self.distance("take_profit", x, 100)
 
     def _fn_max_hold(self, bars):
         self.once("max_hold")

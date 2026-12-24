@@ -104,6 +104,7 @@ SCRIPTS = [
     "enter(rsi(close, 5) < 60)\nmax_positions(1, roc(close, 10))\ntake_profit(0.03)\nmax_hold(9)",
     "enter(close > lowest(close, 9))\nallocate('inverse_volatility', 20)\nrebalance('monthly')",
     "target(sign(roc(close, 20)))\nrebalance('signal')",
+    "enter(close > sma(close, 10))\ntrailing_stop(4 * stdev(returns(close), 20))",
     "enter(series('X') > sma(series('X'), 10))",
 ]
 HARSH = Settings(allow_short=True, max_leverage=1.5)
@@ -182,6 +183,17 @@ def test_trailing_stop_and_take_profit():
     assert (trail["exit_reason"], trail["exit_price"]) == ("trailing_stop", 130)
     gain = simulated({"A": prices}, "enter(close > 60)\ntake_profit(0.4)").trades[0]
     assert (gain["exit_reason"], gain["exit"]) == ("take_profit", "2020-01-09")
+
+
+def test_a_stop_can_be_a_series_read_at_the_entry():
+    prices = few([100, 100, 100, 94, 80, 80, 80])
+    script = "enter(close > 60)\nstop_loss(where(close > 90, {}, 0.01))"
+    near = simulated({"A": prices}, script.format(0.05)).trades[0]
+    far = simulated({"A": prices}, script.format(0.1)).trades[0]
+    assert (near["exit_price"], far["exit_price"]) == (80, 80)
+    assert (near["exit"], far["exit"]) == ("2020-01-10", "2020-01-13")
+    result = simulated(three(), "enter(close > 0)\nstop_loss(3 * stdev(returns(close), 20))")
+    assert any(t["exit_reason"] == "stop_loss" for t in result.trades)
 
 
 def test_shorts_gain_when_prices_fall_and_pay_to_borrow():

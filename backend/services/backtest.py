@@ -375,6 +375,12 @@ def simulate(
     traded, costs = np.zeros(size), np.zeros(size)
     deposits = np.where(_new_periods(index, "monthly"), settings.deposit, 0.0)
     deposits[-1] = 0.0  # it would never be invested
+    # The distance of each stop, per asset: 0 is off. A series is read at the entry.
+    limits = {
+        name: getattr(program, name) for name in ("stop_loss", "trailing_stop", "take_profit")
+    }
+    moving = {n: np.maximum(pick(v), 0.0) for n, v in limits.items() if isinstance(v, Val)}
+    at = {n: np.full(count, 0.0 if n in moving else v) for n, v in limits.items()}
     stops = bool(
         program.stop_loss or program.trailing_stop or program.take_profit or program.max_hold
     )
@@ -409,6 +415,8 @@ def simulate(
         fresh = after != before
         extreme[fresh] = prices[i][fresh]
         bars_held[fresh] = 0
+        for name, values in moving.items():
+            at[name][fresh] = values[i][fresh]
         # Room may still come from a position that cannot trade today.
         reached = np.abs(book.units * prices[i]) >= np.abs(pending) * book.equity(prices[i]) * 0.999
         done = ready & (reached | ~waiting.any())
@@ -428,7 +436,7 @@ def simulate(
         stopped = np.zeros(count, dtype=bool)
         if stops and side.any():
             for j in np.flatnonzero(side * can):
-                why = stop_reason(j, side[j], prices[i][j])
+                why = stop_reason(i, j, side[j])
                 if why:
                     stopped[j], reasons[j] = True, why
         if target is None:
@@ -464,15 +472,19 @@ def simulate(
         value = book.units * prices[i]
         return bool(np.abs(value / (book.cash + value.sum()) - goal).max() >= program.drift)
 
-    def stop_reason(j: int, side: int, price: float) -> str | None:
+    def stop_reason(i: int, j: int, side: int) -> str | None:
+        price = prices[i][j]
+        for name, values in moving.items():
+            if np.isnan(at[name][j]):  # not known yet on the day of the entry
+                at[name][j] = values[i][j]
         move = side * (price / book.open[j]["price"] - 1)
         extreme[j] = max(extreme[j], price) if side > 0 else min(extreme[j], price)
         back = side * (price / extreme[j] - 1)
-        if program.stop_loss and move <= -program.stop_loss:
+        if at["stop_loss"][j] and move <= -at["stop_loss"][j]:
             return "stop_loss"
-        if program.trailing_stop and back <= -program.trailing_stop:
+        if at["trailing_stop"][j] and back <= -at["trailing_stop"][j]:
             return "trailing_stop"
-        if program.take_profit and move >= program.take_profit:
+        if at["take_profit"][j] and move >= at["take_profit"][j]:
             return "take_profit"
         if program.max_hold and bars_held[j] >= program.max_hold:
             return "max_hold"
