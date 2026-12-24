@@ -508,6 +508,8 @@ def test_seed_demo_is_deterministic_and_prints_synthetic(monkeypatch, capsys):
 
     monkeypatch.setattr(seed_demo_mod, "_existing_demo_tickers", lambda tickers: [])
     monkeypatch.setattr(tasks_mod, "_upsert_rows", upsert)
+    quoted = []
+    monkeypatch.setattr(tasks_mod, "_store_asset_quote", lambda t, code, kind: quoted.append(t))
     monkeypatch.setattr(seed_demo_mod, "_clear_demo_fetch_log", lambda tickers: cleared.extend(tickers))
     monkeypatch.setattr(cache_mod, "bump_ticker_version", lambda t: 1)
 
@@ -516,12 +518,14 @@ def test_seed_demo_is_deterministic_and_prints_synthetic(monkeypatch, capsys):
     assert "SYNTHETIC" in captured
     assert count == len(upserted) == len(rows_a)
     assert cleared == seed_demo_mod.DEMO_TICKERS
+    assert [*quoted, "FRED:DGS10"] == seed_demo_mod.DEMO_TICKERS
 
 
 def test_seed_demo_refuses_when_rows_exist_unless_forced(monkeypatch, capsys):
     upserted = []
     monkeypatch.setattr(seed_demo_mod, "_existing_demo_tickers", lambda tickers: ["GLD", "SPY"])
     monkeypatch.setattr(tasks_mod, "_upsert_rows", lambda rows: upserted.extend(rows))
+    monkeypatch.setattr(tasks_mod, "_store_asset_quote", lambda *a: None)
     monkeypatch.setattr(seed_demo_mod, "_clear_demo_fetch_log", lambda tickers: None)
     monkeypatch.setattr(cache_mod, "bump_ticker_version", lambda t: 1)
 

@@ -10,13 +10,13 @@ from fastapi import APIRouter, HTTPException, Query
 import httpx
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from routers.params import MAX_TICKERS, check_provider_ticker, is_valid_ticker, parse_tickers
+from routers.params import MAX_TICKERS, Base, check_provider_ticker, is_valid_ticker, parse_tickers
 from services import ingest_lock
 from services.cache import cache_get, cache_set
-from services.correlation import asset_coverage, asset_series, asset_stats
+from services.correlation import asset_coverage, asset_currencies, asset_series, asset_stats
 from services.csv_import import is_csv_ticker
 from services.data_fetch import has_fred_key, sanitize_error_detail, search_fred_series
-from services.fetch_log import plan_load, touch_and_get_fetch_logs
+from services.fetch_log import plan_load, tickers_without_quote, touch_and_get_fetch_logs
 from workers.celery_app import celery_app
 
 router = APIRouter()
@@ -152,8 +152,9 @@ async def get_asset_stats(
     tickers: str = Query(..., description="Comma-separated list of tickers"),
     start: date = Query(...),
     end: date = Query(...),
+    base: Base = None,
 ):
-    return await asset_stats(parse_tickers(tickers), start, end)
+    return await asset_stats(parse_tickers(tickers), start, end, base)
 
 
 @router.get("/series")
@@ -161,8 +162,19 @@ async def get_asset_series(
     tickers: str = Query(..., description="Comma-separated list of tickers"),
     start: date = Query(...),
     end: date = Query(...),
+    base: Base = None,
 ):
-    return await asset_series(parse_tickers(tickers), start, end)
+    return await asset_series(parse_tickers(tickers), start, end, base)
+
+
+@router.get("/currencies")
+async def get_asset_currencies(
+    tickers: str = Query(..., description="Comma-separated list of tickers"),
+    base: Base = None,
+):
+    """What each ticker is quoted in, whether they mix, and the rates to load for `base`."""
+    # A full basket plus the stress and portfolio benchmarks.
+    return await asset_currencies(parse_tickers(tickers, limit=MAX_TICKERS + 2), base)
 
 
 @router.get("/coverage")
@@ -217,12 +229,23 @@ async def load_assets(body: LoadRequest):
         )
         entries = {}
 
+    incomplete: set[str] = set()
+    logged = [t for t in body.tickers if t in entries and not t.startswith("FRED:")]
+    if logged:
+        try:
+            incomplete = await asyncio.wait_for(
+                tickers_without_quote(logged), timeout=FETCH_LOG_TIMEOUT_SECONDS
+            )
+        except Exception as exc:
+            logger.warning("Currency lookup failed (%s).", type(exc).__name__)
+
     to_fetch, fresh = plan_load(
         body.tickers,
         body.start,
         body.end,
         entries,
         force=body.force,
+        incomplete=incomplete,
     )
 
     job_ids = []

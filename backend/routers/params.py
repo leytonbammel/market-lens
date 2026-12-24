@@ -5,6 +5,7 @@ from fastapi import HTTPException, Query
 from pydantic import AfterValidator
 
 from services.csv_import import CSV_PREFIX, NAME_PATTERN, is_csv_ticker
+from services.currency import SUBUNITS
 
 MAX_TICKERS = 25
 
@@ -38,12 +39,25 @@ Ticker = Annotated[str, AfterValidator(check_ticker), Query()]
 ProviderTicker = Annotated[str, AfterValidator(check_provider_ticker), Query()]
 
 
-def parse_tickers(raw: str) -> list[str]:
+def check_base(code: str | None) -> str | None:
+    if code is not None and (not re.fullmatch(r"[A-Z]{3}", code) or code in SUBUNITS):
+        raise ValueError(f"Not a currency code: {code!r}")
+    return code
+
+
+Base = Annotated[
+    str | None,
+    AfterValidator(check_base),
+    Query(description="Convert prices to this currency (e.g. USD); as quoted without it"),
+]
+
+
+def parse_tickers(raw: str, limit: int = MAX_TICKERS) -> list[str]:
     """Split a comma-separated list, dropping blanks and repeats, keeping order."""
     try:
         tickers = list(dict.fromkeys(check_ticker(t) for t in raw.split(",") if t.strip()))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-    if len(tickers) > MAX_TICKERS:
-        raise HTTPException(status_code=422, detail=f"At most {MAX_TICKERS} tickers are allowed.")
+    if len(tickers) > limit:
+        raise HTTPException(status_code=422, detail=f"At most {limit} tickers are allowed.")
     return tickers

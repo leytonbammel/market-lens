@@ -109,7 +109,20 @@ def _normalize_exchange_dates(series: pd.Series) -> pd.Series:
     return ts.dt.normalize().dt.tz_localize("UTC")
 
 
+def _quote(ticker: yf.Ticker) -> tuple[str | None, str | None]:
+    """(currency, instrument type) from the answer history() has already received."""
+    try:
+        meta = ticker.history_metadata
+        values = meta.get("currency"), meta.get("instrumentType")
+    except Exception as exc:  # the prices are useful without it
+        logger.warning("No currency in Yahoo's answer (%s).", type(exc).__name__)
+        return None, None
+    currency, instrument = (v if isinstance(v, str) and v else None for v in values)
+    return currency, instrument
+
+
 def fetch_prices(ticker: str, start: date, end: date) -> pd.DataFrame:
+    """Daily closes; attrs["quote"] is what `_quote` found."""
     _ensure_yf_cache_location()
     # Ensure yfinance raises provider/network errors rather than silently returning empty frames.
     yf.config.debug.hide_exceptions = False
@@ -119,7 +132,8 @@ def fetch_prices(ticker: str, start: date, end: date) -> pd.DataFrame:
 
     # yfinance `end` is exclusive; add 1 day so the requested end date is included.
     try:
-        df = yf.Ticker(ticker).history(
+        source = yf.Ticker(ticker)
+        df = source.history(
             start=start,
             end=end + timedelta(days=1),
             auto_adjust=True,
@@ -181,6 +195,7 @@ def fetch_prices(ticker: str, start: date, end: date) -> pd.DataFrame:
     df["volume"] = pd.to_numeric(df["volume"], errors="coerce").fillna(0).astype(int)
     df = df.dropna(subset=["close"])
     df = df.drop_duplicates(subset=["ts"], keep="last")
+    df.attrs["quote"] = _quote(source)
 
     return df
 

@@ -1,6 +1,7 @@
 """Fetch log freshness rules and async lookup/touch helpers for POST /assets/load."""
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
@@ -70,22 +71,36 @@ def plan_load(
     entries: dict[str, FetchLogEntry],
     *,
     force: bool = False,
+    incomplete: Collection[str] = (),
     now: datetime | None = None,
 ) -> tuple[list[tuple[str, date, date]], list[str]]:
-    """Partition tickers into [(ticker, start, end), ...] to enqueue and [ticker, ...] fresh."""
+    """Partition tickers into [(ticker, start, end), ...] to enqueue and [ticker, ...] fresh.
+
+    `incomplete` tickers have prices but lack something that only a fetch can add.
+    """
     now_utc = _as_utc(now or datetime.now(timezone.utc))
     to_fetch: list[tuple[str, date, date]] = []
     fresh: list[str] = []
 
     for ticker in tickers:
         entry = entries.get(ticker)
-        if not force and is_fresh(entry, req_start, req_end, now_utc):
+        if not force and ticker not in incomplete and is_fresh(entry, req_start, req_end, now_utc):
             fresh.append(ticker)
         else:
             start_d, end_d = fetch_range_for(entry, req_start, req_end)
             to_fetch.append((ticker, start_d, end_d))
 
     return to_fetch, fresh
+
+
+async def tickers_without_quote(tickers: list[str]) -> set[str]:
+    """Tickers fetched before currencies were stored."""
+    async with AsyncSessionLocal() as session:
+        result = await session.execute(
+            text("SELECT ticker FROM asset_quotes WHERE ticker = ANY(:tickers)"),
+            {"tickers": tickers},
+        )
+        return set(tickers) - {ticker for (ticker,) in result.fetchall()}
 
 
 async def touch_and_get_fetch_logs(

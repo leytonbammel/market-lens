@@ -26,6 +26,14 @@ DEMO_TICKERS = [
     "CL=F",
     "FRED:DGS10",
 ]
+DEMO_INSTRUMENTS = {  # Yahoo's types; all are quoted in dollars
+    "SPY": "ETF",
+    "GLD": "ETF",
+    "TLT": "ETF",
+    "BTC-USD": "CRYPTOCURRENCY",
+    "DX-Y.NYB": "INDEX",
+    "CL=F": "FUTURE",
+}
 
 
 def _geometric_walk(
@@ -157,7 +165,7 @@ def _clear_demo_fetch_log(tickers: list[str]) -> None:
 
 def seed_demo(end_date: date | None = None, seed: int = 42, force: bool = False) -> int:
     from services.cache import bump_ticker_version
-    from workers.tasks import _upsert_rows
+    from workers.tasks import _store_asset_quote, _upsert_rows
 
     if not force:
         existing = _existing_demo_tickers(DEMO_TICKERS)
@@ -173,6 +181,8 @@ def seed_demo(end_date: date | None = None, seed: int = 42, force: bool = False)
     print("Note: The API must have started once so the price_data table exists.")
     rows = generate_demo_rows(end_date=end_date, seed=seed)
     _clear_demo_fetch_log(DEMO_TICKERS)  # first: if it failed later, the rows would look fresh
+    for ticker, instrument in DEMO_INSTRUMENTS.items():
+        _store_asset_quote(ticker, "USD", instrument)
     _upsert_rows(rows)
     for ticker in DEMO_TICKERS:
         bump_ticker_version(ticker)

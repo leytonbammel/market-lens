@@ -38,6 +38,19 @@ class FredSeries(Base):
     frequency = Column(String, nullable=False)
 
 
+class AssetQuote(Base):
+    """What Yahoo quotes a ticker in, from which services.currency derives its currency.
+
+    Both can be NULL when Yahoo does not say (^STOXX50E); a missing row was never fetched.
+    """
+
+    __tablename__ = "asset_quotes"
+
+    ticker = Column(String, primary_key=True)
+    currency = Column(String, nullable=True)  # as Yahoo writes it: "GBp" is pence
+    instrument_type = Column(String, nullable=True)
+
+
 class FetchLog(Base):
     """Coverage and recency of provider fetches; written only after successful upserts."""
 
