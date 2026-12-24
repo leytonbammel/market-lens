@@ -36,11 +36,17 @@ class FakeRedis:
         self.values[key], self.expiry[key] = value, self.now + ex
         return True
 
-    def eval(self, script, numkeys, key, value):
-        assert script == ingest_lock.RELEASE_SCRIPT and numkeys == 1
+    def eval(self, script, numkeys, key, value, *args):
+        assert numkeys == 1
         if self.get(key) != value:
             return 0
-        del self.values[key]
+        if script == ingest_lock.RELEASE_SCRIPT:
+            del self.values[key]
+        elif script == ingest_lock.EXTEND_SCRIPT:
+            self.expiry[key] = self.now + args[0]
+        else:
+            assert script == ingest_lock.TAKE_OVER_SCRIPT
+            self.set(key, args[0], ex=args[1])
         return 1
 
 
@@ -52,7 +58,27 @@ def redis(monkeypatch):
 
 
 @pytest.fixture
-def queued(monkeypatch):
+def states(monkeypatch):
+    """Celery's state per job id; an exception is raised instead."""
+    known = {}
+
+    class Result:
+        def __init__(self, job_id, app):
+            self.job_id = job_id
+
+        @property
+        def state(self):
+            state = known.get(self.job_id, "PENDING")
+            if isinstance(state, Exception):
+                raise state
+            return state
+
+    monkeypatch.setattr(assets_router, "AsyncResult", Result)
+    return known
+
+
+@pytest.fixture
+def queued(monkeypatch, states):
     jobs = []
 
     def apply_async(args, task_id):
@@ -107,9 +133,6 @@ def test_force_replaces_the_job_in_flight(redis, queued):
 
 
 def test_a_job_that_was_not_queued_leaves_no_lock(redis, queued, monkeypatch):
-    def refuse(args, task_id):
-        raise ConnectionError("broker down")
-
     working = tasks_mod.ingest_ticker
     monkeypatch.setattr(tasks_mod, "ingest_ticker", SimpleNamespace(apply_async=refuse))
     resp = TestClient(app).post("/assets/load", json=BODY)
@@ -117,6 +140,121 @@ def test_a_job_that_was_not_queued_leaves_no_lock(redis, queued, monkeypatch):
     monkeypatch.setattr(tasks_mod, "ingest_ticker", working)
     load()
     assert len(queued) == 1
+
+
+@pytest.mark.parametrize("state", ["SUCCESS", "FAILURE", "REVOKED"])
+def test_the_lock_of_a_job_that_has_ended_is_taken_over(redis, queued, states, state):
+    first = load()
+    states[first[0]] = state  # its worker could not release the lock
+    second = load()
+    assert second != first and len(queued) == 2
+    assert load() == second
+    ingest_lock.release(*ARGS, first[0])
+    assert load() == second
+
+
+@pytest.mark.parametrize("state", ["PENDING", "STARTED", "RETRY"])
+def test_a_job_that_has_not_ended_is_joined(redis, queued, states, state):
+    first = load()
+    states[first[0]] = state
+    assert load() == first
+
+
+def test_a_job_whose_state_is_unknown_is_joined(redis, queued, states, caplog):
+    first = load(tickers=["SPY", "GLD"])
+    for job_id in first:
+        states[job_id] = ConnectionError("redis://:secret_pw@redis refused")
+    assert load(tickers=["SPY", "GLD"]) == first
+    assert caplog.text.count("ConnectionError") == 1  # each check could wait for the timeout
+    assert "secret_pw" not in caplog.text
+
+
+def test_only_one_load_takes_over_an_ended_job(redis, queued, states, monkeypatch):
+    first = load()
+    states[first[0]] = "SUCCESS"
+    real = ingest_lock.take_over
+
+    def beaten(*args):
+        assert real(*ARGS, first[0], "other")
+        return real(*args)
+
+    monkeypatch.setattr(ingest_lock, "take_over", beaten)
+    assert load() == ["other"]
+    assert len(queued) == 1
+
+
+def test_a_lock_that_ends_during_the_take_over_is_taken(redis, queued, states, monkeypatch):
+    first = load()
+    states[first[0]] = "SUCCESS"
+    real = ingest_lock.take_over
+
+    def released(*args):
+        ingest_lock.release(*ARGS, first[0])
+        return real(*args)
+
+    monkeypatch.setattr(ingest_lock, "take_over", released)
+    second = load()
+    assert second != first and redis.get(ingest_lock._key(*ARGS)) == second[0]
+
+
+def refuse(args, task_id):
+    raise ConnectionError("broker down")
+
+
+@pytest.mark.parametrize("changes", [{}, {"force": True}])
+def test_a_lock_whose_reply_was_lost_is_released_if_nothing_is_queued(
+    redis, queued, monkeypatch, changes
+):
+    real_set = redis.set
+
+    def lost(*args, **kwargs):
+        real_set(*args, **kwargs)
+        raise TimeoutError("no reply")
+
+    monkeypatch.setattr(redis, "set", lost)
+    monkeypatch.setattr(tasks_mod, "ingest_ticker", SimpleNamespace(apply_async=refuse))
+    resp = TestClient(app).post("/assets/load", json={**BODY, **changes})
+    assert resp.status_code == 503
+    assert redis.get(ingest_lock._key(*ARGS)) is None
+
+
+def test_a_claim_that_finds_its_own_id_holds_the_lock(redis):
+    assert ingest_lock.claim(*ARGS, "job") is None
+    assert ingest_lock.claim(*ARGS, "job") is None  # sent again after a lost reply
+
+
+@pytest.mark.parametrize("changes", [{}, {"force": True}])
+def test_a_lock_lasts_only_briefly_until_its_job_is_queued(redis, queued, monkeypatch, changes):
+    key, left = ingest_lock._key(*ARGS), []
+    working = tasks_mod.ingest_ticker.apply_async
+
+    def apply_async(args, task_id):
+        left.append(redis.expiry[key] - redis.now)
+        return working(args, task_id)
+
+    monkeypatch.setattr(tasks_mod, "ingest_ticker", SimpleNamespace(apply_async=apply_async))
+    load(**changes)
+    assert left == [ingest_lock.CLAIM_SECONDS]
+    assert redis.expiry[key] - redis.now == ingest_lock.LOCK_SECONDS
+
+
+def test_extending_leaves_the_lock_of_another_job_alone(redis):
+    ingest_lock.claim(*ARGS, "new")
+    ingest_lock.extend(*ARGS, "old")
+    assert redis.expiry[ingest_lock._key(*ARGS)] == ingest_lock.CLAIM_SECONDS
+
+
+def test_a_load_goes_on_when_the_lock_cannot_be_extended(redis, queued, monkeypatch, caplog):
+    tried = []
+
+    def down(*args):
+        tried.append(1)
+        raise ConnectionError("redis://:secret_pw@redis refused")
+
+    monkeypatch.setattr(redis, "eval", down)
+    assert len(load(tickers=["SPY", "GLD"])) == 2 and len(queued) == 2
+    assert len(tried) == 1
+    assert "secret_pw" not in caplog.text
 
 
 def test_loads_go_on_without_redis(queued, monkeypatch, caplog):

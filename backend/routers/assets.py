@@ -5,6 +5,7 @@ import re
 import uuid
 
 from celery.result import AsyncResult
+from celery.states import READY_STATES
 from fastapi import APIRouter, HTTPException, Query
 import httpx
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -225,20 +226,39 @@ async def load_assets(body: LoadRequest):
     )
 
     job_ids = []
-    locking = True
+    # Each is given up after its first error: every try could wait for the timeout.
+    locking = checking = True
+
+    def claim(lock: tuple[str, str, str], job_id: str) -> str | None:
+        """The id of a running job to join, or None if `job_id` is to be queued."""
+        nonlocal checking
+        # Retry in the browser sends force, and the job it gave up on may be dead.
+        running = ingest_lock.claim(*lock, job_id, replace=body.force)
+        if not running or not checking:
+            return running
+        try:
+            ended = AsyncResult(running, app=celery_app).state in READY_STATES
+        except Exception as exc:  # its message may hold the Redis URL and password
+            checking = False
+            logger.warning("Joining jobs without checking them (%s).", type(exc).__name__)
+            return running
+        if not ended:
+            return running
+        if ingest_lock.take_over(*lock, running, job_id):
+            return None
+        return ingest_lock.claim(*lock, job_id)  # released, or taken by another load
+
     for ticker, fetch_start, fetch_end in to_fetch:
         start_str = fetch_start.isoformat()
         end_str = fetch_end.isoformat()
         ingest = ingest_fred if ticker.startswith("FRED:") else ingest_ticker
         job_id = str(uuid.uuid4())  # the lock needs it before the job can start and end
+        lock = (ticker, start_str, end_str)
+        attempted = locking  # after an error the lock may be held all the same
         if locking:
             try:
-                # Retry in the browser sends force, and the job it gave up on may be dead.
-                running = ingest_lock.claim(
-                    ticker, start_str, end_str, job_id, replace=body.force
-                )
+                running = claim(lock, job_id)
             except Exception as exc:
-                # Not tried for the other tickers: each try could wait for the timeout.
                 locking, running = False, None
                 logger.warning("Loading without ingest locks (%s).", type(exc).__name__)
             if running:
@@ -247,8 +267,8 @@ async def load_assets(body: LoadRequest):
         try:
             task = ingest.apply_async(args=(ticker, start_str, end_str), task_id=job_id)
         except Exception as exc:
-            if locking:
-                ingest_lock.release(ticker, start_str, end_str, job_id)
+            if attempted:
+                ingest_lock.release(*lock, job_id)
             logger.warning(
                 "Queued %d of %d jobs before the broker failed (%s).",
                 len(job_ids),
@@ -260,6 +280,12 @@ async def load_assets(body: LoadRequest):
             # Report the queued jobs: after an error the client sends the whole batch again.
             break
         job_ids.append({"ticker": ticker, "job_id": task.id})
+        if locking:
+            try:
+                ingest_lock.extend(*lock, job_id)
+            except Exception as exc:
+                locking = False
+                logger.warning("Ingest lock not extended (%s).", type(exc).__name__)
 
     return {"jobs": job_ids, "fresh": fresh}
 
