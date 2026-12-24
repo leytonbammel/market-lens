@@ -79,7 +79,7 @@ Judgment calls (cost if wrong):
 - With monthly data, the portfolio's start notice can name the monthly series for a gap of about a month.
 - `ALLOWED_HOSTS` cannot hold IPv6 addresses (Starlette splits the Host header at the first colon).
 - Heatmap, Stress/Calm view: the screen-reader cell label gives both values but not their difference (the visible readout does).
-- No test keeps a small (5-12%) bad exchange-rate quote that is fully reversed apart from one that is 70-90% reversed; the latter is now kept (see Decisions).
+- No test covers a 5-12% one-day bad exchange-rate quote. Fully reversed ones should be dropped; 70-90% reversed ones are now kept (see Decisions).
 - A ticker with no rows from the provider gets no `fetch_log` row, so every load queues it again (older behaviour; the hourly currency retry does not cover it).
 - `Plot.tsx` uses the class `ml-plot-inner` on two nested elements; some cases in `test_real_moves_of_exchange_rates_are_kept` expect a drop.
 - `/correlations/leadlag` is the slowest endpoint (about 1.1 s for 25 assets over 5Y when not cached), mostly in the per-lag correlations.
@@ -95,7 +95,7 @@ Judgment calls (cost if wrong):
 - The branch `improvements` is not pushed and not merged.
 - To upgrade a running install: `docker compose up -d --build -V`.
 - Ports now bind to 127.0.0.1. For LAN access set `BIND_ADDRESS` and `ALLOWED_HOSTS`.
-- The existing `market-lens` database was made with the TimescaleDB image the upgrade test used, so no older-image case applies. The test did not use your data: back up before upgrading anyway.
+- The existing `market-lens` database was made with the TimescaleDB image the upgrade test used, so no older-image case applies. Its schema, read from a throwaway copy, is `price_data` only with the same columns and key as the one tested. The test did not use your data: back up before upgrading anyway.
 - Test leftovers safe to remove by hand: `mlverify_pgdata` volume, `mlverify`/`mlfresh`/`mlprod` images, some unlabelled dangling volumes (check before removing; do not `docker volume prune` blindly).
 
 ## Next steps
