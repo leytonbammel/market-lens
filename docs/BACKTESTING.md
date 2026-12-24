@@ -25,8 +25,8 @@ negative shift, and `test_backtest_lang.py` checks each one by changing later da
   default) or the same one (`"same"`, optimistic; the result says so).
 - Prices before `start` warm up the indicators and are never traded.
 - Series that cannot be held (rates, economic levels) are for signals only. FRED data is delayed to
-  a conservative release date: daily 1 day, weekly 7, monthly 30, quarterly 60, yearly 90 days
-  after the period ends. Revisions are not modelled.
+  a conservative release date: daily 1 day, weekly 7, monthly 45, quarterly 75, yearly 90 days
+  after the period ends (exchange rates 7, house prices 62). Revisions are not modelled.
 - Closes are adjusted for dividends and splits, so absolute price levels in a rule are not the ones
   seen at the time. Stops are checked at the close: there is no intraday data.
 - Survivorship: only tickers that exist today can be tested.
@@ -35,8 +35,8 @@ negative shift, and `test_backtest_lang.py` checks each one by changing later da
 ## Accounting
 - Fractional units. Weights drift between trades. Fees and slippage are a share of the traded
   value, taken from equity at the fill; a full position is sized so that cash does not go negative.
-- Cash earns the T-bill yield when the risk-free setting is on, otherwise nothing. Borrowed cash and
-  short positions pay `borrow_rate`. Gross exposure is capped by `max_leverage` (1 by default).
+- Cash earns the T-bill yield when the risk-free setting is on, otherwise nothing. Borrowed
+  cash pays `borrow_rate` on top of that yield, short positions pay `borrow_rate`. Gross exposure is capped by `max_leverage` (1 by default).
 - Shorts need `allow_short`. If equity reaches 0 the test stops there.
 - Wording: enter, exit, hold, increase, reduce. Never "buy" or "sell".
 

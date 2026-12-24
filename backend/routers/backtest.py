@@ -24,7 +24,7 @@ Params = Annotated[dict[str, Number], Field(max_length=20)]
 class Assumptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    capital: float = Field(10_000, ge=1, le=1e12, allow_inf_nan=False)
+    capital: float = Field(10_000, ge=100, le=1e12, allow_inf_nan=False)
     fee: float = Field(0.0005, ge=0, le=0.05, description="Share of the traded value")
     slippage: float = Field(0.0005, ge=0, le=0.05, description="Share of the traded value")
     fixed_fee: float = Field(0, ge=0, le=1e6, description="Money per trade")
@@ -97,6 +97,8 @@ async def _run(mode: str, request: BacktestRequest) -> dict[str, Any]:
         for name in [*request.params, *grid]:
             if name not in names:
                 raise ScriptError(f'The script has no parameter "{name[:60]}".')
+        if grid:
+            program = backtest_run.widest(request.script, request.params, grid)
         everything = list(
             dict.fromkeys([*tickers, *program.series, *filter(None, [request.benchmark])])
         )

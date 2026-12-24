@@ -34,8 +34,10 @@ class _Clock:
             )
 
 
-def _summary(line: pd.Series, trades: list, risk_free: stats.RiskFree) -> dict[str, Any]:
-    full = measure(line, risk_free)
+def _summary(
+    line: pd.Series, trades: list, risk_free: stats.RiskFree, capital: float
+) -> dict[str, Any]:
+    full = measure(line, risk_free, capital)
     keys = ("total_return", "ann_return", "ann_vol", "sharpe", "max_drawdown")
     return {k: full[k] for k in keys} | {"trades": _trade_summary(trades)["closed"]}
 
@@ -63,7 +65,8 @@ def overfit_share(returns: np.ndarray) -> float | None:
         best = int(np.argmax(_daily_sharpe(distinct[:, inside])))
         later = _daily_sharpe(distinct[:, outside])
         lower = (later < later[best]).sum() + ((later == later[best]).sum() - 1) / 2
-        below.append(lower / (len(later) - 1) < 0.5)
+        share = lower / (len(later) - 1)
+        below.append(0.5 if abs(share - 0.5) < 1e-9 else float(share < 0.5))
     return float(np.mean(below))
 
 
@@ -126,35 +129,37 @@ def sweep(
     """The strategy with every combination of the values in `grid`, over the same days."""
     clock, tree, risk_free = _Clock(), parse(script), stats.RiskFree(bills)
     combos = [dict(zip(grid, values)) for values in itertools.product(*grid.values())]
-    ready, errors = [], []
+    # Only the bounds are kept: the rules of 144 combinations would fill the memory.
+    bounds, errors = [], []
     for combo in combos:
         clock.check()
         try:
             prepared, reason = prepare(market, tree, {**params, **combo}, start, end)
         except ScriptError as exc:  # such as a fast average of 0 days
             prepared, reason = None, exc.message
-        ready.append(prepared)
+        bounds.append((prepared.first, prepared.last) if prepared else None)
         errors.append(reason)
-    usable = [p for p in ready if p]
+    usable = [b for b in bounds if b]
     if not usable:
         return {"reason": errors[0] or "warm_up"}
     # The same days for all, or the longest warm-up would be compared with a different market.
-    first = max(p.first for p in usable)
+    first, last = max(b[0] for b in usable), usable[0][1]
     cells, rows, index = [], [], None
-    for combo, prepared, error in zip(combos, ready, errors):
+    for combo, bound, error in zip(combos, bounds, errors):
         clock.check()
-        if prepared is None:
+        if bound is None:
             cells.append({"params": combo, "error": error})
             continue
-        result = simulate(market, prepared.program, settings, first, prepared.last, bills)
+        prepared, _ = prepare(market, tree, {**params, **combo}, start, end)
+        result = simulate(market, prepared.program, settings, first, last, bills)
         index = result.index
-        cells.append({"params": combo, "error": None, **_summary(_line(result), result.trades, risk_free)})
+        cells.append({"params": combo, "error": None, **_summary(_line(result), result.trades, risk_free, settings.capital)})
         equity = result.equity
         rows.append(equity[1:] / np.where(equity[:-1] > 0, equity[:-1], 1) - 1)
         rows[-1][equity[:-1] <= 0] = 0.0
     returns = np.array(rows)
     program = run(HOLD_SCRIPT, Context(market.index, market.close, {}))
-    held = simulate(market, program, replace(settings, delay=0, max_leverage=1.0), first, usable[0].last, bills)
+    held = simulate(market, program, replace(settings, delay=0, max_leverage=1.0), first, last, bills)
     hold = _line(held)
     ran = [c["params"] for c in cells if c["error"] is None]
     luck = _luck([c["sharpe"] for c in cells if c.get("sharpe") is not None])
@@ -164,7 +169,7 @@ def sweep(
         "end": index[-1].strftime("%Y-%m-%d"),
         "grid": {name: list(values) for name, values in grid.items()},
         "cells": cells,
-        "hold": _summary(hold, held.trades, risk_free),
+        "hold": _summary(hold, held.trades, risk_free, settings.capital),
         "overfit_share": stats._num(overfit_share(returns)),
         "luck_sharpe": stats._num(luck),
         "walk_forward": _walk_forward(returns, ran, index, hold, risk_free),
@@ -186,7 +191,7 @@ def stress(
     def outcome(where: Market, how: Settings, first: int, last: int, program=None):
         clock.check()
         result = simulate(where, program or prepared.program, how, first, last, bills)
-        return _summary(_line(result), result.trades, risk_free)
+        return _summary(_line(result), result.trades, risk_free, settings.capital)
 
     base = outcome(market, settings, prepared.first, prepared.last)
     groups: list[dict[str, Any]] = []
@@ -203,7 +208,8 @@ def stress(
     costs += [("2× the costs", 2.0), ("5× the costs", 5.0)] if known else [("0.5% per trade", 5.0)]
     add("costs", [
         (label, outcome(market, replace(
-            usual, fee=usual.fee * k, slippage=usual.slippage * k, fixed_fee=usual.fixed_fee * k,
+            usual, fee=min(usual.fee * k, 0.08), slippage=min(usual.slippage * k, 0.08),
+            fixed_fee=usual.fixed_fee * k,
         ), first, last))
         for label, k in costs
     ])

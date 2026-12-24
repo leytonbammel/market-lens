@@ -1,5 +1,6 @@
 """Loads the prices of a backtest and runs it off the event loop."""
 import asyncio
+import itertools
 from datetime import date, timedelta
 from typing import Any
 
@@ -15,6 +16,19 @@ _slots = asyncio.Semaphore(2)
 
 def problem(error: ScriptError) -> dict[str, Any]:
     return {"reason": "script", "error": error.as_dict()}
+
+
+def widest(script: str, params: dict[str, float], grid: dict[str, list[float]]) -> Program:
+    """The checked script, with the history and series that any combination of `grid` needs."""
+    program = check(script, params)
+    for values in itertools.product(*grid.values()) if grid else ():
+        try:
+            other = check(script, {**params, **dict(zip(grid, values))})
+        except ScriptError:
+            continue  # the sweep reports it
+        program.lookback_days = max(program.lookback_days, other.lookback_days)
+        program.series = list(dict.fromkeys([*program.series, *other.series]))
+    return program
 
 
 def loaded_from(start: date, program: Program) -> date:
@@ -36,7 +50,7 @@ async def execute(
     rf: str | None,
 ) -> tuple[dict[str, Any], bool]:
     """The result, and whether every ticker had data (so it is safe to cache)."""
-    program = await asyncio.to_thread(check, script, params)
+    program = await asyncio.to_thread(widest, script, params, grid)
     wanted = list(dict.fromkeys([*tickers, *program.series, *([benchmark] if benchmark else [])]))
     begin = loaded_from(start, program)
     prices, kinds = await correlation._shared_prices(wanted, begin, end, base)

@@ -13,7 +13,7 @@ OTHER = pd.DataFrame({"X": walk(DAYS, 9)})
 
 def value(expression, frame=FRAME, other=OTHER, params=None):
     """The table of values an expression gives."""
-    context = Context(frame.index, bars_of(frame), {"X": bars_of(other)}, params or {})
+    context = Context(frame.index, bars_of(frame), {"X": bars_of(other, shared=True)}, params or {})
     program = run(f"enter(close > 0)\nplot({expression}, 'x')", context)
     return program.plots[0][1].data
 
@@ -160,7 +160,7 @@ enter(score > 0)
     assert program.params == [
         {"name": "Days", "default": 20, "min": 5, "max": 50, "step": None, "whole": True, "value": 30}
     ]
-    assert program.lookback_days == 145
+    assert program.lookback_days == 149
     assert "outside its range" in error(script, params={"Days": 60}).message
     assert "whole" in error(script, params={"Days": 20.5}).message
 
@@ -182,7 +182,7 @@ def test_needed_series_are_found():
     "x = 9 ** 9 ** 9 ** 9", "x = 1e999", "x = " + "9" * 5000, "x = 1 / 0", "x = close | 1",
     "enter(close is 1)", "enter(close in [1])", "x = @", "x = (", "\x00", "x = -" * 3000 + "1",
     "x = " + "(" * 500 + "1" + ")" * 500, "x = " + "not " * 4000 + "True",
-    "x = " + "1+" * 3000 + "1", "sma.x(1)", "enter()(1)", "stop_loss('a')", "x = 1 if close else",
+    "x = " + "1+" * 3000 + "1", "if 0: pass\n" + "elif 0: pass\n" * 1200, "sma.x(1)", "enter()(1)", "stop_loss('a')", "x = 1 if close else",
 ])
 def test_hostile_or_unsupported_scripts_are_refused(script):
     assert error(script + "\nenter(close > 1)").message

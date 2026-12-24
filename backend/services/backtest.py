@@ -14,7 +14,9 @@ from services import stats
 from services.backtest_lang import Context, Program, ScriptError, Val, bars_of, run
 
 # Days after the end of a period until its value is surely published.
-RELEASE_DAYS = {None: 1, "W": 7, "M": 30, "Q": 60, "Y": 90}
+RELEASE_DAYS = {None: 1, "W": 7, "M": 45, "Q": 75, "Y": 90}
+# Later than usual: exchange rates come once a week, house prices after two months.
+LATE_RELEASES = (("FRED:DEX", 7), ("FRED:CSUSHP", 62), ("FRED:SPCS", 62))
 RESAMPLES = 1000
 RESAMPLE_BLOCK = 21  # returns kept together, so that calm and turbulent stretches survive
 MIN_RETURNS = 20
@@ -67,12 +69,14 @@ def released(ticker: str, s: pd.Series) -> pd.Series:
     if not ticker.startswith("FRED:") or s.empty:
         return s
     low = stats._low_frequency(s)
-    period = low[1] if low else None
+    # The frequency of a single value is not known, so the slowest is assumed.
+    period = low[1] if low else None if len(s) > 1 else "Y"
     if period in (None, "W"):  # weekly series are labelled with the day the week ends
         days = s.index
     else:
         days = s.index.to_period(period).to_timestamp(how="end").normalize()
-    out = pd.Series(s.to_numpy(), index=days + pd.Timedelta(days=RELEASE_DAYS[period]))
+    delay = max(RELEASE_DAYS[period], *(d for name, d in LATE_RELEASES if ticker.startswith(name)), 0)
+    out = pd.Series(s.to_numpy(), index=days + pd.Timedelta(days=delay))
     return out[~out.index.duplicated(keep="last")]
 
 
@@ -103,7 +107,7 @@ def build_market(
         index,
         list(held),
         bars_of(close),
-        {t: bars_of(s.reindex(index).to_frame()) for t, s in known.items()},
+        {t: bars_of(s.reindex(index).to_frame(), shared=True) for t, s in known.items()},
         excluded,
     )
 
@@ -159,19 +163,22 @@ class _Book:
         fixed = self.settings.fixed_fee
         after = equity
         # The costs depend on the trades and the trades on what is left after the costs.
-        for _ in range(8):
+        for _ in range(60):
             goal = np.where(moves, wanted * after, now)
             grows = np.abs(goal) > np.abs(now)
             grows &= moves
-            room = self.settings.max_leverage * after - np.abs(goal[~grows]).sum()
-            asked = np.abs(goal[grows]).sum()
-            if asked > room:
-                # Growing positions share the room, but none falls below its present size.
-                scale = max(room, 0.0) / asked
-                shrunk = goal * scale
-                keep = np.abs(shrunk) < np.abs(now)
-                same_side = np.sign(goal) == np.sign(now)
-                goal = np.where(grows, np.where(keep & same_side, now, shrunk), goal)
+            # Growing positions share the room, but none falls below its present size.
+            while grows.any():
+                room = max(self.settings.max_leverage * after - np.abs(goal[~grows]).sum(), 0.0)
+                asked = np.abs(goal[grows]).sum()
+                if asked <= room:
+                    break
+                shrunk = goal * (room / asked)
+                keep = grows & (np.abs(shrunk) < np.abs(now)) & (np.sign(goal) == np.sign(now))
+                if not keep.any():
+                    goal = np.where(grows, shrunk, goal)
+                    break
+                goal, grows = np.where(keep, now, goal), grows & ~keep
             change = goal - now
             change[np.abs(change) <= _DUST * max(equity, 0.0)] = 0.0
             orders = np.count_nonzero(change)
@@ -543,18 +550,27 @@ def _longest_fall(growth: np.ndarray, index: pd.DatetimeIndex) -> tuple[int, dic
     }
 
 
-def measure(growth: pd.Series, risk_free: stats.RiskFree) -> dict[str, Any]:
-    """Statistics of a line of values, all of them above 0 except after a wipe-out."""
-    returns = growth.to_numpy()[1:] / np.where(growth.to_numpy()[:-1] > 0, growth.to_numpy()[:-1], np.nan) - 1
-    returns = returns[~np.isnan(returns)]
+def measure(
+    growth: pd.Series, risk_free: stats.RiskFree, start: float | None = None
+) -> dict[str, Any]:
+    """Statistics of a line of values, all of them above 0 except after a wipe-out.
+
+    `start` is the value before the first one, which may already have paid costs.
+    """
+    if growth.iloc[-1] <= 0:  # nothing happens after a wipe-out
+        growth = growth.iloc[: int(np.argmax(growth.to_numpy() <= 0)) + 1]
     first, last = growth.index[0], growth.index[-1]
+    if start is not None and abs(growth.iloc[0] / start - 1) > stats._EPS:
+        growth = pd.concat([pd.Series([start], [first]), growth])
+    values = growth.to_numpy()
+    returns = values[1:] / values[:-1] - 1
     days = (last - first).days
-    total = growth.iloc[-1] / growth.iloc[0]
+    total = values[-1] / values[0]
     annual = (
         -1.0 if total <= 0 and days >= stats.MIN_ANNUALISE_DAYS
         else stats._annualised(total, days) if total > 0 else None
     )
-    longest, worst = _longest_fall(growth.to_numpy(), growth.index)
+    longest, worst = _longest_fall(values, growth.index)
     result = {
         "start": first.strftime("%Y-%m-%d"),
         "end": last.strftime("%Y-%m-%d"),
@@ -704,7 +720,7 @@ def report(
     years = max((index[-1] - index[0]).days / 365.25, 1e-9)
     mean_equity = float(sim.equity.mean())
     long_enough = (index[-1] - index[0]).days >= stats.MIN_ANNUALISE_DAYS
-    metrics = measure(line, risk_free) | {
+    metrics = measure(line, risk_free, settings.capital) | {
         "final_value": stats._num(line.iloc[-1], 2),
         "exposure": stats._num(gross.mean()),
         "time_in_market": stats._num(float((gross > 1e-6).mean())),
@@ -714,13 +730,16 @@ def report(
         "costs_share": stats._num(sim.costs.sum() / settings.capital, 6),
     }
 
+    lines: dict[str, pd.Series] = {}
+
     def compared(name: str, label: str, values: pd.Series) -> dict[str, Any]:
-        scaled = values / values.iloc[0] * settings.capital
+        scaled = values if name == "hold" else values / values.iloc[0] * settings.capital
+        lines[name] = scaled
         return {
             "id": name,
             "label": label,
             "values": [stats._num(v, 2) for v in scaled.reindex(index).to_numpy()],
-            "metrics": measure(scaled, risk_free),
+            "metrics": measure(scaled, risk_free, settings.capital),
             **_against(line, scaled),
         }
 
@@ -736,7 +755,7 @@ def report(
             comparisons.append(compared("benchmark", name, levels))
         else:
             warnings.append(f"{name} has no usable prices for the whole test, so it is not shown.")
-    split = _split(line, [c for c in comparisons], settings.holdout, risk_free)
+    split = _split(line, lines["hold"], settings, risk_free)
     per_asset = []
     for j, ticker in enumerate(market.tickers):
         own = [t for t in sim.trades if t["ticker"] == ticker]
@@ -796,20 +815,19 @@ def report(
 
 
 def _split(
-    line: pd.Series, comparisons: list[dict[str, Any]], holdout: float, risk_free: stats.RiskFree
+    line: pd.Series, hold: pd.Series, settings: Settings, risk_free: stats.RiskFree
 ) -> dict[str, Any] | None:
     """The same run measured before and after a date, to see whether it held up."""
-    at = round(len(line) * (1 - holdout))
-    if not holdout or at < MIN_RETURNS or len(line) - at < MIN_RETURNS or line.iloc[at] <= 0:
+    at = round(len(line) * (1 - settings.holdout))
+    if not settings.holdout or at < MIN_RETURNS or len(line) - at < MIN_RETURNS or line.iloc[at] <= 0:
         return None
 
     def parts(values: pd.Series) -> dict[str, Any]:
         return {
-            "before": measure(values.iloc[: at + 1], risk_free),
+            "before": measure(values.iloc[: at + 1], risk_free, settings.capital),
             "after": measure(values.iloc[at:], risk_free),
         }
 
-    hold = pd.Series(comparisons[0]["values"], index=line.index, dtype=float)
     return {
         "date": line.index[at].strftime("%Y-%m-%d"),
         "strategy": parts(line),

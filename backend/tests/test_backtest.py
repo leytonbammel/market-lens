@@ -221,7 +221,7 @@ def test_max_positions_prefers_the_highest_rank():
 
 def test_economic_data_is_delayed_until_it_was_published():
     months = pd.Series(range(12), pd.date_range("2020-01-01", periods=12, freq="MS"), dtype=float)
-    assert backtest.released("FRED:CPIAUCSL", months).index[0] == pd.Timestamp("2020-03-01")
+    assert backtest.released("FRED:CPIAUCSL", months).index[0] == pd.Timestamp("2020-03-16")
     assert backtest.released("SPY", months) is months
     daily = walk(DAYS, 1)
     assert backtest.released("FRED:DGS10", daily).index[0] == daily.index[0] + pd.Timedelta(days=1)
@@ -272,6 +272,48 @@ def test_resampling_is_centred_on_the_result():
     out = backtest.resample(returns)
     assert out["total_return"]["5"] < np.prod(1 + returns) - 1 < out["total_return"]["95"]
     assert out == backtest.resample(returns)
+
+
+def report(frame, script, settings=FREE, **kwargs):
+    market = backtest.build_market(frame, list(frame), [], {})
+    span = (frame.index[0].date(), frame.index[-1].date())
+    prepared, _ = backtest.prepare(market, script, {}, *span)
+    out = backtest.report(prepared, settings, None, None, span)
+    json.dumps(out, allow_nan=False)
+    return out
+
+
+def test_a_single_asset_is_not_a_shared_series():
+    frame = pd.DataFrame({"A": walk(DAYS, 1)})
+    out = report(frame, "target(where(rank(close) == 1, 1, 0) * normalize(close))\nplot(close, 'P')")
+    assert out["plots"][0]["lines"][0]["ticker"] == "A"
+    every = {"X": walk(pd.date_range(DAYS[0], DAYS[-1]), 5)}
+    script = "enter(correlation(close, series('X'), 20) > 0.2)"
+    alone = simulated({"A": frame["A"]}, script, others=every)
+    pair = simulated({"A": frame["A"], "B": walk(DAYS, 2)}, script, others=every)
+    assert ((alone.weights[:, 0] > 0) == (pair.weights[:, 0] > 0)).all()
+
+
+def test_the_cap_holds_when_a_position_cannot_trade():
+    every = pd.date_range("2020-01-01", periods=400)
+    stock = pd.bdate_range("2020-01-01", "2021-01-30")
+    columns = {"S": walk(stock, 1, 0.03), "T": walk(stock, 2, 0.03), "BTC": walk(every, 3, 0.05),
+               "ETH": walk(every, 4, 0.05)}
+    for n in (2, 3, 5):
+        result = simulated(columns, f"enter(top(roc(close, {n}), 2))\nallocate('held')")
+        assert result.weights.sum(axis=1).max() <= 1 + 1e-9
+
+
+def test_first_day_costs_count_when_filled_at_once():
+    frame = pd.DataFrame({"A": pd.Series(100.0, DAYS)})
+    out = report(frame, "target(1)", replace(FREE, fee=0.01, fill="same"))
+    assert out["metrics"]["total_return"] == pytest.approx(1 / 1.01 - 1, abs=1e-6)
+    assert out["comparisons"][0]["metrics"]["total_return"] == out["metrics"]["total_return"]
+
+
+def test_a_wipe_out_is_measured_until_it_happens():
+    growth = pd.Series([100.0, 110] * 20 + [0.0] * 200, DAYS[:240])
+    assert backtest.measure(growth, stats.RiskFree(None))["end"] == DAYS[40].strftime("%Y-%m-%d")
 
 
 # --- routes ----------------------------------------------------------------
@@ -351,3 +393,11 @@ def test_sweep_and_stress_routes(client):
     many = {"Days": list(range(5, 50)), "X": list(range(9))}
     assert client.post("/backtest/sweep", json={**BODY, "grid": many}).status_code == 422
     assert post(client, "/stress", script=script, rf="tbill")["groups"]
+
+
+def test_a_sweep_loads_the_history_of_its_longest_window(client):
+    script = "enter(close > sma(close, param('N', 20, 5, 200)))"
+    out = post(client, "/sweep", script=script, start="2021-03-01", grid={"N": [10, 20, 200]})
+    assert out["start"] == "2021-03-01"
+    from services.backtest_run import widest
+    assert widest(script, {}, {"N": [10, 200]}).lookback_days >= 300

@@ -29,6 +29,7 @@ MAX_SERIES = 10
 MAX_PLOTS = 6
 MAX_SECONDS = 20.0
 MAX_LOOKBACK_DAYS = 7_300
+SLOW_SERIES_DAYS = 500
 STALE_DAYS = 10  # a series without a value for longer than this (and 3 usual gaps) has ended
 
 REBALANCE = ("signal", "daily", "weekly", "monthly", "quarterly", "yearly")
@@ -79,21 +80,18 @@ class Val:
     bars: Bars
     yes_no: bool = False
     need: float = 0.0  # days of history before the first value
-
-    @property
-    def shared(self) -> bool:
-        return self.data.shape[1] == 1
+    shared: bool = False  # one column for all assets; a single asset also has one column
 
 
 Value = Val | float | bool
 
 
-def bars_of(prices: pd.DataFrame) -> Val:
+def bars_of(prices: pd.DataFrame, shared: bool = False) -> Val:
     """A frame of prices (NaN where there is none) as a value."""
     raw = prices.to_numpy(dtype=float)
     days = prices.index.to_numpy().astype("datetime64[D]").astype(float)
     bars = Bars(~np.isnan(raw), days)
-    return Val(bars.spread(raw), bars)
+    return Val(bars.spread(raw), bars, shared=shared)
 
 
 @dataclass
@@ -332,11 +330,16 @@ class _Interpreter:
         needs += [value.need for _, value in program.plots]
         if program.allocate == "inverse_volatility":
             needs.append(1.5 * program.allocate_window)
-        lookback = max(needs, default=0)
-        program.lookback_days = min(int(lookback) + (10 if lookback else 0), MAX_LOOKBACK_DAYS)
+        # The first day may be a closed one, and a published figure can be more than a year old.
+        slow = any(not _is_shared_daily(ticker) for ticker in program.series)
+        lookback = int(max(needs, default=0)) + (SLOW_SERIES_DAYS if slow else 14)
+        program.lookback_days = min(lookback, MAX_LOOKBACK_DAYS)
         return program
 
     def block(self, body: Iterable[ast.stmt]):
+        self.depth += 1
+        if self.depth > MAX_DEPTH:
+            self.fail("This is nested too deeply.")
         for statement in body:
             self.node = statement
             self.step()
@@ -364,6 +367,7 @@ class _Interpreter:
                 self.loop(statement)
             elif not isinstance(statement, ast.Pass):
                 self.fail(f"{_describe(statement)} cannot be used in a strategy.")
+        self.depth -= 1
 
     def step(self):
         self.steps += 1
@@ -616,7 +620,8 @@ class _Interpreter:
                 self.fail("The result of this calculation is not a number.")
             return result
         out = np.where(np.isfinite(out), out, np.nan)
-        return Val(out, self.common_bars(series), yes_no, max(v.need for v in series))
+        shared = all(v.shared for v in series)
+        return Val(out, self.common_bars(series), yes_no, max(v.need for v in series), shared)
 
     def binary(self, op: ast.operator, left: Any, right: Any) -> Value:
         if type(op) not in _BINARY:
@@ -639,7 +644,7 @@ class _Interpreter:
                 out[rows, j] = function(*parts, bars.days[rows])
         out = np.where(np.isfinite(out), out, np.nan)
         need = max(c.need for c in real) + extra * self.spacing(bars)
-        return Val(bars.spread(out), bars, yes_no, need)
+        return Val(bars.spread(out), bars, yes_no, need, all(c.shared for c in real))
 
     def windowed(self, name: str, args: list) -> Val:
         count, function, extra = _WINDOWED[name]
@@ -670,7 +675,7 @@ class _Interpreter:
             close = self.context.close
             bars = self.checked.setdefault(ticker, Bars(close.bars.mask[:, :1], close.bars.days))
             self.bar_days[id(bars)] = 1.5 if _is_shared_daily(ticker) else 31
-            return Val(close.data[:, :1], bars)
+            return Val(close.data[:, :1], bars, shared=True)
         if ticker not in self.context.series:
             self.fail(f"There is no data for {ticker} in this range.")
         return self.context.series[ticker]
