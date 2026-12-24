@@ -1,5 +1,6 @@
 import React from 'react'
 import type { BacktestSuccessResponse } from '../../api/backtestApi.ts'
+import ConcentrationPanel from './ConcentrationPanel.tsx'
 import { computeRangeBarGeometry } from '../../utils/backtest/holdUp.ts'
 import { formatBacktestPct } from '../../utils/backtest/results.ts'
 
@@ -177,6 +178,8 @@ export default function LuckPanel({ result }: LuckPanelProps) {
           </div>
         )}
       </div>
+
+      <ConcentrationPanel concentration={result.concentration} />
     </div>
   )
 }

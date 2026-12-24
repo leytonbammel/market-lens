@@ -360,6 +360,10 @@ test.describe('Backtest view', () => {
     await page.getByRole('tab', { name: 'Range & timing' }).click()
     await expect(page.getByText(/other histories made of the same months/i)).toBeVisible()
     await expect(page.getByText(/The same positions at random times did better/i)).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'A few days or trades' })).toBeVisible()
+    await expect(page.getByRole('table', { name: /without the best or worst days/i })).toBeVisible()
+    await expect(page.getByText('Without its best 10 days the strategy returned +7.0%/yr instead of +14.0%/yr')).toBeVisible()
+    await expect(page.getByText('The best 5 of 263 trades made 79% of the profit.')).toBeVisible()
 
     // Falls & 1-year tab
     await page.getByRole('tab', { name: 'Falls & 1-year' }).click()

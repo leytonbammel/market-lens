@@ -1008,6 +1008,25 @@ export async function mockAllApiRoutes(page: Page) {
               low: 0.04,
               high: 0.27,
             },
+        concentration: isBust
+          ? null
+          : {
+              days: [
+                { count: 0, without_best: { strategy: 0.14, hold: 0.11 }, without_worst: { strategy: 0.14, hold: 0.11 } },
+                { count: 5, without_best: { strategy: 0.1, hold: 0.07 }, without_worst: { strategy: 0.18, hold: 0.16 } },
+                { count: 10, without_best: { strategy: 0.07, hold: 0.04 }, without_worst: { strategy: 0.21, hold: 0.19 } },
+                { count: 20, without_best: { strategy: 0.02, hold: -0.01 }, without_worst: { strategy: 0.27, hold: 0.25 } },
+              ],
+              trades: {
+                count: 263,
+                profit: 10000,
+                best: [
+                  { count: 1, profit: 2000 },
+                  { count: 3, profit: 5000 },
+                  { count: 5, profit: 7900 },
+                ],
+              },
+            },
         risk_free: null,
         plots: [
           {

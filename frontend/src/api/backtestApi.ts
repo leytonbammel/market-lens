@@ -269,6 +269,26 @@ export interface TimingResult {
   high: number | null
 }
 
+export interface ConcentrationDays {
+  strategy: number | null
+  hold: number | null
+}
+
+export interface ConcentrationDayRow {
+  count: number
+  without_best: ConcentrationDays
+  without_worst: ConcentrationDays
+}
+
+export interface ConcentrationResult {
+  days: ConcentrationDayRow[]
+  trades: {
+    count: number
+    profit: number | null
+    best: { count: number; profit: number | null }[]
+  } | null
+}
+
 export interface PlotLine {
   ticker: string | null
   values: (number | null)[]
@@ -311,6 +331,7 @@ export interface BacktestSuccessResponse {
   rolling_year?: RollingYearResult | null
   conditions?: MarketConditionRow[] | null
   timing?: TimingResult | null
+  concentration?: ConcentrationResult | null
   risk_free: RiskFreeRate | null
   plots: PlotGroup[]
 }
