@@ -38,6 +38,11 @@ Per-task implementation notes: `docs/NOTES.md`. UI rules: `docs/DESIGN.md`.
 - Task 9 fix (frontend) and Task 10 fix (backend) ran concurrently — disjoint dirs — cost if wrong: a mixed commit to untangle
 
 Judgment calls (cost if wrong):
+- A running ingest job is shared through a lock that expires after 300 s (after a worker crash a reload can wait on a dead job for up to 5 min; Retry is immediate).
+- FRED search timeout is 8 s (a FRED outage delays search that long).
+- A FRED id typed in full ranks first (`treasury` lists `FRED:TREASURY` above the 10-year yield).
+- Walk-forward uses up to five splits.
+- Fix wave 4 was reviewed late, after Tasks 13-15 (later work was built on it unreviewed for a while).
 - API upload without `kind` stores a price even when it replaces a rate (a script re-upload silently flips it).
 - Fetched data is fresh for 12h (quotes up to 12h old until Retry).
 - Daily refresh covers only tickers requested in the last 30 days (idle ones refetch on next open).
@@ -47,7 +52,6 @@ Judgment calls (cost if wrong):
 - FRED has its own `worker-fred` service (about 215 MB more memory).
 - Network errors and 502/503/504 are retried without limit (a dead backend shows loading, not an error).
 - FRED prices are daily quotes only: monthly averages (`WTISPLC`) and all indexes, `FRED:SP500` included, cannot be held (use `^GSPC` or `SPY`).
-- `FRED:SP500`, monthly average prices and other index/level series cannot be held.
 - "X per Y" FRED units count as prices only for listed currencies (an unlisted one is treated as an index).
 - A non-price FRED series with any value <= 0 uses first differences (and shows as a rate).
 - The preset holdout is one 70/30 split plus up to five walk-forward tests (either mix can still win by chance).
@@ -71,30 +75,36 @@ Judgment calls (cost if wrong):
 - Walk-forward tests share one history and overlap in what they fit to, so they are not independent.
 - Preset messages (what the weights were fitted to) are not kept over a reload; the weights are.
 
+## Report for the user
+- What changed: all of Tasks 1-27 below (statistics fixes, speed, new views, portfolio tools, FRED search, CSV import, production setup). Details in `docs/NOTES.md`; judgment calls under Decisions.
+- The branch `improvements` is not pushed and not merged.
+- To upgrade a running install: `docker compose up -d --build -V`.
+- Ports now bind to 127.0.0.1. For LAN access set `BIND_ADDRESS` and `ALLOWED_HOSTS`.
+- Not tested: a database created by an older TimescaleDB image, which the existing `market-lens` volume may be.
+- Test leftovers safe to remove by hand: `mlverify_pgdata` volume, `mlverify`/`mlfresh`/`mlprod` images, some unlabelled dangling volumes (check before removing; do not `docker volume prune` blindly).
+
 ## Next steps
-Re-run the production check. Other ideas: weight holdings in the correlation "diversification" card.
-The branch is not merged or pushed.
+Wave 10 in `docs/ROADMAP.md` (mixed currencies, faster search, risk-free rate, small items, accessibility). Re-run the production check after it.
 
 - [x] Task 13 fresh-data skip
 - [x] Task 14 rate-kind CSV imports
-
 - [x] Task 15 brief, header, smoke tests
 - [x] Exploratory QA: faster all-pairs statistics, search, outages, false "no data" messages while loading
-
 - [x] Task 16 review fixes
 - [x] Task 17 small UX items, with review fixes
 - [x] Task 18 first-load speed (28.4 s to 4.7 s for 25 new assets)
 - [x] Task 19 portfolio benchmark and presets
-
 - [x] Task 20 honest preset labels
-
 - [x] Task 21 FRED series kinds, review minors
 - [x] Task 22 preset holdout, monthly returns, benchmark drawdown
-
 - [x] Task 23 visual polish pass
-
 - [x] Task 24 FRED search
 - [x] Task 25 walk-forward holdout
 - [x] Task 26 ingest dedupe
 - [x] Task 27 calendar show-all, printable report, search review fixes
 - [x] Review fixes for Tasks 25-27: takeover of ended jobs' locks, walk-forward test counts and frequency, printed report
+- [ ] Task 28 mixed currencies
+- [ ] Task 29 search speed and ranking
+- [ ] Task 30 risk-free rate
+- [ ] Task 31 small items
+- [ ] Task 32 accessibility

@@ -154,3 +154,20 @@ Expiring lock per ticker and range so duplicate loads return the existing job; a
 Calendar Returns "Show all" / clear scroll cue (390px hides that more rows exist); printable portfolio report keeping all caveats.
 
 Also in Task 27 (from the search review): FRED HTTP 429 in observation fetch is retryable, not non-retryable; a Yahoo 400 search result is cached for 120 s only (not 24 h); FRED search keeps the successful half if one of its two calls fails; `q` has max_length=100 and a blank query returns [] without calling providers.
+
+## Wave 10
+
+### Task 28: Mixed currencies
+Check whether a basket such as 7203.T + SPY mixes currencies silently (returns, beta, tracking, presets, performance). Store each ticker's currency at ingestion and show a visible warning; then offer conversion to a chosen base currency with Yahoo FX series.
+
+### Task 29: Faster, better-ranked search
+Show Yahoo results without waiting for FRED; raise strong FRED title matches ("unemployment rate" -> UNRATE near the top). Late results must not move the highlighted option or change what Enter adds.
+
+### Task 30: Sharpe risk-free rate
+Option to use a FRED T-bill rate instead of 0; label which is used everywhere a Sharpe appears.
+
+### Task 31: Small items
+Print: keep Calendar Returns heading with its table, hide Retry buttons. Remove the duplicated exclusion message in Portfolio. 390px: compact ticker chips and section nav.
+
+### Task 32: Accessibility pass
+axe on all five views, both themes; heatmap cells reachable and readable by keyboard; charts have a text/table alternative.
