@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AssetCurrency, AssetCurrenciesResponse } from '../src/api/marketApi.ts'
+import type { JobState, TickerIngestionStatus } from '../src/utils/ingestion.ts'
 import {
   buildRiskFreeNotice,
   formatSharpeLabel,
@@ -57,8 +58,15 @@ describe('loading the rate', () => {
 })
 
 describe('the currency of the rate', () => {
-  const text = (data: AssetCurrenciesResponse | undefined, base: string | null, tickers: string[]) =>
-    buildRiskFreeNotice(data, base, tickers)
+  const job = (state: JobState) => ({ state, detail: null, jobId: null, startedAt: 0 })
+  const text = (
+    data: AssetCurrenciesResponse | undefined,
+    base: string | null,
+    tickers: string[],
+    statuses: Record<string, TickerIngestionStatus> = {},
+    refreshing = false
+  ) =>
+    buildRiskFreeNotice(data, base, tickers, statuses, refreshing)
 
   it('needs no warning for returns in dollars', () => {
     const data = answer([asset('SPY', 'USD'), asset('FRED:DGS10', null, { reason: 'not_a_price' })])
@@ -86,8 +94,19 @@ describe('the currency of the rate', () => {
       'USD'
     )
     const notice = text(data, 'USD', ['^N225', '^VIX', 'CSV:fund'])
-    expect(notice).toMatch(/\^N225 \(JPY\), CSV:fund \(currency not known\)\./)
+    expect(notice).toMatch(/not in dollars: \^N225 \(JPY\)\./)
+    expect(notice).toMatch(/The currency of CSV:fund is not known, so the rate may not match it\./)
     expect(notice).not.toMatch(/VIX/)
+    // It may well be in dollars.
+    expect(text(data, 'USD', ['CSV:fund'])).not.toMatch(/not in dollars|mix currencies/)
+  })
+
+  it('does not call a currency unknown before the first load has stored it', () => {
+    const data = answer([asset('SPY', null, { reason: 'unknown' })])
+    expect(text(data, null, ['SPY'])).not.toMatch(/SPY/)
+    expect(text(data, null, ['SPY'], { SPY: job('running') })).not.toMatch(/SPY/)
+    expect(text(data, null, ['SPY'], { SPY: job('ok') }, true)).not.toMatch(/SPY/)
+    expect(text(data, null, ['SPY'], { SPY: job('ok') })).toMatch(/currency of SPY is not known/)
   })
 
   it('warns about a chosen currency before the currencies are known', () => {

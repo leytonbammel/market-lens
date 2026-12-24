@@ -2,7 +2,7 @@
 
 ## Status
 Branch `improvements` (local, never pushed, not merged). Tasks 1-30 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23 after Task 30: 668 backend tests, 253 frontend tests, 41 Playwright E2E tests, build, live development stack. The production stack was last checked at 83198ac.
+Verified 2026-12-23 after Task 30: 668 backend tests, 254 frontend tests, 41 Playwright E2E tests, build, live development stack. The production stack was last checked at 83198ac.
 Upgrade from `main` last checked at `1e01459` (before FRED search and ingest locks).
 
 - [x] Task 1 statistics
@@ -58,7 +58,7 @@ Judgment calls (cost if wrong):
 - An exchange-rate jump over 5% is treated as a bad quote if the next day takes back over 70% of it, or if after two or three days less than 10% of it is left (a real one would be ignored; one on the newest days still counts). 30% for runs would drop real AUD and MXN moves of October 2008.
 - The T-bill rate is used as it is for returns in any currency, with a notice (a euro or yen investor's own risk-free rate would differ).
 - Without a T-bill quote for part of the dates (none for over 10 days) a Sharpe ratio is blank, never computed with 0.
-- After `fred:` the palette highlights nothing by default when only a watchlist or preset matches (one more key press to load it).
+- After `fred:` the palette highlights nothing by default while a watchlist or preset is the top row (one more key press to choose).
 - The preset holdout is one 70/30 split plus up to five walk-forward tests (either mix can still win by chance).
 
 ## Open items

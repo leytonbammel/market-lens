@@ -8,6 +8,8 @@ import { getStressBenchmarkProblem } from '../utils/stress.ts'
 interface RiskFreeControlProps {
   currencies: AssetCurrenciesResponse | undefined
   statuses: Record<string, TickerIngestionStatus>
+  /** A newer answer than `currencies` is on its way. */
+  refreshing: boolean
   onRetryTicker: (ticker: string) => void
 }
 
@@ -15,6 +17,7 @@ interface RiskFreeControlProps {
 export default function RiskFreeControl({
   currencies,
   statuses,
+  refreshing,
   onRetryTicker,
 }: RiskFreeControlProps) {
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
@@ -48,7 +51,7 @@ export default function RiskFreeControl({
       <div className="notice-banner" role="status">
         <span className="notice-banner-tag">Risk-free rate</span>
         <span className="notice-banner-text">
-          {buildRiskFreeNotice(currencies, base, selectedTickers)}
+          {buildRiskFreeNotice(currencies, base, selectedTickers, statuses, refreshing)}
           {status && !isJobTerminal(status.state) ? ' Loading the rate…' : ''}
         </span>
         {control}
@@ -56,7 +59,7 @@ export default function RiskFreeControl({
       {problem && (
         <div className="notice-banner notice-banner--error" role="alert">
           <span className="notice-banner-tag notice-banner-tag--critical">Risk-free rate</span>
-          <span className="notice-banner-text">{problem} Older stored rates are used if any.</span>
+          <span className="notice-banner-text">{problem.replace(/\.$/, '')}. Older stored rates are used if any.</span>
           <button
             type="button"
             className="btn btn-sm"

@@ -1,6 +1,7 @@
 import type { AssetCurrenciesResponse, AssetCurrency, RiskFreeRate } from '../api/marketApi.ts'
 import { formatPercent } from './assetStats.ts'
-import { listShort } from './currency.ts'
+import { isCurrencySettled, isCurrencyUnknown, listShort } from './currency.ts'
+import type { TickerIngestionStatus } from './ingestion.ts'
 
 /** What Sharpe ratios are measured against; null is a rate of 0. */
 export type RiskFreeChoice = 'tbill'
@@ -44,21 +45,20 @@ export function formatStatsSharpe(
   return `Sharpe over the ${BILL}, rf = ${range}${missing}`
 }
 
-/** "7203.T (JPY)" if the returns are not in dollars, as far as anyone can tell. */
-function describeForeign(asset: AssetCurrency, base: string | null): string | null {
-  const { ticker, reason, currency } = asset
-  // Rates have no Sharpe ratio; gauges and exchange rates have no currency.
-  if (reason === 'not_a_price' || reason === 'gauge' || reason === 'exchange_rate') return null
-  const shown = reason ? currency : (base ?? currency)
-  if (shown === 'USD') return null
-  return `${ticker} (${shown ?? 'currency not known'})`
+/** The currency of the returns, or null if they have none or nobody told us. */
+function currencyOfReturns({ reason, currency }: AssetCurrency, base: string | null): string | null {
+  if (reason) return reason === 'index' ? currency : null
+  return base ?? currency
 }
 
 /** What the T-bill rate is, and which returns it does not really fit. */
 export function buildRiskFreeNotice(
   data: AssetCurrenciesResponse | undefined,
   base: string | null,
-  tickers: readonly string[]
+  tickers: readonly string[],
+  statuses: Record<string, TickerIngestionStatus>,
+  /** A newer answer than `data` is on its way. */
+  refreshing: boolean
 ): string {
   const text =
     `Sharpe ratios are over the 3-month US Treasury bill (${RISK_FREE_TICKER}), as a yearly ` +
@@ -67,13 +67,24 @@ export function buildRiskFreeNotice(
     if (!base || base === 'USD') return text
     return `${text} It is a US dollar rate, but prices are shown in ${base}.`
   }
-  const foreign = data.assets
-    .filter((asset) => tickers.includes(asset.ticker))
-    .map((asset) => describeForeign(asset, base))
-    .filter((item): item is string => item !== null)
-  if (foreign.length === 0) return text
-  return (
-    `${text} It is a US dollar rate, but these returns are not in dollars: ` +
-    `${listShort(foreign)}. Their ratios mix currencies.`
-  )
+  const held = data.assets.filter((asset) => tickers.includes(asset.ticker))
+  const foreign = held.flatMap((asset) => {
+    const currency = currencyOfReturns(asset, base)
+    return currency && currency !== 'USD' ? [`${asset.ticker} (${currency})`] : []
+  })
+  const unknown = held
+    .filter((a) => isCurrencyUnknown(a) && isCurrencySettled(a, statuses, refreshing))
+    .map((a) => a.ticker)
+  return [
+    text,
+    foreign.length > 0
+      ? `It is a US dollar rate, but these returns are not in dollars: ${listShort(foreign)}. ` +
+        'Their ratios mix currencies.'
+      : '',
+    unknown.length > 0
+      ? `The currency of ${listShort(unknown)} is not known, so the rate may not match it.`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
 }

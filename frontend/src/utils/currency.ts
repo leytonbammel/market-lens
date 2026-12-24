@@ -76,8 +76,21 @@ export function withRateStatuses(
 }
 
 /** Can be held, in a currency nobody told us. Gauges and exchange rates have none to know. */
-function isCurrencyUnknown(asset: AssetCurrency): boolean {
+export function isCurrencyUnknown(asset: AssetCurrency): boolean {
   return !asset.currency && (asset.reason === 'unknown' || asset.reason === 'index')
+}
+
+/** The first load of a ticker is what stores its currency; until then it is only not known yet. */
+export function isCurrencySettled(
+  { ticker, reason }: AssetCurrency,
+  statuses: Statuses,
+  refreshing: boolean
+): boolean {
+  return (
+    reason !== 'unknown' ||
+    isCsvTicker(ticker) ||
+    (!refreshing && statuses[ticker] !== undefined && isJobTerminal(statuses[ticker].state))
+  )
 }
 
 /** Can be held, and has returns that are not in `base`. */
@@ -123,13 +136,8 @@ export function buildCurrencyNotice(
       if (currency) byCurrency.set(currency, [...(byCurrency.get(currency) ?? []), ticker])
     }
     const groups = Array.from(byCurrency, ([code, tickers]) => `${code} (${listShort(tickers)})`)
-    // The first load of a ticker is what stores its currency.
-    const isSettled = ({ ticker, reason }: AssetCurrency) =>
-      reason !== 'unknown' ||
-      isCsvTicker(ticker) ||
-      (!refreshing && statuses[ticker] !== undefined && isJobTerminal(statuses[ticker].state))
     const unknown = data.assets
-      .filter((a) => isCurrencyUnknown(a) && isSettled(a))
+      .filter((a) => isCurrencyUnknown(a) && isCurrencySettled(a, statuses, refreshing))
       .map((a) => a.ticker)
     if (!data.mixed) {
       if (unknown.length === 0 || groups.length === 0) return null

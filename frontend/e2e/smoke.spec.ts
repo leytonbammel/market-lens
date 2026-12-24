@@ -1360,7 +1360,7 @@ test('the T-bill rate says that it is in dollars, and that it could not be loade
   const notice = page.locator('.risk-free-notice')
   await expect(notice).toContainText('US dollar rate, but these returns are not in dollars: 7203.T (JPY)')
   await expect(notice).toContainText('Loading')
-  await expect(notice).toContainText('FRED:DTB3 failed to load: FRED_API_KEY is not set')
+  await expect(notice).toContainText('FRED:DTB3 failed to load: FRED_API_KEY is not set. Older')
   await notice.getByRole('button', { name: 'Retry' }).click()
   await expect.poll(() => forced).toEqual(['FRED:DTB3'])
 })

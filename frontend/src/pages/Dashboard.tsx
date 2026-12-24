@@ -506,6 +506,7 @@ export default function Dashboard() {
               <RiskFreeControl
                 currencies={currencies}
                 statuses={loadStatuses}
+                refreshing={currenciesFetching}
                 onRetryTicker={retryTicker}
               />
             ) : null}
