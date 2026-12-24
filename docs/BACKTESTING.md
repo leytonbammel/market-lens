@@ -71,6 +71,7 @@ Both: `rebalance("signal" | "daily" | "weekly" | "monthly" | "quarterly" | "year
 `stop_loss(x)`, `trailing_stop(x)`, `take_profit(x)`, `max_hold(bars)`, `plot(x, "name")`.
 
 Meaning: `slots` gives each asset 1/N of equity, `held` divides equity between the positions held.
-`rebalance` is when held weights return to target: with rules the default `signal` trades only on
+`rebalance` is when held weights return to target (`rebalance("monthly", 0.05)`: only if one is off
+by 5 points or more): with rules the default `signal` trades only on
 entries and exits; targets default to `monthly`, decided on the first day of the new period.
 After a stop, a position reopens only once the enter rule has been false and is true again.

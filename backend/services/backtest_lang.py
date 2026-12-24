@@ -119,6 +119,7 @@ class Program:
     max_positions: int | None = None
     order_by: Val | None = None
     rebalance: str | None = None
+    drift: float = 0.0  # rebalance only if a weight is off by this much
     stop_loss: float = 0.0
     trailing_stop: float = 0.0
     take_profit: float = 0.0
@@ -855,8 +856,8 @@ class _Interpreter:
         if by is not None:
             self.program.order_by = self.across(by, "max_positions")
 
-    def _fn_rebalance(self, when):
-        self.once("rebalance")
+    def _fn_rebalance(self, when, drift=0.0):
+        self.fraction("rebalance", drift, 1)
         if when not in REBALANCE:
             self.fail(f"Choose {_choices(REBALANCE)}.")
         self.program.rebalance = when
@@ -866,7 +867,7 @@ class _Interpreter:
         value = self.number(x, f"{name}()")
         if not 0 <= value < below:
             self.fail(f"{name}() takes a share: 0.1 is 10%, and 0 turns it off.")
-        setattr(self.program, name, value)
+        setattr(self.program, "drift" if name == "rebalance" else name, value)
 
     def _fn_stop_loss(self, x):
         self.fraction("stop_loss", x, 1)
@@ -947,7 +948,7 @@ _SIGNATURES = {
     "enter": "enter(condition)", "exit": "exit(condition)",
     "enter_short": "enter_short(condition)", "exit_short": "exit_short(condition)",
     "target": "target(weight)", "allocate": 'allocate("slots")',
-    "max_positions": "max_positions(n) or max_positions(n, by)", "rebalance": 'rebalance("monthly")',
+    "max_positions": "max_positions(n) or max_positions(n, by)", "rebalance": 'rebalance("monthly") or rebalance("monthly", 0.05)',
     "stop_loss": "stop_loss(0.1)", "trailing_stop": "trailing_stop(0.1)",
     "take_profit": "take_profit(0.2)", "max_hold": "max_hold(20)", "plot": 'plot(x, "Name")',
 }

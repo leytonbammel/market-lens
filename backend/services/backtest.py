@@ -130,9 +130,12 @@ def _first_known(program: Program, rows: np.ndarray) -> int:
 class _Book:
     """Units and cash, with the open round trip of every asset."""
 
-    def __init__(self, tickers: list[str], settings: Settings, index: pd.DatetimeIndex):
+    def __init__(
+        self, tickers: list[str], settings: Settings, index: pd.DatetimeIndex, prices: np.ndarray
+    ):
         count = len(tickers)
         self.tickers, self.settings, self.index = tickers, settings, index
+        self.prices = prices
         self.units = np.zeros(count)
         self.cash = settings.capital
         self.open: list[dict[str, Any] | None] = [None] * count
@@ -220,6 +223,7 @@ class _Book:
         trip = self.open[j]
         self.pnl[j] += trip["pnl"]
         first, last = self.index[trip["day"]], self.index[day]
+        moves = trip["side"] * (self.prices[trip["day"] : day + 1, j] / trip["first"] - 1)
         self.trades.append(
             {
                 "ticker": self.tickers[j],
@@ -232,6 +236,8 @@ class _Book:
                 "pnl": stats._num(trip["pnl"], 2),
                 "return": stats._num(trip["pnl"] / trip["peak"], 6),
                 "costs": stats._num(trip["costs"], 2),
+                "worst": stats._num(moves.min(), 6),  # price moves since the entry
+                "best": stats._num(moves.max(), 6),
                 "exit_reason": reason,
             }
         )
@@ -279,6 +285,11 @@ def simulate(
     if leave_short is None and enter_short is not None:
         leave_short = np.where(np.isnan(enter_short), np.nan, enter_short == 0)
     warnings: list[str] = []
+    wanted, left = np.zeros((size, count), bool), np.zeros((size, count), bool)
+    for start, end in ((enter, leave), (enter_short, leave_short)):
+        if start is not None:
+            wanted |= start == 1
+            left |= end == 1
     if enter_short is not None and not settings.allow_short:
         warnings.append("Short positions are off, so the enter_short rule was ignored.")
         enter_short = None
@@ -317,7 +328,7 @@ def simulate(
             yields[1:] = np.maximum(np.diff(earned), 0.0)
     elapsed = np.concatenate([[0.0], np.diff(index.to_numpy()) / np.timedelta64(1, "D")])
 
-    book = _Book(market.tickers, settings, index)
+    book = _Book(market.tickers, settings, index, prices)
     state = np.zeros(count, dtype=int)  # the side wanted: 1, 0 or -1
     blocked = np.zeros(count, dtype=int)  # the side a stop closed, until its rule restarts
     extreme = np.zeros(count)  # the best price since the entry
@@ -367,10 +378,16 @@ def simulate(
         done = ready & (reached | ~waiting.any())
         pending[done] = np.nan
 
+    def may_act(i: int) -> bool:
+        flat = state == 0
+        return bool((flat & wanted[i] | ~flat & left[i]).any() or blocked.any())
+
     def decide(i: int, freed: bool):
+        resize = resizes[i]
+        if not (stops or resize or freed) and (target is not None or not may_act(i)):
+            return  # most days: this only saves time
         can = trades_at[i]
         orders = np.zeros(count, dtype=bool)
-        resize = resizes[i]
         side = np.sign(book.units).astype(int)
         stopped = np.zeros(count, dtype=bool)
         if stops and side.any():
@@ -384,11 +401,14 @@ def simulate(
                 step_rules(i, j, bool(stopped[j]))
             admit(i, before)
             orders = state != before
-            if resize or ((freed or orders.any()) and program.allocate != "slots"):
-                orders = orders | (state != 0)
             goal = allocation(i)
+            if (resize and has_drifted(i, goal)) or (
+                (freed or orders.any()) and program.allocate != "slots"
+            ):
+                orders = orders | (state != 0)
         else:
             goal = goals[i]
+            resize = resize and has_drifted(i, goal)
             orders |= resize
             if resize:
                 for j in range(count):
@@ -401,6 +421,12 @@ def simulate(
                 pending[j] = np.nan
                 continue
             pending[j], wait[j] = goal[j], lag
+
+    def has_drifted(i: int, goal: np.ndarray) -> bool:
+        if not program.drift:
+            return True
+        value = book.units * prices[i]
+        return bool(np.abs(value / (book.cash + value.sum()) - goal).max() >= program.drift)
 
     def stop_reason(j: int, side: int, price: float) -> str | None:
         move = side * (price / book.open[j]["price"] - 1)
@@ -462,13 +488,17 @@ def simulate(
             costs[i] += cost
         state[ended[i]] = 0
         pending[ended[i]] = np.nan
-        wait[trades_at[i]] -= 1
-        bars_held[trades_at[i]] += 1
+        waiting = not np.isnan(pending).all()
+        if waiting:
+            wait[trades_at[i]] -= 1
+        if program.max_hold:
+            bars_held[trades_at[i]] += 1
         if settings.fill == "same":
             decide(i, bool(gone.any()))
             fill(i)
         else:
-            fill(i)
+            if waiting:
+                fill(i)
             decide(i, bool(gone.any()))
         equity[i] = book.equity(prices[i])
         if equity[i] <= 0:

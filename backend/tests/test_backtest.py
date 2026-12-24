@@ -49,6 +49,7 @@ def test_rules_enter_and_leave_at_the_next_close():
     (trade,) = result.trades
     assert (trade["entry"], trade["exit"]) == ("2020-01-08", "2020-01-10")
     assert (trade["return"], trade["pnl"], trade["exit_reason"]) == (-0.5, -5000, "rule")
+    assert (trade["worst"], trade["best"]) == (-0.5, 0)
 
 
 def test_costs_are_charged_on_what_is_traded():
@@ -76,6 +77,15 @@ def test_weights_drift_between_rebalances():
     result = simulated({"A": up, "B": flat}, "target(0.5)")
     np.testing.assert_allclose(result.equity, [10000, 10000, 15000, 15000])
     np.testing.assert_allclose(result.weights[-1], [2 / 3, 1 / 3])
+
+
+def test_small_drifts_can_be_left_alone():
+    columns = {"A": walk(DAYS, 1), "B": walk(DAYS, 2)}
+    often = simulated(columns, "target(0.5)")
+    seldom = simulated(columns, "target(0.5)\nrebalance('monthly', 0.03)")
+    days = np.flatnonzero(seldom.traded)[1:]
+    assert 0 < len(days) < np.count_nonzero(often.traded) - 1
+    assert (np.abs(seldom.weights[days - 1] - 0.5).max(axis=1) >= 0.03).all()
 
 
 def test_monthly_targets_are_decided_on_the_first_day_of_a_month():
