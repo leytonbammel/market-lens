@@ -507,7 +507,7 @@ rebalance("monthly")`,
 # Requires "Short positions" enabled in Assumptions.
 lookback = param("Spread days", 120, 30, 252, 10)
 entry_z = param("Entry z-score", 1.5, 0.5, 3, 0.25)
-exit_z = param("Exit z-score", 0.2, 0, 1, 0.1)
+exit_z = param("Exit z-score", 0.2, 0.1, 1, 0.1)
 leg_pct = param("Size per leg (%)", 50, 5, 100, 5)
 z = zscore(log(series("SPY")) - log(series("QQQ")), lookback)
 b_long = bars_since(z < -entry_z)
@@ -534,7 +534,7 @@ rebalance("daily")`,
         exitZ: 0.2,
         legPct: 50,
       },
-      rebalance: 'daily',
+      rebalance: 'monthly',
     }),
   },
   {
@@ -564,6 +564,25 @@ vol_mult = param("Volume multiple", 1.2, 0.8, 3.0, 0.1)
 exit_n = param("Exit low days", 10, 5, 60, 5)
 enter((close > lag(highest(close, breakout_n), 1)) and (volume > sma(volume, vol_n) * vol_mult))
 exit(close < lag(lowest(close, exit_n), 1))
+allocate("slots")`,
+  },
+  {
+    id: 'trend-distance-fn',
+    name: 'Trend distance helper',
+    group: 'Trend',
+    summary: 'Use a reusable helper function to enter when price pulls clear of both its fast and slow averages.',
+    explain:
+      'Defines a gap(x, n) helper function for the percentage distance from a moving average, then enters when both short and long gaps are positive and exits when the fast gap turns negative.',
+    script: `# Define a helper function for a formula used more than once.
+def gap(x, n=50):
+    avg = sma(x, n)
+    return (x - avg) / avg
+
+fast_n = param("Fast days", 50, 10, 120, 5)
+slow_n = param("Slow days", 200, 60, 300, 10)
+min_gap = param("Entry gap", 0.02, 0.0, 0.15, 0.01)
+enter(gap(close, fast_n) > min_gap and gap(close, slow_n) > 0)
+exit(gap(close, fast_n) < 0)
 allocate("slots")`,
   },
 ] as const
@@ -600,7 +619,7 @@ export function resolveTemplateForTickers(
         exitZ: 0.2,
         legPct: 50,
       },
-      rebalance: 'daily',
+      rebalance: 'monthly',
     })
     return {
       ...template,

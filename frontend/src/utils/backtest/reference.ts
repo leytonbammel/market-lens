@@ -62,6 +62,15 @@ export const BACKTEST_REFERENCE: readonly FunctionRefItem[] = [
     example: 'n = param("Trend days", 200, 20, 300, 10)',
     insertText: 'param("Days", 50, 10, 200, 5)',
   },
+  {
+    name: 'def',
+    group: 'Data & Inputs',
+    signature: 'def name(a, b=20): ... return expr',
+    summary:
+      'Define a top-level helper function for formulas used more than once. Cannot call param(), plot(), statements, or itself.',
+    example: 'def gap(x, n=20): return (x - sma(x, n)) / sma(x, n)',
+    insertText: 'def gap(x, n=20):\n    return (x - sma(x, n)) / sma(x, n)\n',
+  },
 
   // Averages
   {

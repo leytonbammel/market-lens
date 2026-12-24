@@ -57,6 +57,7 @@ export default function SavedStrategiesBar({
   onStrategyIdChanged,
 }: SavedStrategiesBarProps) {
   const strategies = useSavedStrategiesStore((s) => s.strategies)
+  const unreadableCount = useSavedStrategiesStore((s) => s.unreadableCount)
   const saveStrategy = useSavedStrategiesStore((s) => s.saveStrategy)
   const renameStrategy = useSavedStrategiesStore((s) => s.renameStrategy)
   const duplicateStrategy = useSavedStrategiesStore((s) => s.duplicateStrategy)
@@ -358,6 +359,14 @@ export default function SavedStrategiesBar({
               />
             </div>
           </div>
+
+          {unreadableCount > 0 ? (
+            <p className="bt-inline-warn" role="status">
+              {unreadableCount === 1
+                ? '1 saved entry could not be read and was kept aside without being deleted.'
+                : `${unreadableCount} saved entries could not be read and were kept aside without being deleted.`}
+            </p>
+          ) : null}
 
           {strategies.length === 0 ? (
             <p className="bt-empty-note">

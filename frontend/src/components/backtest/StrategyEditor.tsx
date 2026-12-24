@@ -63,6 +63,37 @@ function getLineStartOffset(text: string, lineNumber: number): number {
   return text.length
 }
 
+/** Highlight top-level function keywords (`def`, `return`) outside comments and string literals. */
+function highlightScriptKeywords(text: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = []
+  const tokenRe = /(#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:def|return)\b)/g
+  let last = 0
+  let match: RegExpExecArray | null
+  let key = 0
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > last) {
+      nodes.push(text.slice(last, match.index))
+    }
+    const tok = match[0]
+    if (tok === 'def' || tok === 'return') {
+      nodes.push(
+        <span key={key++} className="bt-kw">
+          {tok}
+        </span>
+      )
+    } else {
+      nodes.push(tok)
+    }
+    last = match.index + tok.length
+  }
+  if (last < text.length) {
+    nodes.push(text.slice(last))
+  }
+  // Trailing newline keeps pre height synced with textarea
+  if (text.endsWith('\n')) nodes.push('\n')
+  return nodes
+}
+
 export default function StrategyEditor({
   strategyId,
   strategyName,
@@ -95,6 +126,7 @@ export default function StrategyEditor({
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const gutterRef = useRef<HTMLDivElement>(null)
+  const highlightRef = useRef<HTMLPreElement>(null)
   const escapeNextTabRef = useRef(false)
 
   const [viewMode, setViewMode] = useState<'blocks' | 'script'>(strategyKind)
@@ -126,10 +158,18 @@ export default function StrategyEditor({
   )
 
   const syncGutterScroll = () => {
-    if (textareaRef.current && gutterRef.current) {
-      gutterRef.current.scrollTop = textareaRef.current.scrollTop
+    if (textareaRef.current) {
+      if (gutterRef.current) {
+        gutterRef.current.scrollTop = textareaRef.current.scrollTop
+      }
+      if (highlightRef.current) {
+        highlightRef.current.scrollTop = textareaRef.current.scrollTop
+        highlightRef.current.scrollLeft = textareaRef.current.scrollLeft
+      }
     }
   }
+
+  const highlightedScript = useMemo(() => highlightScriptKeywords(script), [script])
 
   const jumpToLine = (line: number) => {
     const el = textareaRef.current
@@ -410,21 +450,26 @@ export default function StrategyEditor({
                   )
                 })}
               </div>
-              <textarea
-                ref={textareaRef}
-                id={scriptInputId}
-                className="bt-textarea mono"
-                value={script}
-                onChange={(e) => onChangeScript(e.target.value)}
-                onKeyDown={handleKeyDown}
-                onScroll={syncGutterScroll}
-                spellCheck={false}
-                autoCapitalize="off"
-                autoCorrect="off"
-                rows={Math.min(18, Math.max(8, lineCount))}
-                aria-invalid={Boolean(errorInfo)}
-                aria-describedby={`${scriptInputId}-hint${errorInfo ? ` ${scriptInputId}-err` : ''}`}
-              />
+              <div className="bt-code-editor-wrap">
+                <pre ref={highlightRef} className="bt-code-highlight mono" aria-hidden="true">
+                  <code>{highlightedScript}</code>
+                </pre>
+                <textarea
+                  ref={textareaRef}
+                  id={scriptInputId}
+                  className="bt-textarea mono"
+                  value={script}
+                  onChange={(e) => onChangeScript(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  onScroll={syncGutterScroll}
+                  spellCheck={false}
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  rows={Math.min(18, Math.max(8, lineCount))}
+                  aria-invalid={Boolean(errorInfo)}
+                  aria-describedby={`${scriptInputId}-hint${errorInfo ? ` ${scriptInputId}-err` : ''}`}
+                />
+              </div>
             </div>
 
             <p id={`${scriptInputId}-hint`} className="bt-editor-hint">

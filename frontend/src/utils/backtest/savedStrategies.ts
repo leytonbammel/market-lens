@@ -117,24 +117,40 @@ export function sanitizeSavedStrategy(raw: unknown): SavedStrategy | null {
   }
 }
 
-export function parseSavedStrategies(raw: string | null | undefined): SavedStrategy[] {
-  if (!raw) return []
+export interface ParsedSavedStrategies {
+  valid: SavedStrategy[]
+  unreadable: unknown[]
+}
+
+export function parseSavedStrategiesWithUnreadable(
+  raw: string | null | undefined
+): ParsedSavedStrategies {
+  if (!raw) return { valid: [], unreadable: [] }
   try {
     const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
+    if (!Array.isArray(parsed)) return { valid: [], unreadable: [] }
     const valid: SavedStrategy[] = []
+    const unreadable: unknown[] = []
     const seenIds = new Set<string>()
     for (const item of parsed) {
       if (valid.length >= MAX_SAVED_STRATEGIES) break
       const clean = sanitizeSavedStrategy(item)
-      if (!clean || seenIds.has(clean.id)) continue
+      if (!clean) {
+        unreadable.push(item)
+        continue
+      }
+      if (seenIds.has(clean.id)) continue
       seenIds.add(clean.id)
       valid.push(clean)
     }
-    return valid
+    return { valid, unreadable }
   } catch {
-    return []
+    return { valid: [], unreadable: [] }
   }
+}
+
+export function parseSavedStrategies(raw: string | null | undefined): SavedStrategy[] {
+  return parseSavedStrategiesWithUnreadable(raw).valid
 }
 
 export function toSavedStrategy(
@@ -202,24 +218,32 @@ function getDefaultStorage(): StorageLike | null {
   }
 }
 
+export function loadSavedStrategiesStateFromStorage(
+  storage: StorageLike | null = getDefaultStorage()
+): ParsedSavedStrategies {
+  if (!storage) return { valid: [], unreadable: [] }
+  try {
+    return parseSavedStrategiesWithUnreadable(storage.getItem(SAVED_STRATEGIES_STORAGE_KEY))
+  } catch {
+    return { valid: [], unreadable: [] }
+  }
+}
+
 export function loadSavedStrategiesFromStorage(
   storage: StorageLike | null = getDefaultStorage()
 ): SavedStrategy[] {
-  if (!storage) return []
-  try {
-    return parseSavedStrategies(storage.getItem(SAVED_STRATEGIES_STORAGE_KEY))
-  } catch {
-    return []
-  }
+  return loadSavedStrategiesStateFromStorage(storage).valid
 }
 
 export function saveStrategiesToStorage(
   strategies: readonly SavedStrategy[],
-  storage: StorageLike | null = getDefaultStorage()
+  storage: StorageLike | null = getDefaultStorage(),
+  unreadable: readonly unknown[] = []
 ): boolean {
   if (!storage) return false
   try {
-    storage.setItem(SAVED_STRATEGIES_STORAGE_KEY, JSON.stringify(strategies.slice(0, MAX_SAVED_STRATEGIES)))
+    const payload = [...strategies.slice(0, MAX_SAVED_STRATEGIES), ...unreadable]
+    storage.setItem(SAVED_STRATEGIES_STORAGE_KEY, JSON.stringify(payload))
     return true
   } catch {
     return false

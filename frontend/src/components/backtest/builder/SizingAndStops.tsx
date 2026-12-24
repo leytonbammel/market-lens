@@ -1,6 +1,7 @@
 import React, { useId } from 'react'
 import {
   DEFAULT_VOL_STOP_WINDOW,
+  hasAnyStops,
   MAX_TAKE_PROFIT,
   MAX_VOL_STOP_MULT,
   MAX_VOL_STOP_WINDOW,
@@ -68,6 +69,25 @@ export default function SizingAndStops({ strategy, issues, onChange }: SizingAnd
   const activeRebMeta =
     REBALANCE_OPTIONS.find((r) => r.value === strategy.rebalance) ?? REBALANCE_OPTIONS[0]
   const driftEnabled = (strategy.rebalanceDrift ?? 0) > 0
+
+  if (strategy.style === 'pair') {
+    const hadSavedStops = hasAnyStops(strategy.stops)
+    return (
+      <section className="bt-builder-section bt-compact-section">
+        <h4 className="bt-builder-heading">Protections</h4>
+        <p className="bt-field-note">
+          Stops are unavailable in Pair mode because stopping one leg would reopen it on the next
+          bar and leave the other leg unhedged.
+        </p>
+        {hadSavedStops ? (
+          <p className="bt-inline-warn" role="status">
+            Saved stop protections on this pair strategy are ignored because a stopped leg would
+            reopen next day and leave the other leg alone.
+          </p>
+        ) : null}
+      </section>
+    )
+  }
 
   return (
     <section className="bt-builder-section bt-compact-section">
@@ -192,72 +212,70 @@ export default function SizingAndStops({ strategy, issues, onChange }: SizingAnd
         </div>
       ) : null}
 
-      {strategy.style !== 'pair' ? (
-        <div className="bt-compact-row">
-          <div className="bt-compact-inline">
-            <label htmlFor={rebId} className="bt-label">
-              Rebalance
-            </label>
-            <select
-              id={rebId}
-              className="bt-select bt-select--inline"
-              value={strategy.rebalance}
-              title={activeRebMeta.meaning}
-              onChange={(e) => {
-                const nextReb = e.target.value as BlockStrategy['rebalance']
-                onChange({
-                  ...strategy,
-                  rebalance: nextReb,
-                  rebalanceDrift: nextReb === 'signal' ? 0 : strategy.rebalanceDrift,
-                })
-              }}
-            >
-              {REBALANCE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+      <div className="bt-compact-row">
+        <div className="bt-compact-inline">
+          <label htmlFor={rebId} className="bt-label">
+            Rebalance
+          </label>
+          <select
+            id={rebId}
+            className="bt-select bt-select--inline"
+            value={strategy.rebalance}
+            title={activeRebMeta.meaning}
+            onChange={(e) => {
+              const nextReb = e.target.value as BlockStrategy['rebalance']
+              onChange({
+                ...strategy,
+                rebalance: nextReb,
+                rebalanceDrift: nextReb === 'signal' ? 0 : strategy.rebalanceDrift,
+              })
+            }}
+          >
+            {REBALANCE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
 
-            {strategy.rebalance !== 'signal' ? (
-              <>
-                <label htmlFor={driftToggleId} className="bt-mini-check">
-                  <input
-                    id={driftToggleId}
-                    type="checkbox"
-                    checked={driftEnabled}
-                    onChange={(e) =>
-                      onChange({
-                        ...strategy,
-                        rebalanceDrift: e.target.checked ? 0.05 : 0,
-                      })
+          {strategy.rebalance !== 'signal' ? (
+            <>
+              <label htmlFor={driftToggleId} className="bt-mini-check">
+                <input
+                  id={driftToggleId}
+                  type="checkbox"
+                  checked={driftEnabled}
+                  onChange={(e) =>
+                    onChange({
+                      ...strategy,
+                      rebalanceDrift: e.target.checked ? 0.05 : 0,
+                    })
+                  }
+                />
+                <span>Only if off by</span>
+              </label>
+              {driftEnabled ? (
+                <label htmlFor={driftInputId} className="bt-inline-num-wrap">
+                  <NumberField
+                    id={driftInputId}
+                    ariaLabel="Rebalance drift threshold in percentage points"
+                    value={pctDisplay(strategy.rebalanceDrift ?? 0.05)}
+                    min={0.5}
+                    max={95}
+                    step={0.5}
+                    clamp={false}
+                    onCommit={(pts) =>
+                      onChange({ ...strategy, rebalanceDrift: pts / 100 })
                     }
                   />
-                  <span>Only if off by</span>
+                  <span className="bt-inline-text">pts</span>
                 </label>
-                {driftEnabled ? (
-                  <label htmlFor={driftInputId} className="bt-inline-num-wrap">
-                    <NumberField
-                      id={driftInputId}
-                      ariaLabel="Rebalance drift threshold in percentage points"
-                      value={pctDisplay(strategy.rebalanceDrift ?? 0.05)}
-                      min={0.5}
-                      max={95}
-                      step={0.5}
-                      clamp={false}
-                      onCommit={(pts) =>
-                        onChange({ ...strategy, rebalanceDrift: pts / 100 })
-                      }
-                    />
-                    <span className="bt-inline-text">pts</span>
-                  </label>
-                ) : null}
-              </>
-            ) : null}
-          </div>
-          <span className="bt-field-note">{activeRebMeta.meaning}</span>
+              ) : null}
+            </>
+          ) : null}
         </div>
-      ) : null}
+        <span className="bt-field-note">{activeRebMeta.meaning}</span>
+      </div>
 
       <div className="bt-compact-row">
         <span className="bt-label">Protections</span>

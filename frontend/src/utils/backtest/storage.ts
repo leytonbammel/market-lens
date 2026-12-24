@@ -34,8 +34,52 @@ function clampFinite(value: unknown, min: number, max: number, fallback: number)
   return Math.min(max, Math.max(min, value))
 }
 
+export const MAX_ASSET_COSTS = 50
+export const MAX_ASSET_COST_SHARE = 0.1
+
+export function sanitizeAssetCosts(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const clean: Record<string, number> = {}
+  let count = 0
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= MAX_ASSET_COSTS) break
+    const trimmed = key.trim()
+    if (!trimmed) continue
+    const canon = canonicalTicker(trimmed)
+    if (!TICKER_RE.test(canon)) continue
+    if (typeof value !== 'number' || !Number.isFinite(value)) continue
+    if (value < 0 || value > MAX_ASSET_COST_SHARE) continue
+    clean[canon] = Number(value.toFixed(6))
+    count += 1
+  }
+  return clean
+}
+
+export function filterAssetCostsForTickers(
+  costs: Readonly<Record<string, number>> | undefined,
+  tickers: readonly string[]
+): Record<string, number> {
+  if (!costs) return {}
+  const selected = new Set(tickers.map((t) => canonicalTicker(t)))
+  const filtered: Record<string, number> = {}
+  for (const [ticker, share] of Object.entries(costs)) {
+    const canon = canonicalTicker(ticker)
+    if (
+      selected.has(canon) &&
+      TICKER_RE.test(canon) &&
+      typeof share === 'number' &&
+      Number.isFinite(share) &&
+      share >= 0 &&
+      share <= MAX_ASSET_COST_SHARE
+    ) {
+      filtered[canon] = share
+    }
+  }
+  return filtered
+}
+
 export function sanitizeBacktestSettings(raw: unknown): BacktestSettings {
-  if (!raw || typeof raw !== 'object') return { ...DEFAULT_BACKTEST_SETTINGS }
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_BACKTEST_SETTINGS, asset_costs: {} }
   const rec = raw as Record<string, unknown>
   const fill: FillTiming = rec.fill === 'same' ? 'same' : 'next'
   return {
@@ -43,6 +87,7 @@ export function sanitizeBacktestSettings(raw: unknown): BacktestSettings {
     fee: clampFinite(rec.fee, 0, 0.05, DEFAULT_BACKTEST_SETTINGS.fee),
     slippage: clampFinite(rec.slippage, 0, 0.05, DEFAULT_BACKTEST_SETTINGS.slippage),
     fixed_fee: clampFinite(rec.fixed_fee, 0, 1e6, DEFAULT_BACKTEST_SETTINGS.fixed_fee),
+    asset_costs: sanitizeAssetCosts(rec.asset_costs),
     fill,
     max_leverage: clampFinite(rec.max_leverage, 0.1, 5, DEFAULT_BACKTEST_SETTINGS.max_leverage),
     allow_short: typeof rec.allow_short === 'boolean' ? rec.allow_short : DEFAULT_BACKTEST_SETTINGS.allow_short,

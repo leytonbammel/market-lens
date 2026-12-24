@@ -22,8 +22,21 @@ import {
   RESERVED_LANG_NAMES,
 } from '../src/utils/backtest/blocksMeta.ts'
 import { useBacktestStore } from '../src/store/useBacktestStore.ts'
-import { importStrategiesJson } from '../src/utils/backtest/savedStrategies.ts'
+import { useBacktestRunStore } from '../src/store/useBacktestRunStore.ts'
+import {
+  importStrategiesJson,
+  loadSavedStrategiesStateFromStorage,
+  saveStrategiesToStorage,
+  toSavedStrategy,
+  upsertSavedStrategy,
+} from '../src/utils/backtest/savedStrategies.ts'
+import { formatAssumptionsSummary } from '../src/utils/backtest/results.ts'
 import { decodeSharedStrategy, encodeSharedStrategy } from '../src/utils/backtest/shareLink.ts'
+import {
+  filterAssetCostsForTickers,
+  sanitizeAssetCosts,
+  sanitizeBacktestSettings,
+} from '../src/utils/backtest/storage.ts'
 import { BACKTEST_TEMPLATES, resolveTemplateForTickers } from '../src/utils/backtest/templates.ts'
 import { DEFAULT_BACKTEST_SETTINGS } from '../src/api/backtestApi.ts'
 
@@ -423,31 +436,7 @@ const FIXTURE_CASES: readonly { id: string; strategy: BlockStrategy }[] = [
         exitZ: 0.2,
         legPct: 50,
       },
-      rebalance: 'daily',
-    }),
-  },
-  // 32. Pair: with volatility stop loss
-  {
-    id: '32-pair-with-vol-stop',
-    strategy: base({
-      style: 'pair',
-      pair: {
-        assetA: 'SPY',
-        assetB: 'GLD',
-        window: 90,
-        entryZ: 2,
-        exitZ: 0.5,
-        legPct: 40,
-      },
-      rebalance: 'daily',
-      stops: {
-        loss: 3,
-        lossUnit: 'vol',
-        lossWindow: 20,
-        trail: 0,
-        gain: 0,
-        days: 0,
-      },
+      rebalance: 'monthly',
     }),
   },
 ]
@@ -946,8 +935,22 @@ describe('pair builder mode (Task 4.4)', () => {
       exitZ: 0.3,
       legPct: 35,
     })
-    expect(describeBlocks(updated)).toContain('Pair GLD against TLT over 90 bars')
-    expect(describeBlocks(updated)).toContain('35% each')
+    const desc = describeBlocks(updated)
+    expect(desc).toContain('Pair GLD against TLT over 90 bars (35% per leg)')
+    expect(desc).toContain('hold GLD long and TLT short')
+    expect(desc).toContain('hold TLT long and GLD short')
+
+    // Stops on a pair strategy are ignored when compiling and describing
+    const pairWithStops: BlockStrategy = {
+      ...updated,
+      stops: { loss: 0.1, trail: 0.1, gain: 0.2, days: 20 },
+    }
+    const pairStopScript = compileBlocks(pairWithStops)
+    expect(pairStopScript).not.toContain('stop_loss(')
+    expect(pairStopScript).not.toContain('trailing_stop(')
+    expect(pairStopScript).not.toContain('take_profit(')
+    expect(pairStopScript).not.toContain('max_hold(')
+    expect(describeBlocks(pairWithStops)).not.toContain('Protections:')
 
     // Share link round trip
     const token = await encodeSharedStrategy({
@@ -968,12 +971,26 @@ describe('pair builder mode (Task 4.4)', () => {
     expect(decoded!.strategy.blocks?.pair).toEqual(updated.pair)
   })
 
-  it('validates pair constraints, unselected assets, and rejects untrusted share links & imports', async () => {
+  it('validates pair constraints (including exitZ > 0), preserves A=B drafts & unreadable entries, and rejects bad tickers', async () => {
     const sameAsset = base({
       style: 'pair',
       pair: { assetA: 'SPY', assetB: 'SPY', window: 120, entryZ: 1.5, exitZ: 0.2, legPct: 50 },
     })
     expect(validateBlocks(sameAsset).some((i) => i.message.includes('different'))).toBe(true)
+    // Well-formed but unrunnable A=B draft is preserved by sanitizeBlocks
+    const keptSame = sanitizeBlocks(sameAsset)
+    expect(keptSame).not.toBeNull()
+    expect(keptSame!.pair?.assetA).toBe('SPY')
+    expect(keptSame!.pair?.assetB).toBe('SPY')
+
+    // exitZ <= 0 is invalid and clamped above 0 by sanitizeBlocks
+    const zeroExit = base({
+      style: 'pair',
+      pair: { assetA: 'SPY', assetB: 'QQQ', window: 120, entryZ: 1.5, exitZ: 0, legPct: 50 },
+    })
+    expect(validateBlocks(zeroExit).some((i) => i.message.includes('above 0'))).toBe(true)
+    expect(sanitizeBlocks(zeroExit)!.pair!.exitZ).toBeGreaterThan(0)
+    expect(compileBlocks(base({ style: 'pair' }))).toContain('param("Exit z-score", 0.2, 0.1, 1, 0.1)')
 
     const badThresholds = base({
       style: 'pair',
@@ -994,18 +1011,67 @@ describe('pair builder mode (Task 4.4)', () => {
     const tooFew = validateBlocks(savedPair, ['SPY'])
     expect(tooFew.some((i) => i.message.includes('at least two selected assets'))).toBe(true)
 
-    // Untrusted share link with bad/duplicate pair assets is rejected
-    expect(sanitizeBlocks(sameAsset)).toBeNull()
+    // Unreadable storage entries are kept aside and never erased by later saves
+    const mem: Record<string, string> = {}
+    const storage = {
+      getItem: (k: string) => mem[k] ?? null,
+      setItem: (k: string, v: string) => {
+        mem[k] = v
+      },
+      removeItem: (k: string) => {
+        delete mem[k]
+      },
+    }
+    const pairSaved = toSavedStrategy(
+      {
+        id: 'pair-ab',
+        name: 'Pair A=B Draft',
+        kind: 'blocks',
+        script: compileBlocks(sameAsset),
+        blocks: sameAsset,
+        params: {},
+      },
+      DEFAULT_BACKTEST_SETTINGS,
+      'SPY'
+    )
+    const corruptEntry = { id: 'corrupt-1', name: 'Bad', kind: 'blocks', blocks: { version: 99 } }
+    storage.setItem('marketlens-strategies-v1', JSON.stringify([pairSaved, corruptEntry]))
+    const loaded1 = loadSavedStrategiesStateFromStorage(storage)
+    expect(loaded1.valid.map((s) => s.name)).toEqual(['Pair A=B Draft'])
+    expect(loaded1.unreadable.length).toBe(1)
+
+    const secondSaved = toSavedStrategy(
+      {
+        id: 'trend-2',
+        name: 'Second Strategy',
+        kind: 'script',
+        script: 'enter(close > sma(close, 50))',
+        blocks: null,
+        params: {},
+      },
+      DEFAULT_BACKTEST_SETTINGS,
+      'SPY'
+    )
+    const up = upsertSavedStrategy(loaded1.valid, secondSaved, 'new')
+    if ('error' in up) throw new Error(up.error)
+    saveStrategiesToStorage(up.list, storage, loaded1.unreadable)
+    const loaded2 = loadSavedStrategiesStateFromStorage(storage)
+    expect(loaded2.valid.map((s) => s.name).sort()).toEqual(['Pair A=B Draft', 'Second Strategy'])
+    expect(loaded2.unreadable.length).toBe(1)
+
+    // Untrusted share link with bad ticker syntax is rejected
+    const badTickerPair = {
+      ...sameAsset,
+      pair: { assetA: 'BAD/TICKER!', assetB: 'QQQ', window: 120, entryZ: 1.5, exitZ: 0.2, legPct: 50 },
+    }
+    expect(sanitizeBlocks(badTickerPair)).toBeNull()
     const maliciousToken = await encodeSharedStrategy({
       strategy: {
         id: 'bad-pair',
         name: 'Bad Pair',
         kind: 'blocks',
         script: 'enter(close > 0)',
-        blocks: {
-          ...sameAsset,
-          pair: { assetA: 'BAD/TICKER!', assetB: 'QQQ', window: 120, entryZ: 1.5, exitZ: 0.2, legPct: 50 },
-        },
+        blocks: badTickerPair,
         params: {},
       },
       settings: DEFAULT_BACKTEST_SETTINGS,
@@ -1013,7 +1079,7 @@ describe('pair builder mode (Task 4.4)', () => {
     })
     expect(await decodeSharedStrategy(maliciousToken)).toBeNull()
 
-    // Untrusted JSON import with invalid pair is rejected
+    // Untrusted JSON import with bad ticker syntax is rejected
     const badImport = importStrategiesJson(
       JSON.stringify({
         format: 'marketlens-strategies',
@@ -1023,7 +1089,7 @@ describe('pair builder mode (Task 4.4)', () => {
             name: 'Corrupt Pair',
             kind: 'blocks',
             script: 'enter(close > 0)',
-            blocks: sameAsset,
+            blocks: badTickerPair,
           },
         ],
       }),
@@ -1031,5 +1097,164 @@ describe('pair builder mode (Task 4.4)', () => {
     )
     expect(badImport.ok).toBe(false)
     expect(badImport.imported.length).toBe(0)
+  })
+})
+
+describe('asset_costs & distinct variation counter (Fix round 1)', () => {
+  it('validates, filters, summarizes, and round-trips settings.asset_costs', async () => {
+    // Old saved settings without asset_costs load cleanly
+    const legacy = sanitizeBacktestSettings({ capital: 25_000, fee: 0.001, slippage: 0.001 })
+    expect(legacy.asset_costs).toEqual({})
+
+    // Bad inputs are dropped, valid inputs are normalized and capped at 50
+    const rawCosts: Record<string, unknown> = {
+      spy: 0.0025,
+      GLD: 0.01,
+      'BAD/TICKER!': 0.01,
+      QQQ: -0.01,
+      TLT: 0.25,
+      IWM: Number.NaN,
+    }
+    const clean = sanitizeAssetCosts(rawCosts)
+    expect(clean).toEqual({ SPY: 0.0025, GLD: 0.01 })
+
+    // Cap at 50 entries
+    const many: Record<string, number> = {}
+    for (let i = 0; i < 60; i += 1) many[`T${i}`] = 0.001
+    expect(Object.keys(sanitizeAssetCosts(many)).length).toBe(50)
+
+    // Request filtering includes only selected assets
+    expect(filterAssetCostsForTickers({ SPY: 0.0025, GLD: 0.01, TLT: 0.005 }, ['SPY', 'TLT'])).toEqual({
+      SPY: 0.0025,
+      TLT: 0.005,
+    })
+
+    // Summary includes custom costs
+    const summary = formatAssumptionsSummary(
+      { ...DEFAULT_BACKTEST_SETTINGS, asset_costs: { SPY: 0.0025 } },
+      'SPY'
+    )
+    expect(summary).toContain('custom costs: SPY 0.25%')
+
+    // Share link round trip preserves valid asset_costs and drops invalid ones
+    const token = await encodeSharedStrategy({
+      strategy: {
+        id: 'ac-share',
+        name: 'Asset Cost Test',
+        kind: 'script',
+        script: 'enter(close > sma(close, 50))',
+        blocks: null,
+        params: {},
+      },
+      settings: {
+        ...DEFAULT_BACKTEST_SETTINGS,
+        asset_costs: { SPY: 0.003, 'BAD/T': 0.01, QQQ: 0.5 },
+      },
+      benchmark: 'SPY',
+    })
+    const decoded = await decodeSharedStrategy(token)
+    expect(decoded).not.toBeNull()
+    expect(decoded!.settings.asset_costs).toEqual({ SPY: 0.003 })
+  })
+
+  it('counts only distinct variations in totalRunCount on identical reruns', async () => {
+    const origFetch = globalThis.fetch
+    const mockSuccess = {
+      reason: null,
+      tickers: ['SPY', 'GLD'],
+      start: '2020-01-02',
+      end: '2023-12-29',
+      requested_start: '2020-01-02',
+      late_start: false,
+      bust: false,
+      excluded: [],
+      warnings: [],
+      params: [{ name: 'Days', value: 200, default: 200, min: 20, max: 300, step: 10, whole: true }],
+      dates: ['2020-01-02', '2020-01-03'],
+      equity: [10000, 10100],
+      metrics: {
+        start: '2020-01-02',
+        end: '2023-12-29',
+        total_return: 0.2,
+        ann_return: 0.08,
+        ann_vol: 0.12,
+        sharpe: 0.7,
+        sortino: 1.0,
+        calmar: 0.8,
+        max_drawdown: -0.1,
+        longest_fall_days: 30,
+        best_day: 0.02,
+        worst_day: -0.02,
+        final_value: 12000,
+        exposure: 0.8,
+        time_in_market: 0.8,
+        turnover: 1.0,
+        costs: 25,
+        costs_share: 0.002,
+      },
+      trade_summary: {
+        closed: 5,
+        open: 0,
+        win_rate: 0.6,
+        profit_factor: 1.5,
+        avg_return: 0.04,
+        avg_gain: 0.07,
+        avg_loss: -0.03,
+        avg_days: 20,
+      },
+      trades: [],
+      comparisons: [],
+      plots: [],
+      contributions: [],
+      calendar: null,
+      risk_free: null,
+      account: null,
+    }
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify(mockSuccess), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })) as typeof fetch
+
+    try {
+      useBacktestRunStore.setState({
+        history: [],
+        seenVariations: [],
+        runSeq: 0,
+        totalRunCount: 0,
+        data: null,
+        error: null,
+        lastRunId: null,
+      })
+      const baseReq = {
+        script: 'n = param("Days", 200, 20, 300, 10)\nenter(close > sma(close, n))',
+        params: { Days: 200 },
+        tickers: ['SPY', 'GLD'],
+        start: '2020-01-02',
+        end: '2023-12-29',
+        settings: { ...DEFAULT_BACKTEST_SETTINGS, asset_costs: {} },
+        benchmark: 'SPY',
+        base: null,
+        rf: null,
+      }
+      const snap = {
+        strategyName: 'Trend',
+        baseCurrency: null,
+        settings: baseReq.settings,
+        benchmark: 'SPY',
+      }
+      await useBacktestRunStore.getState().run(baseReq, snap, 'df1')
+      expect(useBacktestRunStore.getState().totalRunCount).toBe(1)
+
+      // Identical rerun does NOT increment totalRunCount
+      await useBacktestRunStore.getState().run(baseReq, snap, 'df1')
+      expect(useBacktestRunStore.getState().totalRunCount).toBe(1)
+
+      // Changing a param DOES increment totalRunCount
+      await useBacktestRunStore.getState().run({ ...baseReq, params: { Days: 150 } }, snap, 'df1')
+      expect(useBacktestRunStore.getState().totalRunCount).toBe(2)
+    } finally {
+      globalThis.fetch = origFetch
+    }
   })
 })

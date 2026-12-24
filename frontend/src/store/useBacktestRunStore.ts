@@ -7,7 +7,11 @@ import {
   type BacktestSettings,
   type TradeSummary,
 } from '../api/backtestApi.ts'
-import { buildRequestFingerprint, formatBacktestMoney } from '../utils/backtest/results.ts'
+import {
+  buildRequestFingerprint,
+  formatAssetCostsSummary,
+  formatBacktestMoney,
+} from '../utils/backtest/results.ts'
 import type { Strategy } from '../utils/backtest/storage.ts'
 
 export const MAX_RUN_HISTORY = 12
@@ -54,6 +58,8 @@ export interface BacktestRunStoreState {
   lastDataFingerprint: string | null
   snapshot: BacktestRunSnapshot | null
   history: BacktestRunHistoryItem[]
+  seenVariations: string[]
+  runSeq: number
   totalRunCount: number
   pendingRunTrigger: number
   run: (
@@ -147,6 +153,11 @@ export function describeRunDiff(
   if (prev.settings.fee !== nextSettings.fee) {
     diffs.push(`Fee ${(prev.settings.fee * 100).toFixed(2)}% → ${(nextSettings.fee * 100).toFixed(2)}%`)
   }
+  const prevAssetCosts = formatAssetCostsSummary(prev.settings.asset_costs)
+  const nextAssetCosts = formatAssetCostsSummary(nextSettings.asset_costs)
+  if (prevAssetCosts !== nextAssetCosts) {
+    diffs.push(nextAssetCosts ? `Costs: ${nextAssetCosts}` : 'Costs: usual')
+  }
   if (prev.settings.allow_short !== nextSettings.allow_short) {
     diffs.push(nextSettings.allow_short ? 'Shorts on' : 'Shorts off')
   }
@@ -172,6 +183,8 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
   lastDataFingerprint: null,
   snapshot: null,
   history: [],
+  seenVariations: [],
+  runSeq: 0,
   totalRunCount: 0,
   pendingRunTrigger: 0,
 
@@ -248,20 +261,39 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
       if (activeRunId !== myRunId) return null
 
       set((state) => {
-        const nextTotal =
-          response.reason === null ? state.totalRunCount + 1 : state.totalRunCount
-        const runId = `run-${Date.now().toString(36)}-${nextTotal}`
+        const nextSeq = state.runSeq + 1
+        let nextSeen = state.seenVariations
+        if (response.reason === null) {
+          const effectiveParamsForKey: Record<string, number> = {}
+          for (const p of response.params) effectiveParamsForKey[p.name] = p.value
+          Object.assign(effectiveParamsForKey, request.params)
+          const variationKey = buildRequestFingerprint({
+            ...request,
+            params: effectiveParamsForKey,
+            tickers: response.tickers,
+            start: response.start,
+            end: response.end,
+          })
+          if (!state.seenVariations.includes(variationKey)) {
+            nextSeen = [...state.seenVariations, variationKey]
+          }
+        }
+        const nextTotal = nextSeen.length
+        const runId = `run-${Date.now().toString(36)}-${nextSeq}`
         let nextHistory = state.history
         const executedRequest: BacktestRequest = {
           ...request,
           params: { ...request.params },
           tickers: [...request.tickers],
-          settings: { ...request.settings },
+          settings: {
+            ...request.settings,
+            asset_costs: { ...(request.settings.asset_costs ?? {}) },
+          },
         }
 
         if (response.reason === null) {
           const { name, baseName } = numberRunName(
-            snapshot.strategyName || `Run #${nextTotal}`,
+            snapshot.strategyName || `Run #${nextSeq}`,
             state.history
           )
           const effectiveParams: Record<string, number> = {}
@@ -285,7 +317,10 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
             diffFromPrevious,
             ranAt: new Date().toISOString(),
             params: effectiveParams,
-            settings: { ...request.settings },
+            settings: {
+              ...request.settings,
+              asset_costs: { ...(request.settings.asset_costs ?? {}) },
+            },
             benchmark: request.benchmark,
             baseCurrency: snapshot.baseCurrency,
             tickers: [...response.tickers],
@@ -314,12 +349,17 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
             runId,
             strategyName: snapshot.strategyName,
             baseCurrency: snapshot.baseCurrency,
-            settings: { ...snapshot.settings },
+            settings: {
+              ...snapshot.settings,
+              asset_costs: { ...(snapshot.settings.asset_costs ?? {}) },
+            },
             strategy: snapshot.strategy,
             benchmark: snapshot.benchmark,
             params: { ...request.params },
           },
           history: nextHistory,
+          seenVariations: nextSeen,
+          runSeq: nextSeq,
           totalRunCount: nextTotal,
         }
       })

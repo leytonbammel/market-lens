@@ -151,15 +151,28 @@ export function describeBacktestProblem(problem: BacktestProblemResponse): {
   }
 }
 
+export function formatAssetCostsSummary(
+  assetCosts: Readonly<Record<string, number>> | undefined
+): string {
+  if (!assetCosts) return ''
+  const entries = Object.entries(assetCosts)
+    .filter(([, v]) => Number.isFinite(v))
+    .sort(([a], [b]) => a.localeCompare(b))
+  if (entries.length === 0) return ''
+  return entries.map(([t, v]) => `${t} ${formatFixed(v * 100, 2)}%`).join(', ')
+}
+
 export function formatAssumptionsSummary(
   settings: BacktestSettings,
   benchmark: string | null
 ): string {
+  const customCosts = formatAssetCostsSummary(settings.asset_costs)
   const parts: string[] = [
     formatBacktestMoney(settings.capital),
     ...(settings.deposit > 0 ? [`+${formatBacktestMoney(settings.deposit)}/mo`] : []),
     `fee ${formatFixed(settings.fee * 100, 2)}%`,
     `slippage ${formatFixed(settings.slippage * 100, 2)}%`,
+    ...(customCosts ? [`custom costs: ${customCosts}`] : []),
     settings.fill === 'same' ? 'same-close fill' : 'next-close fill',
     `max ${Math.round(settings.max_leverage * 100)}%`,
     settings.allow_short ? 'shorts on' : 'long only',
@@ -220,13 +233,19 @@ export function buildRequestFingerprint(request: BacktestRequest): string {
   const sortedParams = Object.entries(request.params)
     .filter(([, v]) => Number.isFinite(v))
     .sort(([a], [b]) => a.localeCompare(b))
+  const sortedAssetCosts = Object.entries(request.settings.asset_costs ?? {})
+    .filter(([, v]) => Number.isFinite(v))
+    .sort(([a], [b]) => a.localeCompare(b))
   return JSON.stringify({
     script: request.script,
     params: sortedParams,
     tickers: request.tickers,
     start: request.start,
     end: request.end,
-    settings: request.settings,
+    settings: {
+      ...request.settings,
+      asset_costs: sortedAssetCosts,
+    },
     benchmark: request.benchmark,
     base: request.base,
     rf: request.rf,

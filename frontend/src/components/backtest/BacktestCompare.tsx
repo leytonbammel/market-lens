@@ -4,6 +4,7 @@ import type { BacktestRunHistoryItem } from '../../store/useBacktestRunStore.ts'
 import { getSignedTone } from '../../utils/assetStats.ts'
 import { rebaseRunsToCommonDate } from '../../utils/backtest/compare.ts'
 import {
+  formatAssetCostsSummary,
   formatBacktestMoney,
   formatBacktestNumber,
   formatBacktestPct,
@@ -158,7 +159,7 @@ export default function BacktestCompare({
 
                     return (
                       <tr key={item.id}>
-                        <td>
+                        <td className="bt-cmp-check">
                           <input
                             type="checkbox"
                             aria-label={`Compare ${item.name}`}
@@ -166,7 +167,7 @@ export default function BacktestCompare({
                             onChange={() => toggleSelect(item.id)}
                           />
                         </td>
-                        <td>
+                        <td className="bt-cmp-run">
                           {editingId === item.id ? (
                             <div className="bt-inline-rename">
                               <input
@@ -210,17 +211,24 @@ export default function BacktestCompare({
                           )}
                         </td>
                         <td
-                          className={`is-num mono tone-${getSignedTone(item.metrics.ann_return)}`}
+                          className={`bt-cmp-metric is-num mono tone-${getSignedTone(item.metrics.ann_return)}`}
+                          data-label="Yearly"
                         >
                           {formatBacktestPct(item.metrics.ann_return, 1, true)}
                         </td>
-                        <td className={`is-num mono tone-${getSignedTone(item.metrics.sharpe)}`}>
+                        <td
+                          className={`bt-cmp-metric is-num mono tone-${getSignedTone(item.metrics.sharpe)}`}
+                          data-label="Sharpe"
+                        >
                           {formatBacktestNumber(item.metrics.sharpe, 2, false)}
                         </td>
-                        <td className="is-num mono tone-negative">
+                        <td
+                          className="bt-cmp-metric is-num mono tone-negative"
+                          data-label="Worst fall"
+                        >
                           {formatBacktestPct(item.metrics.max_drawdown, 1, false)}
                         </td>
-                        <td>
+                        <td className="bt-cmp-actions">
                           <div className="bt-run-row-actions">
                             <button
                               type="button"
@@ -370,6 +378,18 @@ export default function BacktestCompare({
                           </td>
                         ))}
                       </tr>
+                      {selectedRuns.some(
+                        (r) => Object.keys(r.settings.asset_costs ?? {}).length > 0
+                      ) ? (
+                        <tr>
+                          <th scope="row">Custom asset costs</th>
+                          {selectedRuns.map((r) => (
+                            <td key={r.id} className="is-num mono">
+                              {formatAssetCostsSummary(r.settings.asset_costs) || 'Usual'}
+                            </td>
+                          ))}
+                        </tr>
+                      ) : null}
                     </tbody>
                   </table>
                 </div>

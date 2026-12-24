@@ -367,7 +367,7 @@ test.describe('Backtest view', () => {
     await expect(page.getByRole('heading', { name: 'When markets fell' })).toBeVisible()
     await expect(page.getByText(/Had you started on any day and held for a year/i)).toBeVisible()
 
-    // Run #2 with a different name so we can compare two runs
+    // Run #2 with a different name (params were already changed by "Use these values" above)
     await page.getByLabel('Strategy name').fill('Fast / slow tuned')
     await page.getByRole('button', { name: 'Run backtest' }).click()
     await expect(page.getByText(/You have tried 2 variations/i)).toBeVisible()
@@ -427,31 +427,85 @@ test.describe('Backtest view', () => {
     await bar.getByRole('button', { name: /Parameters/i }).click()
     await expect(bar.getByLabel(/Entry SMA days slider/i)).toBeVisible()
 
-    // "Edit strategy" expands the full editor again
+    // "Edit strategy" expands the full editor again and moves focus into it
     await bar.getByRole('button', { name: 'Edit strategy' }).click()
     await expect(page.getByLabel('Strategy name')).toBeVisible()
+    const focusInEditor = await page.evaluate(() => {
+      const col = document.querySelector('.bt-editor-col')
+      return Boolean(col && document.activeElement && col.contains(document.activeElement))
+    })
+    expect(focusInEditor).toBe(true)
+
+    // Failed run at 390px leaves the editor open (does not collapse or steal focus)
+    let failOnce = true
+    await page.route('**/api/backtest', async (route) => {
+      if (failOnce) {
+        failOnce = false
+        await route.fulfill({ status: 500, body: JSON.stringify({ detail: 'Simulated failure' }) })
+        return
+      }
+      await route.fallback()
+    })
+    await page.getByRole('button', { name: 'Run backtest' }).click()
+    await expect(page.getByRole('heading', { name: 'Backtest Error' })).toBeVisible()
+    await expect(page.getByLabel('Strategy name')).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Collapsed strategy summary' })).toHaveCount(0)
+
+    // Cancelled run at 390px leaves the editor open
+    let holdOnce = true
+    await page.route('**/api/backtest', async (route) => {
+      if (holdOnce) {
+        holdOnce = false
+        await new Promise((r) => setTimeout(r, 4000))
+        await route.abort()
+        return
+      }
+      await route.fallback()
+    })
+    await page.getByRole('button', { name: 'Run backtest' }).click()
+    await page.getByRole('button', { name: 'Cancel' }).click()
+    await expect(page.getByLabel('Strategy name')).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Collapsed strategy summary' })).toHaveCount(0)
+
+    // Automatic update after editing a parameter fires a run and leaves the editor open
+    const autoUpdateResponse = page.waitForResponse(
+      (res) => res.url().endsWith('/api/backtest') && res.status() === 200
+    )
+    const smaInput = page.locator('.bt-param-row .bt-input--num').first()
+    await smaInput.fill('180')
+    await smaInput.press('Enter')
+    await autoUpdateResponse
+    await expect(page.getByLabel('Strategy name')).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Collapsed strategy summary' })).toHaveCount(0)
   })
 
-  test('builds and runs a Pair mode strategy with short-position warning and validation', async ({
+  test('builds and runs a Pair mode strategy, preserves rebalance on exit, saves A=B draft across reload, and sends asset_costs', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await mockAllApiRoutes(page)
 
-    let postedScript: string | null = null
+    let postedBody: { script?: string; settings?: { asset_costs?: Record<string, number> } } | null = null
     page.on('request', (req) => {
       if (req.url().endsWith('/api/backtest') && req.method() === 'POST') {
-        const body = req.postDataJSON() as { script?: string } | null
-        postedScript = body?.script ?? null
+        postedBody = req.postDataJSON() as typeof postedBody
       }
     })
 
     await page.goto('/?t=SPY,GLD&view=backtest')
     await expect(page.getByRole('heading', { name: 'Backtest Strategy' })).toBeVisible()
 
-    // Switch to Pair builder mode
+    // Set Rotation rebalance to Quarterly, switch to Pair, then back to Rotation -> stays Quarterly
+    await page.getByRole('radio', { name: /Rotation/i }).click()
+    await page.getByLabel('Rebalance').selectOption('quarterly')
     await page.getByRole('radio', { name: /Pair/i }).click()
     await expect(page.getByRole('heading', { name: 'Pair spread' })).toBeVisible()
+    await expect(page.getByText(/Stops are unavailable in Pair mode/i)).toBeVisible()
+    await page.getByRole('radio', { name: /Rotation/i }).click()
+    await expect(page.getByLabel('Rebalance')).toHaveValue('quarterly')
+
+    // Switch back to Pair builder mode
+    await page.getByRole('radio', { name: /Pair/i }).click()
     await expect(page.getByLabel('Asset A')).toHaveValue('SPY')
     await expect(page.getByLabel('Asset B')).toHaveValue('GLD')
 
@@ -460,12 +514,28 @@ test.describe('Backtest view', () => {
       page.getByText(/This script uses short positions, but Short positions is currently off/i)
     ).toBeVisible()
 
-    // Same asset A & B triggers validation error and disables Run backtest
+    // Same asset A & B triggers validation error, disables Run, but can be saved and survives reload + another save
     await page.getByLabel('Asset B').selectOption('SPY')
     await expect(page.getByText('Asset A and Asset B must be two different assets.').first()).toBeVisible()
     await expect(page.getByRole('button', { name: 'Run backtest' })).toBeDisabled()
+    await page.getByLabel('Strategy name').fill('Pair Same Asset Draft')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Saved (1)' })).toBeVisible()
 
-    // Restore Asset B = GLD, adjust size per leg to 40%, enable Short positions
+    await page.reload()
+    await expect(page.getByRole('button', { name: 'Saved (1)' })).toBeVisible()
+    await page.getByLabel('Template').selectOption('ma-cross')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Saved (2)' })).toBeVisible()
+
+    await page.reload()
+    await page.getByRole('button', { name: 'Saved (2)' }).click()
+    const savedList = page.locator('.bt-saved-list')
+    await expect(savedList.getByRole('button', { name: /Pair Same Asset Draft/i })).toBeVisible()
+    await expect(savedList.getByRole('button', { name: /Fast \/ slow average cross/i })).toBeVisible()
+    await savedList.getByRole('button', { name: /Pair Same Asset Draft/i }).click()
+
+    // Restore Asset B = GLD, adjust size per leg to 40%, enable Short positions & set SPY custom cost
     await page.getByLabel('Asset B').selectOption('GLD')
     const legInput = page.getByLabel('Size per leg (%)')
     await legInput.fill('40')
@@ -477,11 +547,18 @@ test.describe('Backtest view', () => {
       page.getByText(/This script uses short positions, but Short positions is currently off/i)
     ).toHaveCount(0)
 
-    // Run backtest and check compiled pair script
+    await page.getByRole('button', { name: /Costs per asset/i }).click()
+    const spyCost = page.getByLabel('SPY (%)')
+    await spyCost.fill('0.25')
+    await spyCost.press('Enter')
+
+    // Run backtest and check compiled pair script + filtered settings.asset_costs
     await page.getByRole('button', { name: 'Run backtest' }).click()
     await expect(page.getByRole('heading', { name: 'Summary' })).toBeVisible()
-    expect(postedScript).toContain('zscore(log(series("SPY")) - log(series("GLD")), lookback)')
-    expect(postedScript).toContain('param("Size per leg (%)", 40, 5, 100, 5)')
-    expect(postedScript).toContain('target(leg_a + leg_b)')
+    expect(postedBody?.script).toContain('zscore(log(series("SPY")) - log(series("GLD")), lookback)')
+    expect(postedBody?.script).toContain('param("Size per leg (%)", 40, 5, 100, 5)')
+    expect(postedBody?.script).toContain('target(leg_a + leg_b)')
+    expect(postedBody?.script).not.toContain('stop_loss(')
+    expect(postedBody?.settings?.asset_costs).toEqual({ SPY: 0.0025 })
   })
 })

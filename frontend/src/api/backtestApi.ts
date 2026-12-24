@@ -13,6 +13,7 @@ export interface BacktestSettings {
   fee: number
   slippage: number
   fixed_fee: number
+  asset_costs?: Record<string, number>
   fill: FillTiming
   max_leverage: number
   allow_short: boolean
@@ -26,6 +27,7 @@ export const DEFAULT_BACKTEST_SETTINGS: BacktestSettings = {
   fee: 0.0005,
   slippage: 0.0005,
   fixed_fee: 0,
+  asset_costs: {},
   fill: 'next',
   max_leverage: 1,
   allow_short: false,

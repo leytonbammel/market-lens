@@ -4,6 +4,7 @@ import {
   compileBlocks,
   DEFAULT_PAIR_CONFIG,
   describeBlocks,
+  MIN_PAIR_EXIT_Z,
   validateBlocks,
   type BlockStrategy,
 } from '../../../utils/backtest/blocks.ts'
@@ -201,18 +202,25 @@ export default function BlocksBuilder({
                     }
                   }
                 }
+                const nextRebalance: BlockStrategy['rebalance'] =
+                  card.id === 'pair'
+                    ? strategy.rebalance
+                    : strategy.style === 'pair'
+                      ? card.id === 'rules'
+                        ? strategy.rebalance
+                        : strategy.rebalance === 'signal'
+                          ? 'monthly'
+                          : strategy.rebalance
+                      : card.id === 'rules'
+                        ? 'signal'
+                        : strategy.rebalance === 'signal'
+                          ? 'monthly'
+                          : strategy.rebalance
                 onChange({
                   ...strategy,
                   style: card.id,
                   pair: nextPair,
-                  rebalance:
-                    card.id === 'rules'
-                      ? 'signal'
-                      : card.id === 'pair'
-                        ? 'daily'
-                        : strategy.rebalance === 'signal'
-                          ? 'monthly'
-                          : strategy.rebalance,
+                  rebalance: nextRebalance,
                 })
               }}
             >
@@ -724,7 +732,7 @@ export default function BlocksBuilder({
                 id={pairExitId}
                 className="bt-input bt-input--num mono"
                 value={pairCfg.exitZ}
-                min={0}
+                min={MIN_PAIR_EXIT_Z}
                 max={10}
                 step={0.1}
                 clamp={false}

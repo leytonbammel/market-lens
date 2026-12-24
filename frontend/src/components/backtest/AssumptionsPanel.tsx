@@ -7,6 +7,7 @@ import NumberField from './NumberField.tsx'
 export interface AssumptionsPanelProps {
   settings: BacktestSettings
   benchmark: string | null
+  selectedTickers: readonly string[]
   usesShort: boolean
   onUpdateSettings: (patch: Partial<BacktestSettings>) => void
   onChangeBenchmark: (ticker: string | null) => void
@@ -56,20 +57,62 @@ function LabeledNumberField({
 export default function AssumptionsPanel({
   settings,
   benchmark,
+  selectedTickers,
   usesShort,
   onUpdateSettings,
   onChangeBenchmark,
   onReset,
 }: AssumptionsPanelProps) {
   const [open, setOpen] = useState(false)
+  const [assetCostsOpen, setAssetCostsOpen] = useState(false)
+  const [costDrafts, setCostDrafts] = useState<Record<string, string>>({})
   const [benchDraft, setBenchDraft] = useState(benchmark ?? '')
   const baseId = useId()
   const panelId = `${baseId}-panel`
+  const assetCostsPanelId = `${baseId}-asset-costs`
   const benchListId = `${baseId}-bench-list`
 
   useEffect(() => {
     setBenchDraft(benchmark ?? '')
   }, [benchmark])
+
+  useEffect(() => {
+    const next: Record<string, string> = {}
+    for (const ticker of selectedTickers) {
+      const share = settings.asset_costs?.[ticker]
+      next[ticker] = share !== undefined ? String(roundPct(share, 3)) : ''
+    }
+    setCostDrafts(next)
+  }, [settings.asset_costs, selectedTickers])
+
+  const usualCostPct = roundPct(settings.fee + settings.slippage, 3)
+  const activeCustomCostCount = selectedTickers.filter(
+    (t) => settings.asset_costs?.[t] !== undefined
+  ).length
+
+  const commitAssetCost = (ticker: string, raw: string) => {
+    const trimmed = raw.trim()
+    const nextCosts = { ...(settings.asset_costs ?? {}) }
+    if (!trimmed) {
+      delete nextCosts[ticker]
+      onUpdateSettings({ asset_costs: nextCosts })
+      setCostDrafts((prev) => ({ ...prev, [ticker]: '' }))
+      return
+    }
+    const parsed = Number(trimmed)
+    if (!Number.isFinite(parsed)) {
+      const prevShare = settings.asset_costs?.[ticker]
+      setCostDrafts((prev) => ({
+        ...prev,
+        [ticker]: prevShare !== undefined ? String(roundPct(prevShare, 3)) : '',
+      }))
+      return
+    }
+    const clampedPct = Math.min(10, Math.max(0, parsed))
+    nextCosts[ticker] = Number((clampedPct / 100).toFixed(6))
+    onUpdateSettings({ asset_costs: nextCosts })
+    setCostDrafts((prev) => ({ ...prev, [ticker]: String(Number(clampedPct.toFixed(3))) }))
+  }
 
   const summary = formatAssumptionsSummary(settings, benchmark)
 
@@ -258,6 +301,66 @@ export default function AssumptionsPanel({
               </span>
             </div>
           </div>
+
+          {selectedTickers.length > 0 ? (
+            <div className="bt-asset-costs-box">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm bt-ref-toggle"
+                aria-expanded={assetCostsOpen}
+                aria-controls={assetCostsPanelId}
+                onClick={() => setAssetCostsOpen((prev) => !prev)}
+              >
+                <span>
+                  Costs per asset
+                  {activeCustomCostCount > 0 ? ` (${activeCustomCostCount})` : ''}
+                </span>
+                <span aria-hidden="true">{assetCostsOpen ? '▴' : '▾'}</span>
+              </button>
+
+              {assetCostsOpen ? (
+                <div id={assetCostsPanelId} className="bt-asset-costs-panel">
+                  <p className="bt-field-note">
+                    Optional percent per trade (0–10%) replacing fee + slippage for that asset.
+                    Leave blank for the usual {usualCostPct}%.
+                  </p>
+                  <div className="bt-asset-costs-grid">
+                    {selectedTickers.map((ticker) => {
+                      const fieldId = `${baseId}-cost-${ticker}`
+                      return (
+                        <div key={ticker} className="bt-field">
+                          <label htmlFor={fieldId} className="bt-label mono">
+                            {ticker} (%)
+                          </label>
+                          <input
+                            id={fieldId}
+                            type="number"
+                            inputMode="decimal"
+                            className="bt-input mono"
+                            min={0}
+                            max={10}
+                            step={0.05}
+                            placeholder={`${usualCostPct}%`}
+                            value={costDrafts[ticker] ?? ''}
+                            onChange={(e) =>
+                              setCostDrafts((prev) => ({ ...prev, [ticker]: e.target.value }))
+                            }
+                            onBlur={(e) => commitAssetCost(ticker, e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault()
+                                commitAssetCost(ticker, (e.target as HTMLInputElement).value)
+                              }
+                            }}
+                          />
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className="bt-assumptions-footer">
             <button type="button" className="btn btn-ghost btn-sm" onClick={onReset}>

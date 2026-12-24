@@ -20,6 +20,7 @@ import {
   describeBacktestProblem,
   resolveScriptParams,
 } from '../../utils/backtest/results.ts'
+import { filterAssetCostsForTickers } from '../../utils/backtest/storage.ts'
 import {
   BACKTEST_TEMPLATES,
   getTemplateById,
@@ -56,7 +57,7 @@ function getStrategyOneSentenceSummary(
     return describeBlocks(strategy.blocks)
   }
   const tpl = getTemplateById(strategy.id)
-  if (tpl?.summary) return tpl.summary
+  if (tpl?.summary && tpl.script.trim() === strategy.script.trim()) return tpl.summary
   const firstComment = strategy.script
     .split('\n')
     .map((line) => line.trim())
@@ -68,9 +69,11 @@ function getStrategyOneSentenceSummary(
 export default function BacktestView({ statuses, neededTickers }: BacktestViewProps) {
   const autoId = useId()
   const narrowParamsId = useId()
+  const editorColRef = useRef<HTMLDivElement>(null)
   const resultsAnchorRef = useRef<HTMLDivElement>(null)
   const pendingManualScrollRef = useRef(false)
   const pendingScrollAfterCollapseRef = useRef(false)
+  const pendingFocusEditorRef = useRef(false)
   const prevRunningRef = useRef(false)
 
   const [editorCollapsed, setEditorCollapsed] = useState(false)
@@ -137,6 +140,7 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
   const isRunning = useBacktestRunStore((s) => s.isRunning)
   const queued = useBacktestRunStore((s) => s.queued)
   const lastRunId = useBacktestRunStore((s) => s.lastRunId)
+  const lastHandledRunIdRef = useRef<string | null>(lastRunId)
   const lastExecutedRequest = useBacktestRunStore((s) => s.lastExecutedRequest)
   const lastFingerprint = useBacktestRunStore((s) => s.lastFingerprint)
   const lastDataFingerprint = useBacktestRunStore((s) => s.lastDataFingerprint)
@@ -207,6 +211,14 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
     )
   }, [strategy.kind, strategy.blocks, blockParamBaseline])
 
+  const effectiveSettings = useMemo(
+    () => ({
+      ...settings,
+      asset_costs: filterAssetCostsForTickers(settings.asset_costs, selectedTickers),
+    }),
+    [settings, selectedTickers]
+  )
+
   const currentRequest: BacktestRequest = useMemo(
     () => ({
       script: strategy.script,
@@ -214,7 +226,7 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
       tickers: selectedTickers,
       start: dateRange.start,
       end: dateRange.end,
-      settings,
+      settings: effectiveSettings,
       benchmark,
       base: baseCurrency,
       rf: riskFree,
@@ -225,7 +237,7 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
       selectedTickers,
       dateRange.start,
       dateRange.end,
-      settings,
+      effectiveSettings,
       benchmark,
       baseCurrency,
       riskFree,
@@ -271,7 +283,7 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
       {
         strategyName: strategy.name,
         baseCurrency,
-        settings,
+        settings: effectiveSettings,
         strategy,
         benchmark,
       },
@@ -282,10 +294,16 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
     currentRequest,
     strategy,
     baseCurrency,
-    settings,
+    effectiveSettings,
     benchmark,
     currentDataFingerprint,
   ])
+
+  const handleCancelRun = useCallback(() => {
+    pendingManualScrollRef.current = false
+    pendingScrollAfterCollapseRef.current = false
+    cancelRun()
+  }, [cancelRun])
 
   const focusResultsHeading = useCallback(() => {
     const root = resultsAnchorRef.current
@@ -305,24 +323,38 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
   }, [])
 
   // Turn on "Update automatically" after the first successful run (if user hasn't toggled it yet),
-  // collapse editor on narrow screens (<=900px) after a reader-started run, and move focus/scroll to results.
+  // collapse editor on narrow screens (<=900px) only on a NEW run id from a manual run,
+  // and clear pending scroll refs on error, cancel, or problem response.
   useEffect(() => {
     const wasRunning = prevRunningRef.current
     prevRunningRef.current = isRunning
-    if (wasRunning && !isRunning && runData && runData.reason === null) {
-      markFirstSuccessfulRun()
-      if (pendingManualScrollRef.current) {
-        pendingManualScrollRef.current = false
-        if (window.innerWidth <= NARROW_LAYOUT_MAX_PX) {
-          setNarrowEditorCollapsed(true)
-          setNarrowParamsOpen(false)
-          pendingScrollAfterCollapseRef.current = true
-        } else if (window.innerWidth < 1200) {
-          focusResultsHeading()
+    if (wasRunning && !isRunning) {
+      const isNewSuccess = Boolean(
+        !runError &&
+          runData &&
+          runData.reason === null &&
+          lastRunId &&
+          lastRunId !== lastHandledRunIdRef.current
+      )
+      if (isNewSuccess) {
+        lastHandledRunIdRef.current = lastRunId
+        markFirstSuccessfulRun()
+        if (pendingManualScrollRef.current) {
+          pendingManualScrollRef.current = false
+          if (window.innerWidth <= NARROW_LAYOUT_MAX_PX) {
+            setNarrowEditorCollapsed(true)
+            setNarrowParamsOpen(false)
+            pendingScrollAfterCollapseRef.current = true
+          } else if (window.innerWidth < 1200) {
+            focusResultsHeading()
+          }
         }
+      } else {
+        pendingManualScrollRef.current = false
+        pendingScrollAfterCollapseRef.current = false
       }
     }
-  }, [isRunning, runData, markFirstSuccessfulRun, focusResultsHeading])
+  }, [isRunning, runData, runError, lastRunId, markFirstSuccessfulRun, focusResultsHeading])
 
   useEffect(() => {
     // Wait for the collapsed layout: scrolling before it lands far below the results.
@@ -334,10 +366,21 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
     return () => window.cancelAnimationFrame(raf)
   }, [narrowEditorCollapsed, runData, focusResultsHeading])
 
+  useEffect(() => {
+    if (!pendingFocusEditorRef.current || narrowEditorCollapsed) return
+    pendingFocusEditorRef.current = false
+    const target = editorColRef.current?.querySelector<HTMLElement>(
+      '.bt-editor input:not([disabled]):not([type="hidden"]), .bt-editor select:not([disabled]), .bt-editor textarea:not([disabled])'
+    )
+    target?.focus()
+  }, [narrowEditorCollapsed])
+
   // Fulfill a queued manual run once the current script check passes and all required prices load.
   useEffect(() => {
     if (!queued) return
     if (selectedTickers.length === 0 || isScriptEmpty || blockIssues.length > 0 || hasScriptError) {
+      pendingManualScrollRef.current = false
+      pendingScrollAfterCollapseRef.current = false
       setQueued(false)
       return
     }
@@ -484,7 +527,7 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
               : ''}
       </div>
 
-      <div className="bt-editor-col">
+      <div ref={editorColRef} className="bt-editor-col">
         {isNarrowCollapsed ? (
           <div className="bt-narrow-bar" role="region" aria-label="Collapsed strategy summary">
             <div className="bt-narrow-bar-head">
@@ -496,7 +539,10 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
                 <button
                   type="button"
                   className="btn btn-sm"
-                  onClick={() => setNarrowEditorCollapsed(false)}
+                  onClick={() => {
+                    pendingFocusEditorRef.current = true
+                    setNarrowEditorCollapsed(false)
+                  }}
                 >
                   Edit strategy
                 </button>
@@ -512,16 +558,27 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
                     <span aria-hidden="true">{narrowParamsOpen ? ' ▴' : ' ▾'}</span>
                   </button>
                 ) : null}
+                {busy ? (
+                  <button type="button" className="btn btn-sm" onClick={handleCancelRun}>
+                    Cancel
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
                   disabled={busy || hardDisabledReason !== null}
+                  title={hardDisabledReason ?? 'Run backtest'}
                   onClick={handleRequestRun}
                 >
                   {busy ? busyLabel : 'Run backtest'}
                 </button>
               </div>
             </div>
+            {waitingReason ? (
+              <p className="bt-disabled-reason bt-narrow-bar-reason" role="status">
+                {waitingReason}
+              </p>
+            ) : null}
             {hasParams && narrowParamsOpen && checkResult?.ok ? (
               <div id={narrowParamsId} className="bt-narrow-bar-params">
                 <ParameterControls
@@ -594,7 +651,7 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
                   <span>Update automatically</span>
                 </label>
                 {busy ? (
-                  <button type="button" className="btn btn-sm" onClick={cancelRun}>
+                  <button type="button" className="btn btn-sm" onClick={handleCancelRun}>
                     Cancel
                   </button>
                 ) : null}
@@ -742,6 +799,7 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
             <AssumptionsPanel
               settings={settings}
               benchmark={benchmark}
+              selectedTickers={selectedTickers}
               usesShort={usesShort}
               onUpdateSettings={updateSettings}
               onChangeBenchmark={setBenchmark}

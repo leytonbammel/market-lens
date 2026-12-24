@@ -150,6 +150,12 @@ export const MAX_VOL_STOP_MULT = 20
 export const MIN_VOL_STOP_WINDOW = 5
 export const MAX_VOL_STOP_WINDOW = 250
 export const DEFAULT_VOL_STOP_WINDOW = 20
+export const MIN_PAIR_EXIT_Z = 0.05
+
+export function hasAnyStops(stops: BlockStops): boolean {
+  return stops.loss > 0 || stops.trail > 0 || stops.gain > 0 || stops.days > 0
+}
+
 export const DEFAULT_PAIR_CONFIG: PairConfig = {
   assetA: 'SPY',
   assetB: 'QQQ',
@@ -815,7 +821,7 @@ export function compileBlocksWithMap(strategy: BlockStrategy): CompiledBlocks {
     const exitVar = c.emitParam(
       'exit_z',
       'Exit z-score',
-      computeBounds(pair.exitZ, 0, 1, 0.1, 0, 10, false),
+      computeBounds(pair.exitZ, 0.1, 1, 0.1, MIN_PAIR_EXIT_Z, 10, false),
       { kind: 'pair_exit_z' }
     )
     const legPctVar = c.emitParam(
@@ -839,7 +845,6 @@ export function compileBlocksWithMap(strategy: BlockStrategy): CompiledBlocks {
     c.lines.push(`leg_b = where(is_asset(${qb}), -side_a * leg, 0)`)
     c.lines.push('target(leg_a + leg_b)')
     c.lines.push('rebalance("daily")')
-    c.emitStops(strategy.stops)
   } else {
     c.lines.push('# Fixed mix: hold every asset with chosen weights')
     if (strategy.mix.method === 'equal') {
@@ -1403,8 +1408,8 @@ export function validateBlocks(
       if (!Number.isFinite(pair.entryZ) || pair.entryZ <= 0 || pair.entryZ > 10) {
         issues.push({ id: 'pair', message: 'Entry z-score must be above 0 and at most 10.' })
       }
-      if (!Number.isFinite(pair.exitZ) || pair.exitZ < 0 || pair.exitZ > 10) {
-        issues.push({ id: 'pair', message: 'Exit z-score must be between 0 and 10.' })
+      if (!Number.isFinite(pair.exitZ) || pair.exitZ <= 0 || pair.exitZ > 10) {
+        issues.push({ id: 'pair', message: 'Exit z-score must be above 0 and at most 10.' })
       } else if (Number.isFinite(pair.entryZ) && pair.exitZ >= pair.entryZ) {
         issues.push({ id: 'pair', message: 'Exit z-score must be below the entry z-score.' })
       }
@@ -1481,11 +1486,13 @@ export function validateBlocks(
       issues.push({ id: 'stops', message: `${label} must be between 0% and ${pctMaxLabel}.` })
     }
   }
-  checkStop('Stop loss', loss, lossUnit, lossWindow, 1, '99%')
-  checkStop('Trailing stop', trail, trailUnit, trailWindow, 1, '99%')
-  checkStop('Take profit', gain, gainUnit, gainWindow, MAX_TAKE_PROFIT, `${MAX_TAKE_PROFIT * 100}%`)
-  if (!Number.isFinite(days) || !Number.isInteger(days) || days < 0 || days > 100000) {
-    issues.push({ id: 'stops', message: 'Max hold days must be a whole number from 0 to 100,000.' })
+  if (strategy.style !== 'pair') {
+    checkStop('Stop loss', loss, lossUnit, lossWindow, 1, '99%')
+    checkStop('Trailing stop', trail, trailUnit, trailWindow, 1, '99%')
+    checkStop('Take profit', gain, gainUnit, gainWindow, MAX_TAKE_PROFIT, `${MAX_TAKE_PROFIT * 100}%`)
+    if (!Number.isFinite(days) || !Number.isInteger(days) || days < 0 || days > 100000) {
+      issues.push({ id: 'stops', message: 'Max hold days must be a whole number from 0 to 100,000.' })
+    }
   }
 
   if (tickers.size > MAX_SERIES) {
@@ -1664,7 +1671,8 @@ export function sanitizeBlocks(raw: unknown): BlockStrategy | null {
     const canonB = rawB ? canonicalTicker(rawB) : ''
     const validA = Boolean(canonA && TICKER_RE.test(canonA))
     const validB = Boolean(canonB && TICKER_RE.test(canonB))
-    if (style === 'pair' && (!validA || !validB || canonA === canonB)) {
+    // Reject untrusted/invalid ticker syntax, but preserve well-formed unrunnable drafts (e.g. A === B)
+    if (style === 'pair' && ((rawA && !validA) || (rawB && !validB) || (!rawA && !rawB))) {
       return null
     }
     const windowVal =
@@ -1677,16 +1685,19 @@ export function sanitizeBlocks(raw: unknown): BlockStrategy | null {
         : DEFAULT_PAIR_CONFIG.entryZ
     const rawExitZ =
       typeof pRec.exitZ === 'number' && Number.isFinite(pRec.exitZ)
-        ? Math.min(10, Math.max(0, pRec.exitZ))
+        ? Math.min(10, Math.max(MIN_PAIR_EXIT_Z, pRec.exitZ))
         : DEFAULT_PAIR_CONFIG.exitZ
-    const exitZ = rawExitZ >= entryZ ? Math.max(0, Number((entryZ - 0.1).toFixed(2))) : rawExitZ
+    const exitZ =
+      rawExitZ >= entryZ
+        ? Math.max(MIN_PAIR_EXIT_Z, Number((entryZ - 0.1).toFixed(2)))
+        : rawExitZ
     const legPct =
       typeof pRec.legPct === 'number' && Number.isFinite(pRec.legPct)
         ? Math.min(250, Math.max(1, pRec.legPct))
         : DEFAULT_PAIR_CONFIG.legPct
     pair = {
-      assetA: validA ? canonA : DEFAULT_PAIR_CONFIG.assetA,
-      assetB: validB ? canonB : DEFAULT_PAIR_CONFIG.assetB,
+      assetA: validA ? canonA : style === 'pair' ? '' : DEFAULT_PAIR_CONFIG.assetA,
+      assetB: validB ? canonB : style === 'pair' ? '' : DEFAULT_PAIR_CONFIG.assetB,
       window: windowVal,
       entryZ,
       exitZ,
@@ -1923,7 +1934,7 @@ export function describeBlocks(strategy: BlockStrategy): string {
     const pair = strategy.pair ?? DEFAULT_PAIR_CONFIG
     const a = canonicalTicker(pair.assetA.trim()) || 'Asset A'
     const b = canonicalTicker(pair.assetB.trim()) || 'Asset B'
-    return `Pair ${a} against ${b} over ${pair.window} bars: enter opposite legs at ${fmtNum(pair.legPct)}% each when spread z-score exceeds ${fmtNum(pair.entryZ)}, exit below ${fmtNum(pair.exitZ)}.${stopsText}`
+    return `Pair ${a} against ${b} over ${pair.window} bars (${fmtNum(pair.legPct)}% per leg): when z-score is below -${fmtNum(pair.entryZ)}, hold ${a} long and ${b} short; when z-score is above ${fmtNum(pair.entryZ)}, hold ${b} long and ${a} short; exit when |z-score| is below ${fmtNum(pair.exitZ)}.`
   }
 
   const mixText =
