@@ -1256,4 +1256,30 @@ test.describe('Backtest view', () => {
     await expect(page.getByLabel('Strategy script')).toHaveValue(script)
     await expect(page.getByRole('textbox', { name: /^Trend days/ }).first()).toHaveValue('190')
   })
+
+  test('Run all checks fills in what has not run, once, and can be cancelled', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await mockAllApiRoutes(page)
+    const calls: string[] = []
+    let hold = true
+    await page.route(/\/backtest\/(stress|sweep)$/, async (route) => {
+      calls.push(route.request().url().split('/').pop() ?? '')
+      if (hold) return // never answered: the page has to cancel it
+      await route.fallback()
+    })
+    await page.goto('/?t=SPY,GLD&view=backtest')
+    await page.getByRole('button', { name: 'Run backtest' }).first().click()
+    const section = page.locator('#bt-sec-holdup')
+    const all = section.getByRole('button', { name: 'Run all checks' })
+    await all.click()
+    await expect(section.getByRole('status').first()).toContainText('Testing changed assumptions')
+    await section.getByRole('button', { name: 'Cancel checks' }).click()
+    await expect(all).toBeEnabled()
+    expect(calls).toEqual(['stress'])
+    hold = false
+    await all.click()
+    await expect(all).toHaveCount(0)
+    expect(calls).toEqual(['stress', 'stress', 'sweep'])
+    await expect(section.getByRole('list', { name: 'Robustness checklist' })).not.toContainText('Not run')
+  })
 })

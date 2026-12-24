@@ -41,15 +41,13 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
   with the strategy, through edits, reloads and saving; share links and exported files leave it out.
 - "A few days or trades": the yearly return without the best or worst 5, 10 and 20 days, and the share
   of the profit made by the best trades.
+- "Run all checks" in Does it hold up? runs what has not run yet, one after the other, with Cancel. The
+  "Own weights" template opens as blocks.
 
 ## In progress
 - Nothing. Take the next idea below.
 
 ## Ideas, by value
-- "Run all checks" in Does it hold up?: changed assumptions, the default sweep and the walk-forward
-  test from one button, with progress and Cancel.
-- "Own weights" template as blocks, without `is_asset()` in its description.
-- A yearly return that shows as 0.0% is coloured as a loss.
 - Open, high and low prices: intraday stops and fills at the open. Needs a database change.
 
 ## Known limits

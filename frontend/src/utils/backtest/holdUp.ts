@@ -357,6 +357,22 @@ export function evaluateHoldUpChecklist(input: {
       detail: 'Needs more than about a year of test history.',
       rule: rollingRule,
     })
+  } else if (
+    // A strategy that is Holding cannot get ahead of it: within 0.1 points in every stretch.
+    rolling.strategy.length > 0 &&
+    rolling.strategy.every((own, i) => {
+      const other = rolling.hold[i]
+      return own !== null && other !== null && other !== undefined && Math.abs(own - other) < 0.001
+    })
+  ) {
+    items.push({
+      id: 'rolling_year',
+      label: 'Rolling 1-year stretches',
+      tab: 'falls',
+      status: 'mixed',
+      detail: `About the same as ${HOLDING_LABEL} in one-year stretches (median ${formatBacktestPct(rolling.summary.strategy.median, 1, true)} for both).`,
+      rule: `${rollingRule} Mixed too when both are about the same.`,
+    })
   } else {
     const ahead = rolling.ahead_share
     const status: CheckStatus = ahead >= 0.6 ? 'held_up' : ahead >= 0.4 ? 'mixed' : 'did_not'
@@ -387,9 +403,11 @@ export function summarizeStressGroup(group: StressGroup, base: CompactMetrics): 
     const highest = rows[rows.length - 1]
     const nextText = formatBacktestPct(highest.ann_return, 1, false)
     if (baseAnn !== null && highest.ann_return !== null) {
-      const verb =
-        highest.ann_return < baseAnn ? 'fell' : highest.ann_return > baseAnn ? 'rose' : 'stayed'
-      return `With ${highest.label.toLowerCase()} the yearly return ${verb} from ${baseText} to ${nextText}.`
+      const change =
+        baseText === nextText
+          ? `stayed at ${nextText}`
+          : `${highest.ann_return < baseAnn ? 'fell' : 'rose'} from ${baseText} to ${nextText}`
+      return `With ${highest.label.toLowerCase()} the yearly return ${change}.`
     }
     return `With ${highest.label.toLowerCase()} the yearly return was ${nextText}.`
   }
@@ -398,9 +416,11 @@ export function summarizeStressGroup(group: StressGroup, base: CompactMetrics): 
     const target = rows[rows.length - 1] ?? rows[0]
     const nextText = formatBacktestPct(target.ann_return, 1, false)
     if (baseAnn !== null && target.ann_return !== null) {
-      const verb =
-        target.ann_return < baseAnn ? 'fell' : target.ann_return > baseAnn ? 'rose' : 'stayed'
-      return `Entering ${target.label.toLowerCase()}, the yearly return ${verb} from ${baseText} to ${nextText}.`
+      const change =
+        baseText === nextText
+          ? `stayed at ${nextText}`
+          : `${target.ann_return < baseAnn ? 'fell' : 'rose'} from ${baseText} to ${nextText}`
+      return `Entering ${target.label.toLowerCase()}, the yearly return ${change}.`
     }
     return `Entering ${target.label.toLowerCase()}, the yearly return was ${nextText}.`
   }
@@ -440,6 +460,18 @@ const ASSET_COUNT_PARAM_RE = /\b(top|bottom|assets|positions|keep|picks|per side
  * - Other numeric parameters: ~0.4x to 2x of the current value inside [min, max], on clean
  *   multiples of `step` (e.g. 126 step 21 -> 42..252; 200 step 10 -> 80, 120, 160, 200, 240, 280...).
  */
+/** The values a sweep starts from: the first two parameters around where they are now. */
+export function defaultSweepGrid(
+  params: readonly CheckParam[],
+  selectedAssetCount?: number
+): Record<string, number[]> | null {
+  const [a, b] = params
+  if (!a) return null
+  const grid = { [a.name]: suggestSweepValues(a, b ? 8 : 9, selectedAssetCount) }
+  if (b) grid[b.name] = suggestSweepValues(b, 8, selectedAssetCount)
+  return Object.values(grid).every((values) => values.length > 0) ? grid : null
+}
+
 export function suggestSweepValues(
   param: CheckParam,
   targetCount = 9,

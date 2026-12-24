@@ -572,6 +572,7 @@ describe('compare, daily CSV, deposits, Holding label, language news & palette',
     const ownTpl = resolveTemplateForTickers(getTemplateById('own-weights')!, ['VTI', 'BND'])
     expect(ownTpl.script).toContain('is_asset("VTI")')
     expect(ownTpl.script).toContain('is_asset("BND")')
+    expect(ownTpl.blocks?.mix.weights).toEqual({ VTI: 60, BND: 40 })
 
     const paletteItems = buildStaticPaletteItems({
       activeView: 'backtest',

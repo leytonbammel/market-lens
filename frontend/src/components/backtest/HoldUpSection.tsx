@@ -10,6 +10,7 @@ import {
 import {
   canApplySweepParams,
   CHECK_STATUS_LABELS,
+  defaultSweepGrid,
   evaluateHoldUpChecklist,
   type CheckStatus,
 } from '../../utils/backtest/holdUp.ts'
@@ -72,11 +73,16 @@ export default function HoldUpSection({
 
   const stressAbortRef = useRef<AbortController | null>(null)
   const sweepAbortRef = useRef<AbortController | null>(null)
+  // Which check "Run all checks" is at. The number tells an earlier, cancelled round from this one.
+  const [allStep, setAllStep] = useState<'stress' | 'sweep' | null>(null)
+  const allRoundRef = useRef(0)
 
   // Clear in-flight and cached stress/sweep whenever a different run is displayed
   useEffect(() => {
     stressAbortRef.current?.abort()
     sweepAbortRef.current?.abort()
+    allRoundRef.current += 1
+    setAllStep(null)
     setStressState(null)
     setStressError(null)
     setStressLoading(false)
@@ -89,6 +95,7 @@ export default function HoldUpSection({
     return () => {
       stressAbortRef.current?.abort()
       sweepAbortRef.current?.abort()
+      allRoundRef.current += 1
     }
   }, [])
 
@@ -146,6 +153,37 @@ export default function HoldUpSection({
     [executedRequest, runId]
   )
 
+  const defaultGrid = useMemo(
+    () => defaultSweepGrid(result.params, result.tickers.length),
+    [result.params, result.tickers.length]
+  )
+  const missingStress = stress === null
+  const missingSweep = sweep === null && defaultGrid !== null
+
+  const handleRunAll = async () => {
+    const round = (allRoundRef.current += 1)
+    if (missingStress) {
+      setAllStep('stress')
+      await handleRunStress()
+      if (allRoundRef.current !== round) return
+    }
+    if (missingSweep && defaultGrid) {
+      setAllStep('sweep')
+      await handleRunSweep(defaultGrid)
+      if (allRoundRef.current !== round) return
+    }
+    setAllStep(null)
+  }
+
+  const handleCancelAll = () => {
+    allRoundRef.current += 1
+    stressAbortRef.current?.abort()
+    sweepAbortRef.current?.abort()
+    setStressLoading(false)
+    setSweepLoading(false)
+    setAllStep(null)
+  }
+
   const checklist = useMemo(
     () => evaluateHoldUpChecklist({ result, stress, sweep }),
     [result, stress, sweep]
@@ -165,6 +203,34 @@ export default function HoldUpSection({
         title="Does it hold up?"
         subtitle="Check how the strategy behaves under harder conditions, nearby settings, and random chance. No overall score — hover a row to see its threshold rule."
       >
+        {allStep !== null || missingStress || missingSweep ? (
+          <div className="bt-run-all">
+            {allStep !== null ? (
+              <button type="button" className="btn btn-sm" onClick={handleCancelAll}>
+                Cancel checks
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={stressLoading || sweepLoading}
+                onClick={() => void handleRunAll()}
+              >
+                Run all checks
+              </button>
+            )}
+            <span role="status">
+              {allStep === 'stress'
+                ? 'Testing changed assumptions…'
+                : allStep === 'sweep'
+                  ? 'Testing other parameter values…'
+                  : defaultGrid === null
+                    ? 'Runs the changed assumptions. This strategy has no parameters to vary.'
+                    : 'Runs the checks below that have not run yet. This can take a minute.'}
+            </span>
+          </div>
+        ) : null}
+
         <ul className="bt-checklist" aria-label="Robustness checklist">
           {checklist.map((item) => (
             <li key={item.id} className="bt-check-li">

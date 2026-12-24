@@ -37,6 +37,11 @@ function toneClass(val: number | null | undefined): string {
   return `is-num mono tone-${getSignedTone(val)}`
 }
 
+/** A return that is shown as 0.0% is neither a gain nor a loss. */
+function returnToneClass(val: number | null | undefined): string {
+  return toneClass(val != null && Math.abs(val) < 0.0005 ? 0 : val)
+}
+
 function monthHeatBg(value: number | null | undefined): string | undefined {
   if (value === null || value === undefined || !Number.isFinite(value)) return undefined
   const mag = Math.min(1, Math.abs(value) / 0.12)
@@ -372,7 +377,7 @@ export default function BacktestDetailTabs({
                         </td>
                         {holdSeries ? (
                           <td
-                            className={toneClass(row.holdYearly)}
+                            className={returnToneClass(row.holdYearly)}
                             title={
                               row.yearly?.partial
                                 ? `Equal-weight hold over ${row.yearly.start} to ${row.yearly.end} (partial year)`
@@ -523,7 +528,7 @@ export default function BacktestDetailTabs({
                         <td className="mono">{t.entry}</td>
                         <td className="mono">{t.exit ?? 'Still open'}</td>
                         <td className="is-num mono">{t.days}</td>
-                        <td className={toneClass(t.return)}>
+                        <td className={returnToneClass(t.return)}>
                           {formatBacktestPct(t.return, 1, true)}
                         </td>
                         <td className="is-num mono bt-excursion">
@@ -634,7 +639,7 @@ export default function BacktestDetailTabs({
                     }}
                   >
                     <td className="mono">{asset.ticker}</td>
-                    <td className={toneClass(asset.contribution)}>
+                    <td className={returnToneClass(asset.contribution)}>
                       {formatBacktestPct(asset.contribution, 1, true)}
                     </td>
                     <td className={toneClass(asset.pnl)}>

@@ -541,14 +541,19 @@ rebalance("daily")`,
     id: 'own-weights',
     name: 'Own weights',
     group: 'Baseline',
-    summary: 'Set a fixed percentage weight for each selected asset using is_asset().',
+    summary: 'Give each selected asset the share you choose, such as 60/40.',
     explain:
-      'Assigns explicit per-asset target weights (e.g. 60/40) and rebalances monthly back to those weights.',
+      'Holds each asset at its own share of the money and returns to those shares each month.',
     script: `# Custom target weight per asset via is_asset().
 w_1 = param("SPY weight (%)", 60, 0, 100, 5)
 w_2 = param("QQQ weight (%)", 40, 0, 100, 5)
 target(where(is_asset("SPY"), w_1 / 100, where(is_asset("QQQ"), w_2 / 100, 0)))
 rebalance("monthly")`,
+    blocks: makeBlocks({
+      style: 'mix',
+      mix: { method: 'own_weights', n: 60, volatility: 0.12, weights: { SPY: 60, QQQ: 40 } },
+      rebalance: 'monthly',
+    }),
   },
   {
     id: 'volume-breakout',
@@ -639,23 +644,17 @@ export function resolveTemplateForTickers(
                 ? 100 - Math.floor(100 / picks.length) * (picks.length - 1)
                 : Math.floor(100 / picks.length)
             )
-    const lines = ['# Custom target weight per asset via is_asset().']
-    const vars: Array<{ ticker: string; v: string }> = []
-    picks.forEach((ticker, idx) => {
-      const v = `w_${idx + 1}`
-      vars.push({ ticker, v })
-      lines.push(`${v} = param(${JSON.stringify(`${ticker} weight (%)`)}, ${defaults[idx]}, 0, 100, 5)`)
+    const blocks = makeBlocks({
+      style: 'mix',
+      mix: {
+        method: 'own_weights',
+        n: 60,
+        volatility: 0.12,
+        weights: Object.fromEntries(picks.map((ticker, i) => [ticker, defaults[i]])),
+      },
+      rebalance: 'monthly',
     })
-    let expr = '0'
-    for (let i = vars.length - 1; i >= 0; i -= 1) {
-      expr = `where(is_asset(${JSON.stringify(vars[i].ticker)}), ${vars[i].v} / 100, ${expr})`
-    }
-    lines.push(`target(${expr})`)
-    lines.push('rebalance("monthly")')
-    return {
-      ...template,
-      script: lines.join('\n'),
-    }
+    return { ...template, blocks, script: compileBlocks(blocks) }
   }
   return template
 }
