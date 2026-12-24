@@ -3005,3 +3005,26 @@
 .bt-rules-table tbody tr:last-child td {
   border-bottom: none;
 }
+
+/* ── How trades ended ────────────────────────────────────────────────────── */
+
+.bt-exits-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.bt-exits-table thead th {
+  padding: 7px 8px;
+}
+
+.bt-exits-table tbody th {
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.bt-exits-table tbody tr:last-child th,
+.bt-exits-table tbody tr:last-child td {
+  border-bottom: none;
+}

@@ -314,6 +314,18 @@ export interface RuleActivity {
   parts: RulePartActivity[]
 }
 
+export interface ExitSummaryRow {
+  reason: string
+  count: number
+  win_rate: number | null
+  avg_return: number | null
+  avg_days: number | null
+  pnl: number | null
+  after_count: number
+  after: number | null
+  usual: number | null
+}
+
 export interface BacktestSuccessResponse {
   reason: null
   start: string
@@ -334,6 +346,7 @@ export interface BacktestSuccessResponse {
   metrics: BacktestMetrics
   trade_summary: TradeSummary
   trades: TradeRow[]
+  exits?: ExitSummaryRow[]
   assets: AssetContribution[]
   comparisons: ComparisonSeries[]
   split: SplitResult | null

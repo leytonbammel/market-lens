@@ -21,6 +21,7 @@ import {
 import { triggerCsvDownload } from '../../utils/csv.ts'
 import Card from '../Card.tsx'
 import Plot from '../Plot.tsx'
+import ExitsPanel from './ExitsPanel.tsx'
 import PricePositionsChart from './PricePositionsChart.tsx'
 import RulesPanel from './RulesPanel.tsx'
 
@@ -417,6 +418,12 @@ export default function BacktestDetailTabs({
               </button>
             ) : null}
           </div>
+
+          <ExitsPanel
+            tradeSummary={result.trade_summary}
+            exits={result.exits}
+            baseCurrency={baseCurrency}
+          />
 
           {result.trades.length === 0 ? (
             <p className="bt-empty-inline">No trades were taken in this period.</p>

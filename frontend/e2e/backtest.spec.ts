@@ -1319,4 +1319,62 @@ test.describe('Backtest view', () => {
     )
     expect(overflow, '390px viewport must not scroll sideways with rules table').toBeLessThanOrEqual(1)
   })
+
+  test('shows closed trade figures and how trades ended in Trades tab only, with no overflow at 390px', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=SPY,GLD&view=backtest')
+
+    await page.getByRole('button', { name: 'Run backtest' }).first().click()
+    await expect(page.getByRole('heading', { name: 'Summary' })).toBeVisible()
+
+    const heading = page.getByRole('heading', { name: 'How trades ended' })
+    const summaryList = page.getByRole('list', { name: 'Closed trade figures' })
+
+    // Absent in Assets and Statistics tabs
+    await page.getByRole('tab', { name: /^Assets/ }).click()
+    await expect(heading).toHaveCount(0)
+    await expect(summaryList).toHaveCount(0)
+
+    await page.getByRole('tab', { name: 'Statistics' }).click()
+    await expect(heading).toHaveCount(0)
+    await expect(summaryList).toHaveCount(0)
+
+    // Visible in Trades tab
+    await page.getByRole('tab', { name: /^Trades/ }).click()
+    await expect(summaryList).toBeVisible()
+    await expect(summaryList).toContainText('Win rate')
+    await expect(summaryList).toContainText('62.5%')
+    await expect(summaryList).toContainText('Average gain')
+    await expect(summaryList).toContainText('+3.2%')
+    await expect(summaryList).toContainText('Average loss')
+    await expect(summaryList).toContainText('-1.5%')
+    await expect(summaryList).toContainText('Profit factor')
+    await expect(summaryList).toContainText('2.10')
+    await expect(summaryList).toContainText(
+      'Money made by gaining trades divided by money lost by losing ones'
+    )
+
+    await expect(heading).toBeVisible()
+    const exitsRegion = page.getByRole('region', { name: 'How trades ended' })
+    await expect(exitsRegion.getByRole('columnheader', { name: 'Exit' })).toBeVisible()
+    await expect(exitsRegion.getByRole('columnheader', { name: 'Next 20 days' })).toBeVisible()
+    await expect(exitsRegion.getByRole('columnheader', { name: 'Usual 20 days' })).toBeVisible()
+    await expect(exitsRegion.getByRole('rowheader', { name: 'Exit rule' })).toBeVisible()
+    await expect(exitsRegion.getByRole('rowheader', { name: 'Stop loss' })).toBeVisible()
+    await expect(exitsRegion.getByRole('cell', { name: '+1.4%' })).toBeVisible()
+    await expect(exitsRegion.getByRole('cell', { name: '+1.9%' })).toBeVisible()
+    await expect(
+      page.getByText(
+        'Next 20 days: what the price did on average after the exit, seen from the side of the trade. Above the usual figure, leaving early cost something; below it, leaving helped. It is an average of few cases that often overlap, so small differences mean little.'
+      )
+    ).toBeVisible()
+
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    )
+    expect(overflow, '390px viewport must not scroll sideways with exits table').toBeLessThanOrEqual(1)
+  })
 })
