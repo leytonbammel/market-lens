@@ -46,6 +46,10 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
 - Nothing. Take the next idea below.
 
 ## Ideas, by value
+- "Run all checks" in Does it hold up?: changed assumptions, the default sweep and the walk-forward
+  test from one button, with progress and Cancel.
+- "Own weights" template as blocks, without `is_asset()` in its description.
+- A yearly return that shows as 0.0% is coloured as a loss.
 - Open, high and low prices: intraday stops and fills at the open. Needs a database change.
 
 ## Known limits
