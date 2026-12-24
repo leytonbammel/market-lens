@@ -4,6 +4,7 @@ import {
   type FillTiming,
 } from '../../api/backtestApi.ts'
 import { canonicalTicker, TICKER_RE } from '../presets.ts'
+import { compileBlocks, sanitizeBlocks, type BlockStrategy } from './blocks.ts'
 
 export const BACKTEST_STORAGE_KEY = 'marketlens-backtest-v1'
 export const DEFAULT_BACKTEST_BENCHMARK = 'SPY'
@@ -17,7 +18,7 @@ export interface Strategy {
   name: string
   kind: StrategyKind
   script: string
-  blocks: unknown | null
+  blocks: BlockStrategy | null
   params: Record<string, number>
 }
 
@@ -85,14 +86,17 @@ export function sanitizeStrategy(raw: unknown, fallback: Strategy): Strategy {
     typeof rec.name === 'string' && rec.name.trim()
       ? rec.name.trim().slice(0, MAX_STRATEGY_NAME_LENGTH)
       : fallback.name
-  const kind: StrategyKind = rec.kind === 'blocks' ? 'blocks' : 'script'
+  const rawKind: StrategyKind = rec.kind === 'blocks' ? 'blocks' : 'script'
+  const blocks = rec.blocks !== undefined ? sanitizeBlocks(rec.blocks) : null
+  const kind: StrategyKind = rawKind === 'blocks' && blocks !== null ? 'blocks' : 'script'
   const script =
-    typeof rec.script === 'string'
-      ? rec.script.slice(0, MAX_SCRIPT_LENGTH)
-      : fallback.script
-  const blocks = rec.blocks !== undefined ? rec.blocks : null
+    kind === 'blocks' && blocks !== null
+      ? compileBlocks(blocks)
+      : typeof rec.script === 'string'
+        ? rec.script.slice(0, MAX_SCRIPT_LENGTH)
+        : fallback.script
   const params = sanitizeParams(rec.params)
-  return { id, name, kind, script, blocks, params }
+  return { id, name, kind, script, blocks: kind === 'blocks' ? blocks : null, params }
 }
 
 export function parsePersistedBacktestState(

@@ -223,7 +223,7 @@ export default function BacktestDetailTabs({
               type="button"
               role="tab"
               aria-selected={effectiveTab === tab.id}
-              className="segmented-btn"
+              className={effectiveTab === tab.id ? 'segmented-btn is-active' : 'segmented-btn'}
               onClick={() => setActiveTab(tab.id)}
             >
               {tab.label}

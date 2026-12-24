@@ -509,10 +509,12 @@ export const BACKTEST_REFERENCE: readonly FunctionRefItem[] = [
   {
     name: 'rebalance',
     group: 'Statements',
-    signature: 'rebalance("signal" | "daily" | "weekly" | "monthly" | "quarterly" | "yearly")',
-    summary: 'Schedule for bringing drifting position weights back to target.',
-    example: 'rebalance("monthly")',
-    insertText: 'rebalance("monthly")',
+    signature:
+      'rebalance("signal" | "daily" | "weekly" | "monthly" | "quarterly" | "yearly"[, drift])',
+    summary:
+      'Schedule for bringing drifting position weights back to target. Optional drift (e.g. 0.05) acts only when a weight is off by at least that many percentage points.',
+    example: 'rebalance("monthly", 0.05)',
+    insertText: 'rebalance("monthly", 0.05)',
   },
   {
     name: 'stop_loss',

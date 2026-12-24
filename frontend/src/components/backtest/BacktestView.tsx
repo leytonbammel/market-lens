@@ -4,6 +4,7 @@ import { useScriptCheck, type BacktestRequest } from '../../api/backtestApi.ts'
 import { useBacktestRunStore } from '../../store/useBacktestRunStore.ts'
 import { useBacktestStore } from '../../store/useBacktestStore.ts'
 import { useMarketStore, useResolvedDateRange } from '../../store/useMarketStore.ts'
+import { validateBlocks } from '../../utils/backtest/blocks.ts'
 import {
   buildLoadedDataFingerprint,
   getLoadingTickers,
@@ -40,7 +41,12 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
   const settings = useBacktestStore((s) => s.settings)
   const benchmark = useBacktestStore((s) => s.benchmark)
   const needs = useBacktestStore((s) => s.needs)
+  const detachedBlocksUndo = useBacktestStore((s) => s.detachedBlocksUndo)
   const setScript = useBacktestStore((s) => s.setScript)
+  const setBlocks = useBacktestStore((s) => s.setBlocks)
+  const convertBlocksToScript = useBacktestStore((s) => s.convertBlocksToScript)
+  const restoreBlocksFromUndo = useBacktestStore((s) => s.restoreBlocksFromUndo)
+  const switchToNewBlocks = useBacktestStore((s) => s.switchToNewBlocks)
   const setStrategyName = useBacktestStore((s) => s.setStrategyName)
   const setParam = useBacktestStore((s) => s.setParam)
   const resetParams = useBacktestStore((s) => s.resetParams)
@@ -130,13 +136,18 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
 
   const hasScriptError = Boolean(isCurrentScriptChecked && checkResult && !checkResult.ok)
   const isScriptEmpty = strategy.script.trim().length === 0
+  const blockIssues = useMemo(
+    () => (strategy.kind === 'blocks' && strategy.blocks ? validateBlocks(strategy.blocks) : []),
+    [strategy.kind, strategy.blocks]
+  )
 
   const hardDisabledReason = useMemo(() => {
     if (selectedTickers.length === 0) return 'Select at least one asset above to run a backtest.'
+    if (blockIssues.length > 0) return blockIssues[0].message
     if (isScriptEmpty) return 'Write a strategy script or pick a template.'
     if (hasScriptError) return 'Fix the script error before running.'
     return null
-  }, [selectedTickers.length, isScriptEmpty, hasScriptError])
+  }, [selectedTickers.length, blockIssues, isScriptEmpty, hasScriptError])
 
   const waitingReason = useMemo(() => {
     if (hardDisabledReason) return hardDisabledReason
@@ -288,11 +299,18 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
         <StrategyEditor
           strategyId={strategy.id}
           strategyName={strategy.name}
+          strategyKind={strategy.kind}
           script={strategy.script}
+          blocks={strategy.blocks}
+          hasDetachedBlocksUndo={detachedBlocksUndo !== null}
           checkResult={checkResult}
           isChecking={checkQuery.isFetching || checkQuery.isPendingDebounce}
           onChangeName={setStrategyName}
           onChangeScript={setScript}
+          onChangeBlocks={setBlocks}
+          onConvertToScript={convertBlocksToScript}
+          onRestoreBlocks={restoreBlocksFromUndo}
+          onSwitchToNewBlocks={switchToNewBlocks}
           onApplyTemplate={applyTemplate}
           onRunShortcut={() => {
             if (!busy && hardDisabledReason === null) {
@@ -361,7 +379,10 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
                 disabled={busy || selectedTickers.length === 0}
                 onClick={() => handleQuickTemplateRun(tpl)}
               >
-                <span className="bt-starter-group">{tpl.group}</span>
+                <span className="bt-starter-group">
+                  {tpl.group}
+                  {tpl.blocks ? <span className="bt-blocks-badge">Blocks</span> : null}
+                </span>
                 <span className="bt-starter-name">{tpl.name}</span>
                 <span className="bt-starter-summary">{tpl.summary}</span>
                 <span className="bt-starter-cta">Load &amp; run →</span>

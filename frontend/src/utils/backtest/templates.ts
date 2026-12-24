@@ -1,4 +1,6 @@
 import type { BacktestSettings } from '../../api/backtestApi.ts'
+import type { BlockStrategy } from './blocks.ts'
+import { createDefaultBlockStrategy } from './blocksMeta.ts'
 
 export type TemplateGroup =
   | 'Baseline'
@@ -16,7 +18,12 @@ export interface BacktestTemplate {
   summary: string
   explain: string
   script: string
+  blocks?: BlockStrategy
   settings?: Partial<BacktestSettings>
+}
+
+function makeBlocks(patch: Partial<BlockStrategy>): BlockStrategy {
+  return { ...createDefaultBlockStrategy(), ...patch }
 }
 
 export const BACKTEST_TEMPLATES: readonly BacktestTemplate[] = [
@@ -32,6 +39,11 @@ export const BACKTEST_TEMPLATES: readonly BacktestTemplate[] = [
 weight = param("Total exposure", 1.0, 0.2, 1.0, 0.1)
 target(normalize(where(known(close), 1, 0)) * weight)
 rebalance("monthly")`,
+    blocks: makeBlocks({
+      style: 'mix',
+      mix: { method: 'equal', n: 60, volatility: 0.12 },
+      rebalance: 'monthly',
+    }),
   },
   {
     id: 'trend-sma',
@@ -47,6 +59,26 @@ avg = sma(close, n)
 enter(close > avg)
 allocate("slots")
 plot(avg, "Moving average")`,
+    blocks: makeBlocks({
+      style: 'rules',
+      enter: {
+        id: 'tpl-trend-enter',
+        type: 'group',
+        join: 'all',
+        items: [
+          {
+            id: 'tpl-trend-c1',
+            type: 'condition',
+            left: { kind: 'price' },
+            op: '>',
+            right: { kind: 'sma', n: 200 },
+          },
+        ],
+      },
+      exit: null,
+      size: { method: 'slots', n: 60 },
+      rebalance: 'signal',
+    }),
   },
   {
     id: 'ma-cross',
@@ -65,6 +97,39 @@ exit(crosses_below(fast, slow))
 allocate("slots")
 plot(fast, "Fast average")
 plot(slow, "Slow average")`,
+    blocks: makeBlocks({
+      style: 'rules',
+      enter: {
+        id: 'tpl-mac-enter',
+        type: 'group',
+        join: 'all',
+        items: [
+          {
+            id: 'tpl-mac-e1',
+            type: 'condition',
+            left: { kind: 'sma', n: 50 },
+            op: 'crosses_above',
+            right: { kind: 'sma', n: 200 },
+          },
+        ],
+      },
+      exit: {
+        id: 'tpl-mac-exit',
+        type: 'group',
+        join: 'all',
+        items: [
+          {
+            id: 'tpl-mac-x1',
+            type: 'condition',
+            left: { kind: 'sma', n: 50 },
+            op: 'crosses_below',
+            right: { kind: 'sma', n: 200 },
+          },
+        ],
+      },
+      size: { method: 'slots', n: 60 },
+      rebalance: 'signal',
+    }),
   },
   {
     id: 'rsi-pullback',
@@ -82,6 +147,46 @@ r = rsi(close, rsi_n)
 enter((close > sma(close, trend_n)) and (r < entry_rsi))
 exit(r > exit_rsi)
 allocate("held")`,
+    blocks: makeBlocks({
+      style: 'rules',
+      enter: {
+        id: 'tpl-rsi-enter',
+        type: 'group',
+        join: 'all',
+        items: [
+          {
+            id: 'tpl-rsi-e1',
+            type: 'condition',
+            left: { kind: 'price' },
+            op: '>',
+            right: { kind: 'sma', n: 200 },
+          },
+          {
+            id: 'tpl-rsi-e2',
+            type: 'condition',
+            left: { kind: 'rsi', n: 14 },
+            op: '<',
+            right: { kind: 'number', value: 35 },
+          },
+        ],
+      },
+      exit: {
+        id: 'tpl-rsi-exit',
+        type: 'group',
+        join: 'all',
+        items: [
+          {
+            id: 'tpl-rsi-x1',
+            type: 'condition',
+            left: { kind: 'rsi', n: 14 },
+            op: '>',
+            right: { kind: 'number', value: 65 },
+          },
+        ],
+      },
+      size: { method: 'held', n: 60 },
+      rebalance: 'signal',
+    }),
   },
   {
     id: 'breakout',
@@ -100,6 +205,39 @@ exit(close < low_band)
 allocate("slots")
 plot(high_band, "Breakout high")
 plot(low_band, "Exit low")`,
+    blocks: makeBlocks({
+      style: 'rules',
+      enter: {
+        id: 'tpl-brk-enter',
+        type: 'group',
+        join: 'all',
+        items: [
+          {
+            id: 'tpl-brk-e1',
+            type: 'condition',
+            left: { kind: 'price' },
+            op: '>',
+            right: { kind: 'highest', n: 55 },
+          },
+        ],
+      },
+      exit: {
+        id: 'tpl-brk-exit',
+        type: 'group',
+        join: 'all',
+        items: [
+          {
+            id: 'tpl-brk-x1',
+            type: 'condition',
+            left: { kind: 'price' },
+            op: '<',
+            right: { kind: 'lowest', n: 20 },
+          },
+        ],
+      },
+      size: { method: 'slots', n: 60 },
+      rebalance: 'signal',
+    }),
   },
   {
     id: 'momentum-rotation',
@@ -115,6 +253,16 @@ picks = param("Top assets", 2, 1, 10, 1)
 score = roc(close, lookback)
 target(normalize(where(top(score, picks), 1, 0)))
 rebalance("monthly")`,
+    blocks: makeBlocks({
+      style: 'rotation',
+      rotation: {
+        score: { kind: 'roc', n: 126 },
+        keep: 2,
+        order: 'highest',
+        onlyIf: null,
+      },
+      rebalance: 'monthly',
+    }),
   },
   {
     id: 'dual-momentum',
@@ -129,6 +277,29 @@ picks = param("Top assets", 2, 1, 10, 1)
 ret = roc(close, lookback)
 target(where(top(ret, picks) and (ret > 0), 1, 0) / picks)
 rebalance("monthly")`,
+    blocks: makeBlocks({
+      style: 'rotation',
+      rotation: {
+        score: { kind: 'roc', n: 126 },
+        keep: 2,
+        order: 'highest',
+        onlyIf: {
+          id: 'tpl-dm-filter',
+          type: 'group',
+          join: 'all',
+          items: [
+            {
+              id: 'tpl-dm-f1',
+              type: 'condition',
+              left: { kind: 'roc', n: 126 },
+              op: '>',
+              right: { kind: 'number', value: 0 },
+            },
+          ],
+        },
+      },
+      rebalance: 'monthly',
+    }),
   },
   {
     id: 'inv-vol',
@@ -143,6 +314,11 @@ v = volatility(close, vol_n)
 inv = where(v > 0, 1 / v, 0)
 target(normalize(inv))
 rebalance("monthly")`,
+    blocks: makeBlocks({
+      style: 'mix',
+      mix: { method: 'inverse_volatility', n: 60, volatility: 0.12 },
+      rebalance: 'monthly',
+    }),
   },
   {
     id: 'vol-target',
@@ -159,6 +335,11 @@ raw = where(v > 0, target_vol / v, 0)
 scaled = clip(raw, 0, 1)
 target(normalize(where(known(close), 1, 0)) * scaled)
 rebalance("monthly")`,
+    blocks: makeBlocks({
+      style: 'mix',
+      mix: { method: 'fixed_volatility', n: 40, volatility: 0.12 },
+      rebalance: 'monthly',
+    }),
   },
   {
     id: 'bollinger-reversion',
@@ -177,6 +358,39 @@ exit(close > mid)
 allocate("slots")
 plot(lower, "Lower band")
 plot(mid, "Middle average")`,
+    blocks: makeBlocks({
+      style: 'rules',
+      enter: {
+        id: 'tpl-bb-enter',
+        type: 'group',
+        join: 'all',
+        items: [
+          {
+            id: 'tpl-bb-e1',
+            type: 'condition',
+            left: { kind: 'price' },
+            op: '<',
+            right: { kind: 'bollinger_lower', n: 20, value: 2 },
+          },
+        ],
+      },
+      exit: {
+        id: 'tpl-bb-exit',
+        type: 'group',
+        join: 'all',
+        items: [
+          {
+            id: 'tpl-bb-x1',
+            type: 'condition',
+            left: { kind: 'price' },
+            op: '>',
+            right: { kind: 'sma', n: 20 },
+          },
+        ],
+      },
+      size: { method: 'slots', n: 60 },
+      rebalance: 'signal',
+    }),
   },
   {
     id: 'drawdown-dip',
@@ -194,6 +408,40 @@ enter(dd <= -dip)
 exit(dd >= -recover)
 stop_loss(0.15)
 allocate("slots")`,
+    blocks: makeBlocks({
+      style: 'rules',
+      enter: {
+        id: 'tpl-dd-enter',
+        type: 'group',
+        join: 'all',
+        items: [
+          {
+            id: 'tpl-dd-e1',
+            type: 'condition',
+            left: { kind: 'drawdown', n: 63 },
+            op: '<=',
+            right: { kind: 'number', value: -0.08 },
+          },
+        ],
+      },
+      exit: {
+        id: 'tpl-dd-exit',
+        type: 'group',
+        join: 'all',
+        items: [
+          {
+            id: 'tpl-dd-x1',
+            type: 'condition',
+            left: { kind: 'drawdown', n: 63 },
+            op: '>=',
+            right: { kind: 'number', value: -0.02 },
+          },
+        ],
+      },
+      size: { method: 'slots', n: 60 },
+      rebalance: 'signal',
+      stops: { loss: 0.15, trail: 0, gain: 0, days: 0 },
+    }),
   },
   {
     id: 'yield-curve',
@@ -208,6 +456,26 @@ spread = series("FRED:T10Y2Y")
 enter(spread > floor)
 allocate("slots")
 plot(spread, "10Y-2Y spread")`,
+    blocks: makeBlocks({
+      style: 'rules',
+      enter: {
+        id: 'tpl-yc-enter',
+        type: 'group',
+        join: 'all',
+        items: [
+          {
+            id: 'tpl-yc-e1',
+            type: 'condition',
+            left: { kind: 'price', ticker: 'FRED:T10Y2Y' },
+            op: '>',
+            right: { kind: 'number', value: 0 },
+          },
+        ],
+      },
+      exit: null,
+      size: { method: 'slots', n: 60 },
+      rebalance: 'signal',
+    }),
   },
   {
     id: 'long-short-momentum',

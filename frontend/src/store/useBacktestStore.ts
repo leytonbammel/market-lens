@@ -5,6 +5,13 @@ import {
   type BacktestSettings,
 } from '../api/backtestApi.ts'
 import {
+  applyBlockParamValue,
+  compileBlocks,
+  compileBlocksWithMap,
+  type BlockStrategy,
+} from '../utils/backtest/blocks.ts'
+import { createDefaultBlockStrategy } from '../utils/backtest/blocksMeta.ts'
+import {
   BACKTEST_STORAGE_KEY,
   DEFAULT_BACKTEST_BENCHMARK,
   MAX_SCRIPT_LENGTH,
@@ -17,6 +24,7 @@ import {
 } from '../utils/backtest/storage.ts'
 import {
   getDefaultTemplate,
+  getTemplateById,
   type BacktestTemplate,
 } from '../utils/backtest/templates.ts'
 
@@ -30,8 +38,13 @@ export interface BacktestState {
   settings: BacktestSettings
   benchmark: string | null
   needs: BacktestNeeds
+  detachedBlocksUndo: BlockStrategy | null
   setStrategy: (strategy: Strategy) => void
   setScript: (script: string) => void
+  setBlocks: (blocks: BlockStrategy) => void
+  convertBlocksToScript: () => void
+  restoreBlocksFromUndo: () => void
+  switchToNewBlocks: () => void
   setStrategyName: (name: string) => void
   setParam: (name: string, value: number) => void
   resetParams: () => void
@@ -42,14 +55,19 @@ export interface BacktestState {
   setNeeds: (needs: BacktestNeeds) => void
 }
 
+function cloneBlocks(blocks: BlockStrategy): BlockStrategy {
+  return JSON.parse(JSON.stringify(blocks)) as BlockStrategy
+}
+
 function createInitialStrategy(): Strategy {
   const tpl = getDefaultTemplate()
+  const blocks = tpl.blocks ? cloneBlocks(tpl.blocks) : createDefaultBlockStrategy()
   return {
     id: tpl.id,
     name: tpl.name,
-    kind: 'script',
-    script: tpl.script,
-    blocks: null,
+    kind: 'blocks',
+    script: compileBlocks(blocks),
+    blocks,
     params: {},
   }
 }
@@ -63,17 +81,79 @@ export const useBacktestStore = create<BacktestState>()(
       settings: { ...DEFAULT_BACKTEST_SETTINGS },
       benchmark: DEFAULT_BACKTEST_BENCHMARK,
       needs: EMPTY_NEEDS,
+      detachedBlocksUndo: null,
 
-      setStrategy: (strategy) => set({ strategy }),
+      setStrategy: (strategy) => set({ strategy, detachedBlocksUndo: null }),
 
       setScript: (script) =>
         set((state) => ({
           strategy: {
             ...state.strategy,
             kind: 'script',
+            blocks: null,
             script: script.slice(0, MAX_SCRIPT_LENGTH),
           },
         })),
+
+      setBlocks: (blocks) =>
+        set((state) => ({
+          strategy: {
+            ...state.strategy,
+            kind: 'blocks',
+            blocks,
+            script: compileBlocks(blocks),
+            params: {},
+          },
+          detachedBlocksUndo: null,
+        })),
+
+      convertBlocksToScript: () =>
+        set((state) => {
+          if (state.strategy.kind !== 'blocks' || !state.strategy.blocks) return state
+          const snapshot = cloneBlocks(state.strategy.blocks)
+          return {
+            detachedBlocksUndo: snapshot,
+            strategy: {
+              ...state.strategy,
+              kind: 'script',
+              blocks: null,
+              script: compileBlocks(snapshot),
+              params: {},
+            },
+          }
+        }),
+
+      restoreBlocksFromUndo: () =>
+        set((state) => {
+          if (!state.detachedBlocksUndo) return state
+          const restored = cloneBlocks(state.detachedBlocksUndo)
+          return {
+            detachedBlocksUndo: null,
+            strategy: {
+              ...state.strategy,
+              kind: 'blocks',
+              blocks: restored,
+              script: compileBlocks(restored),
+              params: {},
+            },
+          }
+        }),
+
+      switchToNewBlocks: () =>
+        set((state) => {
+          const fresh = createDefaultBlockStrategy()
+          return {
+            detachedBlocksUndo: null,
+            strategy: {
+              ...state.strategy,
+              id: 'custom-blocks',
+              kind: 'blocks',
+              blocks: fresh,
+              script: compileBlocks(fresh),
+              params: {},
+            },
+          }
+        }),
 
       setStrategyName: (name) =>
         set((state) => ({
@@ -86,6 +166,24 @@ export const useBacktestStore = create<BacktestState>()(
       setParam: (name, value) =>
         set((state) => {
           if (!Number.isFinite(value)) return state
+          if (state.strategy.kind === 'blocks' && state.strategy.blocks) {
+            const compiled = compileBlocksWithMap(state.strategy.blocks)
+            const target = compiled.paramMap[name]
+            if (target) {
+              const nextBlocks = applyBlockParamValue(state.strategy.blocks, target, value)
+              return {
+                strategy: {
+                  ...state.strategy,
+                  blocks: nextBlocks,
+                  script: compileBlocks(nextBlocks),
+                  params: {
+                    ...state.strategy.params,
+                    [name]: value,
+                  },
+                },
+              }
+            }
+          }
           return {
             strategy: {
               ...state.strategy,
@@ -98,27 +196,48 @@ export const useBacktestStore = create<BacktestState>()(
         }),
 
       resetParams: () =>
-        set((state) => ({
-          strategy: {
-            ...state.strategy,
-            params: {},
-          },
-        })),
+        set((state) => {
+          if (state.strategy.kind === 'blocks') {
+            const tpl = getTemplateById(state.strategy.id)
+            if (tpl?.blocks) {
+              const restored = cloneBlocks(tpl.blocks)
+              return {
+                strategy: {
+                  ...state.strategy,
+                  blocks: restored,
+                  script: compileBlocks(restored),
+                  params: {},
+                },
+              }
+            }
+          }
+          return {
+            strategy: {
+              ...state.strategy,
+              params: {},
+            },
+          }
+        }),
 
       applyTemplate: (template) =>
-        set((state) => ({
-          strategy: {
-            id: template.id,
-            name: template.name,
-            kind: 'script',
-            script: template.script,
-            blocks: null,
-            params: {},
-          },
-          settings: template.settings
-            ? sanitizeBacktestSettings({ ...state.settings, ...template.settings })
-            : state.settings,
-        })),
+        set((state) => {
+          const useBlocks = Boolean(template.blocks)
+          const blocks = template.blocks ? cloneBlocks(template.blocks) : null
+          return {
+            detachedBlocksUndo: null,
+            strategy: {
+              id: template.id,
+              name: template.name,
+              kind: useBlocks ? 'blocks' : 'script',
+              script: blocks ? compileBlocks(blocks) : template.script,
+              blocks,
+              params: {},
+            },
+            settings: template.settings
+              ? sanitizeBacktestSettings({ ...state.settings, ...template.settings })
+              : state.settings,
+          }
+        }),
 
       updateSettings: (patch) =>
         set((state) => ({
@@ -161,6 +280,7 @@ export const useBacktestStore = create<BacktestState>()(
           settings: clean.settings,
           benchmark: clean.benchmark,
           needs: EMPTY_NEEDS,
+          detachedBlocksUndo: null,
         }
       },
     }

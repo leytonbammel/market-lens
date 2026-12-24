@@ -1,25 +1,35 @@
-import React, { useId, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { CheckResponse } from '../../api/backtestApi.ts'
+import type { BlockStrategy } from '../../utils/backtest/blocks.ts'
 import {
   BACKTEST_REFERENCE,
   filterReferenceItems,
   type FunctionRefItem,
 } from '../../utils/backtest/reference.ts'
+import type { StrategyKind } from '../../utils/backtest/storage.ts'
 import {
   BACKTEST_TEMPLATES,
   getTemplateById,
   type BacktestTemplate,
   type TemplateGroup,
 } from '../../utils/backtest/templates.ts'
+import BlocksBuilder from './builder/BlocksBuilder.tsx'
 
 export interface StrategyEditorProps {
   strategyId: string
   strategyName: string
+  strategyKind: StrategyKind
   script: string
+  blocks: BlockStrategy | null
+  hasDetachedBlocksUndo: boolean
   checkResult: CheckResponse | undefined
   isChecking: boolean
   onChangeName: (name: string) => void
   onChangeScript: (script: string) => void
+  onChangeBlocks: (blocks: BlockStrategy) => void
+  onConvertToScript: () => void
+  onRestoreBlocks: () => void
+  onSwitchToNewBlocks: () => void
   onApplyTemplate: (template: BacktestTemplate) => void
   onRunShortcut: () => void
 }
@@ -49,11 +59,18 @@ function getLineStartOffset(text: string, lineNumber: number): number {
 export default function StrategyEditor({
   strategyId,
   strategyName,
+  strategyKind,
   script,
+  blocks,
+  hasDetachedBlocksUndo,
   checkResult,
   isChecking,
   onChangeName,
   onChangeScript,
+  onChangeBlocks,
+  onConvertToScript,
+  onRestoreBlocks,
+  onSwitchToNewBlocks,
   onApplyTemplate,
   onRunShortcut,
 }: StrategyEditorProps) {
@@ -66,8 +83,13 @@ export default function StrategyEditor({
   const gutterRef = useRef<HTMLDivElement>(null)
   const escapeNextTabRef = useRef(false)
 
+  const [viewMode, setViewMode] = useState<'blocks' | 'script'>(strategyKind)
   const [refOpen, setRefOpen] = useState(false)
   const [refQuery, setRefQuery] = useState('')
+
+  useEffect(() => {
+    setViewMode(strategyKind)
+  }, [strategyKind, strategyId])
 
   const activeTemplate = useMemo(() => getTemplateById(strategyId) ?? null, [strategyId])
 
@@ -127,12 +149,10 @@ export default function StrategyEditor({
       onRunShortcut()
       return
     }
-
     if (event.key === 'Escape') {
       escapeNextTabRef.current = true
       return
     }
-
     if (event.key === 'Tab') {
       if (event.shiftKey || escapeNextTabRef.current) {
         escapeNextTabRef.current = false
@@ -150,7 +170,6 @@ export default function StrategyEditor({
       })
       return
     }
-
     escapeNextTabRef.current = false
   }
 
@@ -163,8 +182,54 @@ export default function StrategyEditor({
     insertAtCursor(item.insertText)
   }
 
+  const handleSelectMode = (mode: 'blocks' | 'script') => {
+    if (mode === 'blocks' && strategyKind === 'script') {
+      if (hasDetachedBlocksUndo) {
+        onRestoreBlocks()
+      } else {
+        onSwitchToNewBlocks()
+      }
+      setViewMode('blocks')
+      return
+    }
+    setViewMode(mode)
+  }
+
   return (
     <div className="bt-editor">
+      <div className="bt-editor-mode-row">
+        <div className="segmented" role="tablist" aria-label="Strategy editor mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'blocks'}
+            className={viewMode === 'blocks' ? 'segmented-btn is-active' : 'segmented-btn'}
+            onClick={() => handleSelectMode('blocks')}
+          >
+            Blocks
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'script'}
+            className={viewMode === 'script' ? 'segmented-btn is-active' : 'segmented-btn'}
+            onClick={() => handleSelectMode('script')}
+          >
+            Script
+          </button>
+        </div>
+
+        <span className="bt-check-badge" aria-live="polite">
+          {isChecking
+            ? 'Checking…'
+            : errorInfo
+              ? 'Script has an error'
+              : checkResult?.ok
+                ? `Valid (${checkResult.style === 'target' ? 'target weights' : 'entry/exit rules'})`
+                : ''}
+        </span>
+      </div>
+
       <div className="bt-editor-top">
         <div className="bt-field">
           <label htmlFor={templateSelectId} className="bt-label">
@@ -181,7 +246,7 @@ export default function StrategyEditor({
               <optgroup key={group} label={group}>
                 {items.map((tpl) => (
                   <option key={tpl.id} value={tpl.id}>
-                    {tpl.name}
+                    {tpl.blocks ? `${tpl.name} (Blocks)` : tpl.name}
                   </option>
                 ))}
               </optgroup>
@@ -207,137 +272,183 @@ export default function StrategyEditor({
 
       {activeTemplate ? (
         <p className="bt-template-desc">
+          {activeTemplate.blocks ? <span className="bt-blocks-badge">Blocks</span> : null}
           <strong>{activeTemplate.summary}</strong> {activeTemplate.explain}
         </p>
       ) : null}
 
-      <div className="bt-code-field">
-        <div className="bt-code-label-row">
-          <label htmlFor={scriptInputId} className="bt-label">
-            Strategy script
-          </label>
-          <span className="bt-check-badge" aria-live="polite">
-            {isChecking
-              ? 'Checking…'
-              : errorInfo
-                ? 'Script has an error'
-                : checkResult?.ok
-                  ? `Valid (${checkResult.style === 'target' ? 'target weights' : 'entry/exit rules'})`
-                  : ''}
-          </span>
-        </div>
-
-        <div className={errorInfo ? 'bt-code-box is-error' : 'bt-code-box'}>
-          <div ref={gutterRef} className="bt-gutter mono" aria-hidden="true">
-            {Array.from({ length: lineCount }, (_, idx) => {
-              const num = idx + 1
-              const isErr = errorLine === num
-              return (
-                <div
-                  key={num}
-                  className={isErr ? 'bt-gutter-line is-error-line' : 'bt-gutter-line'}
-                >
-                  {num}
-                </div>
-              )
-            })}
+      {viewMode === 'blocks' && strategyKind === 'blocks' && blocks ? (
+        <BlocksBuilder strategy={blocks} onChange={onChangeBlocks} />
+      ) : viewMode === 'script' && strategyKind === 'blocks' && blocks ? (
+        <div className="bt-detach-view">
+          <div className="bt-detach-banner">
+            <div className="bt-detach-copy">
+              <strong>Generated from Blocks</strong>
+              <span>
+                You can inspect the compiled script below. Converting to a script lets you edit
+                every line freely, but it will no longer follow the visual blocks.
+              </span>
+            </div>
+            <div className="bt-detach-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={onConvertToScript}
+              >
+                Edit as script
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setViewMode('blocks')}
+              >
+                Back to blocks
+              </button>
+            </div>
           </div>
-          <textarea
-            ref={textareaRef}
-            id={scriptInputId}
-            className="bt-textarea mono"
-            value={script}
-            onChange={(e) => onChangeScript(e.target.value)}
-            onKeyDown={handleKeyDown}
-            onScroll={syncGutterScroll}
-            spellCheck={false}
-            autoCapitalize="off"
-            autoCorrect="off"
-            rows={Math.min(18, Math.max(8, lineCount))}
-            aria-invalid={Boolean(errorInfo)}
-            aria-describedby={`${scriptInputId}-hint${errorInfo ? ` ${scriptInputId}-err` : ''}`}
-          />
+          <pre className="bt-script-preview mono">
+            <code>{script}</code>
+          </pre>
         </div>
-
-        <p id={`${scriptInputId}-hint`} className="bt-editor-hint">
-          Tab inserts 4 spaces · Press <kbd className="kbd-key">Esc</kbd> then{' '}
-          <kbd className="kbd-key">Tab</kbd> to leave editor ·{' '}
-          <kbd className="kbd-key">Ctrl/⌘</kbd>+<kbd className="kbd-key">Enter</kbd> to run
-        </p>
-
-        {errorInfo ? (
-          <div id={`${scriptInputId}-err`} className="bt-script-error" role="alert">
-            <span className="status-dot status-dot--critical" aria-hidden="true" />
-            <span className="bt-script-error-text">
-              {errorLine !== null ? `Line ${errorLine}: ` : ''}
-              {errorInfo.message}
-            </span>
-            {errorLine !== null ? (
+      ) : (
+        <>
+          {hasDetachedBlocksUndo ? (
+            <div className="bt-detach-banner">
+              <div className="bt-detach-copy">
+                <span>
+                  This strategy was converted from Blocks and no longer follows them.
+                </span>
+              </div>
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => jumpToLine(errorLine)}
+                onClick={onRestoreBlocks}
               >
-                Jump to line {errorLine}
+                Undo: return to blocks
               </button>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
+            </div>
+          ) : null}
 
-      <div className="bt-ref-box">
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm bt-ref-toggle"
-          aria-expanded={refOpen}
-          onClick={() => setRefOpen((prev) => !prev)}
-        >
-          <span>Function reference ({BACKTEST_REFERENCE.length})</span>
-          <span aria-hidden="true">{refOpen ? '▴' : '▾'}</span>
-        </button>
-
-        {refOpen ? (
-          <div className="bt-ref-panel">
-            <div className="bt-ref-search-row">
-              <label htmlFor={refSearchId} className="sr-only">
-                Search backtest functions
+          <div className="bt-code-field">
+            <div className="bt-code-label-row">
+              <label htmlFor={scriptInputId} className="bt-label">
+                Strategy script
               </label>
-              <input
-                id={refSearchId}
-                type="search"
-                className="bt-input"
-                placeholder="Search functions (e.g. sma, rsi, top, stop_loss)…"
-                value={refQuery}
-                onChange={(e) => setRefQuery(e.target.value)}
+            </div>
+
+            <div className={errorInfo ? 'bt-code-box is-error' : 'bt-code-box'}>
+              <div ref={gutterRef} className="bt-gutter mono" aria-hidden="true">
+                {Array.from({ length: lineCount }, (_, idx) => {
+                  const num = idx + 1
+                  const isErr = errorLine === num
+                  return (
+                    <div
+                      key={num}
+                      className={isErr ? 'bt-gutter-line is-error-line' : 'bt-gutter-line'}
+                    >
+                      {num}
+                    </div>
+                  )
+                })}
+              </div>
+              <textarea
+                ref={textareaRef}
+                id={scriptInputId}
+                className="bt-textarea mono"
+                value={script}
+                onChange={(e) => onChangeScript(e.target.value)}
+                onKeyDown={handleKeyDown}
+                onScroll={syncGutterScroll}
+                spellCheck={false}
+                autoCapitalize="off"
+                autoCorrect="off"
+                rows={Math.min(18, Math.max(8, lineCount))}
+                aria-invalid={Boolean(errorInfo)}
+                aria-describedby={`${scriptInputId}-hint${errorInfo ? ` ${scriptInputId}-err` : ''}`}
               />
             </div>
 
-            {filteredRef.length === 0 ? (
-              <p className="bt-ref-empty">No matching functions.</p>
-            ) : (
-              <ul className="bt-ref-list">
-                {filteredRef.map((item) => (
-                  <li key={item.name} className="bt-ref-li">
-                    <button
-                      type="button"
-                      className="bt-ref-item"
-                      onClick={() => handleInsertRef(item)}
-                      title={`Insert ${item.insertText}`}
-                    >
-                      <div className="bt-ref-item-head">
-                        <code className="mono bt-ref-sig">{item.signature}</code>
-                        <span className="bt-ref-group">{item.group}</span>
-                      </div>
-                      <div className="bt-ref-summary">{item.summary}</div>
-                      <div className="bt-ref-example mono">e.g. {item.example}</div>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <p id={`${scriptInputId}-hint`} className="bt-editor-hint">
+              Tab inserts 4 spaces · Press <kbd className="kbd-key">Esc</kbd> then{' '}
+              <kbd className="kbd-key">Tab</kbd> to leave editor ·{' '}
+              <kbd className="kbd-key">Ctrl/⌘</kbd>+<kbd className="kbd-key">Enter</kbd> to run
+            </p>
+
+            {errorInfo ? (
+              <div id={`${scriptInputId}-err`} className="bt-script-error" role="alert">
+                <span className="status-dot status-dot--critical" aria-hidden="true" />
+                <span className="bt-script-error-text">
+                  {errorLine !== null ? `Line ${errorLine}: ` : ''}
+                  {errorInfo.message}
+                </span>
+                {errorLine !== null ? (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => jumpToLine(errorLine)}
+                  >
+                    Jump to line {errorLine}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
-        ) : null}
-      </div>
+
+          <div className="bt-ref-box">
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm bt-ref-toggle"
+              aria-expanded={refOpen}
+              onClick={() => setRefOpen((prev) => !prev)}
+            >
+              <span>Function reference ({BACKTEST_REFERENCE.length})</span>
+              <span aria-hidden="true">{refOpen ? '▴' : '▾'}</span>
+            </button>
+
+            {refOpen ? (
+              <div className="bt-ref-panel">
+                <div className="bt-ref-search-row">
+                  <label htmlFor={refSearchId} className="sr-only">
+                    Search backtest functions
+                  </label>
+                  <input
+                    id={refSearchId}
+                    type="search"
+                    className="bt-input"
+                    placeholder="Search functions (e.g. sma, rsi, top, stop_loss)…"
+                    value={refQuery}
+                    onChange={(e) => setRefQuery(e.target.value)}
+                  />
+                </div>
+
+                {filteredRef.length === 0 ? (
+                  <p className="bt-ref-empty">No matching functions.</p>
+                ) : (
+                  <ul className="bt-ref-list">
+                    {filteredRef.map((item) => (
+                      <li key={item.name} className="bt-ref-li">
+                        <button
+                          type="button"
+                          className="bt-ref-item"
+                          onClick={() => handleInsertRef(item)}
+                          title={`Insert ${item.insertText}`}
+                        >
+                          <div className="bt-ref-item-head">
+                            <code className="mono bt-ref-sig">{item.signature}</code>
+                            <span className="bt-ref-group">{item.group}</span>
+                          </div>
+                          <div className="bt-ref-summary">{item.summary}</div>
+                          <div className="bt-ref-example mono">e.g. {item.example}</div>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : null}
+          </div>
+        </>
+      )}
     </div>
   )
 }
