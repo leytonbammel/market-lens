@@ -9,6 +9,7 @@ Yes/no series hold 1, 0 or NaN (unknown, as in a warm-up); a rule that is unknow
 import ast
 import difflib
 import math
+import re
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -25,6 +26,7 @@ MAX_WINDOW = 2_000
 MAX_LOOP = 100
 MAX_NAMES = 150  # each may hold a full table of values
 MAX_ARGUMENTS = 20
+MAX_TARGET = 5  # the highest exposure a test allows
 MAX_PARAMS = 20
 MAX_SERIES = 10
 MAX_PLOTS = 6
@@ -322,6 +324,18 @@ class _Interpreter:
         )
 
     def unknown(self, name: str):
+        lower = name.lower()
+        if lower in _HINTS:
+            self.fail(f'"{name}" is not known. {_HINTS[lower]}')
+        if lower != name and lower in self.known_names:
+            self.fail(f'"{name}" is not known. Names are in lower case: {lower}.')
+        if lower in REBALANCE:
+            self.fail(f'Put this word in quotes: "{lower}".')
+        if re.fullmatch(r"[A-Z][A-Z0-9]{0,9}", name) and name not in self.names:
+            self.fail(
+                f'"{name}" is not known. If it is a ticker, write series("{name}"). '
+                "close is the price of each selected asset."
+            )
         near = difflib.get_close_matches(name, [*self.known_names, *self.names], n=1)
         self.fail(f'"{name}" is not known.' + (f' Did you mean "{near[0]}"?' if near else ""))
 
@@ -565,7 +579,7 @@ class _Interpreter:
             if isinstance(node.op, (ast.USub, ast.UAdd)):
                 sign = -1.0 if isinstance(node.op, ast.USub) else 1.0
                 return self.apply(lambda x: sign * x, self.numeric(value))
-            self.fail("This operator cannot be used.")
+            self.fail("Turn a condition round with the word not.")
         if isinstance(node, ast.BoolOp):
             word = "and" if isinstance(node.op, ast.And) else "or"
             values = [self.condition(self.eval(v), word) for v in node.values]
@@ -596,6 +610,8 @@ class _Interpreter:
     def call(self, node: ast.Call) -> Any:
         name = _name(node.func)
         if name is None:
+            if isinstance(node.func, ast.Attribute):
+                self.fail("A dot cannot be used here. Write sma(x, 20), not x.rolling(20).mean().", node.func)
             self.fail("Only the built-in functions can be called.", node.func)
         if name in self.names or name in ("close", "volume"):
             self.fail(f'"{name}" is a value, not a function.')
@@ -626,6 +642,8 @@ class _Interpreter:
         if name == "range":
             self.fail("range() can only be used in a for loop.")
         function = self.functions[name]
+        if name in _CONDITIONS and node.keywords:
+            self.fail("One = gives a name to a value. To compare, write ==, > or <.")
         try:
             return function(*args, **named)
         except TypeError as exc:
@@ -726,7 +744,8 @@ class _Interpreter:
 
     def binary(self, op: ast.operator, left: Any, right: Any) -> Value:
         if type(op) not in _BINARY:
-            self.fail("This operator cannot be used.")
+            word = {ast.BitAnd: "and", ast.BitOr: "or"}.get(type(op))
+            self.fail(f"Join conditions with the word {word}." if word else "This operator cannot be used.")
         return self.apply(_BINARY[type(op)], self.numeric(left), self.numeric(right))
 
     def by_bar(
@@ -749,6 +768,9 @@ class _Interpreter:
 
     def windowed(self, name: str, args: list) -> Val:
         count, function, extra = _WINDOWED[name]
+        if isinstance(args[count], Val):
+            order = "x, y, n" if count == 2 else "x, n"
+            self.fail(f"Write {name}({order}), with the number of bars last. It must be a fixed number, not one that changes by day.")
         n = self.window(args[count], name)
         return self.by_bar(lambda *c: function(*c[:count], n), args[:count], extra(n))
 
@@ -960,6 +982,8 @@ class _Interpreter:
 
     def _fn_target(self, weight):
         self.once("target")
+        if isinstance(weight, float) and abs(weight) > MAX_TARGET:
+            self.fail(f"target() takes a share: 0.5 is 50%, and {MAX_TARGET} is the most.")
         self.program.target = self.per_asset(weight, "target")
 
     def _fn_allocate(self, method, n=60.0):
@@ -1083,6 +1107,35 @@ _SIGNATURES = {
 }
 
 
+_CONDITIONS = {"enter", "exit", "enter_short", "exit_short"}
+_NO_RANGE = "Of the daily prices only closing prices are stored, so use close."
+# What people used to other tools write, in lower case.
+_HINTS = {
+    "open": _NO_RANGE, "high": _NO_RANGE, "low": _NO_RANGE, "hl2": _NO_RANGE, "vwap": _NO_RANGE,
+    "price": "The price of each asset is close.", "adj_close": "The price of each asset is close.",
+    "buy": "To open a position write enter(condition).",
+    "sell": "To close a position write exit(condition).",
+    "short": "To open a short position write enter_short(condition).",
+    "cover": "To close a short position write exit_short(condition).",
+    "atr": "It needs daily highs and lows, which are not stored. stdev(returns(close), 14) measures daily moves.",
+    "momentum": "Write roc(close, n), the change over n bars.",
+    "mom": "Write roc(close, n), the change over n bars.",
+    "crossover": "Write crosses_above(a, b).", "crossunder": "Write crosses_below(a, b).",
+    "cross": "Write crosses_above(a, b) or crosses_below(a, b).",
+    "mean": "Write sma(x, n).", "avg": "Write sma(x, n).", "ma": "Write sma(x, n).",
+    "std": "Write stdev(x, n).", "shift": "Write lag(x, n).", "ref": "Write lag(x, n).",
+    "delay": "Write lag(x, n).", "true": "Write True.", "false": "Write False.",
+}
+# Mistakes that stop Python from reading a line, found in the line itself.
+_LINE_HINTS = (
+    (r"&&", "Join conditions with the word and."),
+    (r"\|\|", "Join conditions with the word or."),
+    (r"<>", "Write != for not equal."),
+    (r"=>|=<", "Write >= or <=."),
+    (r"\d\s*%\s*([),]|$)", "Write a percentage as a share: 10% is 0.1."),
+    (r"!(?!=)", "Turn a condition round with the word not."),
+)
+
 # What a script asks for is set in one place; its own functions only work out values.
 _MAIN_ONLY = {
     "param", "enter", "exit", "enter_short", "exit_short", "target", "allocate", "max_positions",
@@ -1102,6 +1155,12 @@ def parse(script: str) -> ast.Module:
         tree = ast.parse(script)
     except SyntaxError as exc:
         reason = (exc.msg or "invalid syntax").split(". Perhaps")[0]
+        lines = script.splitlines()
+        line = lines[exc.lineno - 1] if exc.lineno and exc.lineno <= len(lines) else ""
+        line = re.sub(r"\"[^\"]*\"|'[^']*'|#.*", "", line)
+        for pattern, hint in _LINE_HINTS:
+            if re.search(pattern, line):
+                raise ScriptError(hint, exc.lineno, exc.offset) from None
         raise ScriptError(f"This line cannot be read: {reason}.", exc.lineno, exc.offset) from None
     except (ValueError, MemoryError, RecursionError):
         raise ScriptError("The script cannot be read.") from None

@@ -33,6 +33,9 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
 - Whole-branch review. Fixed: automatic updates retried a failed or cancelled run forever, limits that
   differed between the page and the API, a wiped-out sub-period passed as "Held up", runs that started
   before a new series had loaded, drafts lost without undo, and links in shared strategy names.
+- Script errors name the fix for common habits from other tools: `buy`, `open`, `&&`, `10%`, a bare
+  ticker, capitals, `close.rolling(20)`, swapped arguments. A fixed `target()` above 5 (500%) is now
+  an error, where it used to be scaled down silently.
 
 ## In progress
 - Nothing. Take the next idea below.

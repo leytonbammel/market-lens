@@ -307,3 +307,30 @@ def test_functions_cannot_multiply_the_work():
 def test_the_number_of_kept_tables_is_limited(script):
     with pytest.raises(ScriptError, match="at most"):
         check(script)
+
+
+@pytest.mark.parametrize("script, hint", [
+    ("enter(open > close)", "closing prices"), ("enter(price > 1)", "is close"),
+    ("enter(CLOSE > 1)", "lower case"), ("buy(close > 1)", "enter(condition)"),
+    ("enter(close > 1)\nsell(close < 1)", "exit(condition)"),
+    ("enter(SPY > 1)", 'series("SPY")'), ("enter(series(SPY) > 1)", 'series("SPY")'),
+    ("enter((close > 1) & (close < 9))", "word and"), ("enter((close > 1) | (close < 9))", "word or"),
+    ("enter(~(close > 1))", "word not"), ("enter(close > 1 && close < 9)", "word and"),
+    ("enter(close > 1 || close < 9)", "word or"), ("enter(!(close > 1))", "word not"),
+    ("enter(close <> 5)", "!="), ("enter(close => 5)", ">="),
+    ("enter(close > 1)\nstop_loss(10%)", "0.1"), ("enter(close = 5)", "To compare"),
+    ("enter(close.rolling(20).mean() > 1)", "dot"), ("enter(close > sma(20, close))", "sma(x, n)"),
+    ("target(1)\nrebalance(monthly)", '"monthly"'), ("target(50)", "0.5 is 50%"),
+    ("enter(atr(14) > 1)", "stdev"), ("enter(crossover(close, 5))", "crosses_above"),
+])
+def test_common_mistakes_get_a_hint(script, hint):
+    with pytest.raises(ScriptError) as caught:
+        check(script)
+    assert hint in str(caught.value)
+
+
+def test_hints_never_name_something_unknown():
+    for hint in lang._HINTS.values():
+        for name in __import__("re").findall(r"([a-z_]+)\(", hint):
+            assert name in lang._SIGNATURES or name in lang._WINDOWED, name
+    assert not set(lang._HINTS) & set(lang._SIGNATURES)
