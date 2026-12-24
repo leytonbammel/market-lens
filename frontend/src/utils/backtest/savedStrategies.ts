@@ -15,6 +15,7 @@ import {
 } from './storage.ts'
 
 export const SAVED_STRATEGIES_STORAGE_KEY = 'marketlens-strategies-v1'
+export const SAVED_STRATEGIES_BACKUP_KEY = `${SAVED_STRATEGIES_STORAGE_KEY}:backup`
 export const MAX_SAVED_STRATEGIES = 50
 export const MAX_IMPORT_BYTES = 1_048_576 // 1 MB
 
@@ -120,32 +121,36 @@ export function sanitizeSavedStrategy(raw: unknown): SavedStrategy | null {
 export interface ParsedSavedStrategies {
   valid: SavedStrategy[]
   unreadable: unknown[]
+  corruptRaw: string | null
 }
 
 export function parseSavedStrategiesWithUnreadable(
   raw: string | null | undefined
 ): ParsedSavedStrategies {
-  if (!raw) return { valid: [], unreadable: [] }
+  if (!raw) return { valid: [], unreadable: [], corruptRaw: null }
   try {
     const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return { valid: [], unreadable: [] }
+    if (!Array.isArray(parsed)) return { valid: [], unreadable: [], corruptRaw: raw }
     const valid: SavedStrategy[] = []
     const unreadable: unknown[] = []
     const seenIds = new Set<string>()
     for (const item of parsed) {
-      if (valid.length >= MAX_SAVED_STRATEGIES) break
       const clean = sanitizeSavedStrategy(item)
       if (!clean) {
         unreadable.push(item)
         continue
       }
       if (seenIds.has(clean.id)) continue
+      if (valid.length >= MAX_SAVED_STRATEGIES) {
+        unreadable.push(item)
+        continue
+      }
       seenIds.add(clean.id)
       valid.push(clean)
     }
-    return { valid, unreadable }
+    return { valid, unreadable, corruptRaw: null }
   } catch {
-    return { valid: [], unreadable: [] }
+    return { valid: [], unreadable: [], corruptRaw: raw }
   }
 }
 
@@ -221,11 +226,11 @@ function getDefaultStorage(): StorageLike | null {
 export function loadSavedStrategiesStateFromStorage(
   storage: StorageLike | null = getDefaultStorage()
 ): ParsedSavedStrategies {
-  if (!storage) return { valid: [], unreadable: [] }
+  if (!storage) return { valid: [], unreadable: [], corruptRaw: null }
   try {
     return parseSavedStrategiesWithUnreadable(storage.getItem(SAVED_STRATEGIES_STORAGE_KEY))
   } catch {
-    return { valid: [], unreadable: [] }
+    return { valid: [], unreadable: [], corruptRaw: null }
   }
 }
 
@@ -238,10 +243,17 @@ export function loadSavedStrategiesFromStorage(
 export function saveStrategiesToStorage(
   strategies: readonly SavedStrategy[],
   storage: StorageLike | null = getDefaultStorage(),
-  unreadable: readonly unknown[] = []
+  unreadable: readonly unknown[] = [],
+  corruptRaw: string | null = null
 ): boolean {
   if (!storage) return false
   try {
+    if (corruptRaw !== null) {
+      const existingBackup = storage.getItem(SAVED_STRATEGIES_BACKUP_KEY)
+      if (!existingBackup) {
+        storage.setItem(SAVED_STRATEGIES_BACKUP_KEY, corruptRaw)
+      }
+    }
     const payload = [...strategies.slice(0, MAX_SAVED_STRATEGIES), ...unreadable]
     storage.setItem(SAVED_STRATEGIES_STORAGE_KEY, JSON.stringify(payload))
     return true

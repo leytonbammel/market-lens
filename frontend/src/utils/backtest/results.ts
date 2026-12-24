@@ -159,7 +159,12 @@ export function formatAssetCostsSummary(
     .filter(([, v]) => Number.isFinite(v))
     .sort(([a], [b]) => a.localeCompare(b))
   if (entries.length === 0) return ''
-  return entries.map(([t, v]) => `${t} ${formatFixed(v * 100, 2)}%`).join(', ')
+  return entries
+    .map(([t, v]) => {
+      const pct = Number((v * 100).toFixed(4))
+      return `${t} ${pct}%`
+    })
+    .join(', ')
 }
 
 export function formatAssumptionsSummary(

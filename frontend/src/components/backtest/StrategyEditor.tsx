@@ -1,5 +1,6 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CheckResponse } from '../../api/backtestApi.ts'
+import { useMarketStore } from '../../store/useMarketStore.ts'
 import type { BlockStrategy, BlockValidationIssue } from '../../utils/backtest/blocks.ts'
 import {
   BACKTEST_REFERENCE,
@@ -10,6 +11,7 @@ import type { StrategyKind } from '../../utils/backtest/storage.ts'
 import {
   BACKTEST_TEMPLATES,
   getTemplateById,
+  resolveTemplateForTickers,
   type BacktestTemplate,
   type TemplateGroup,
 } from '../../utils/backtest/templates.ts'
@@ -139,7 +141,21 @@ export default function StrategyEditor({
     setConfirmBlocksSwitch(false)
   }, [strategyKind, strategyId])
 
+  const selectedTickers = useMarketStore((s) => s.selectedTickers)
+
   const activeTemplate = useMemo(() => getTemplateById(strategyId) ?? null, [strategyId])
+  const isUnchangedTemplate = useMemo(() => {
+    if (!activeTemplate) return false
+    const resolved = resolveTemplateForTickers(activeTemplate, selectedTickers)
+    if (resolved.blocks) {
+      return (
+        strategyKind === 'blocks' &&
+        blocks !== null &&
+        JSON.stringify(blocks) === JSON.stringify(resolved.blocks)
+      )
+    }
+    return strategyKind === 'script' && script.trim() === resolved.script.trim()
+  }, [activeTemplate, selectedTickers, strategyKind, blocks, script])
 
   const groupedTemplates = useMemo(() => {
     return TEMPLATE_GROUPS.map((group) => ({
@@ -157,17 +173,31 @@ export default function StrategyEditor({
     [refQuery]
   )
 
-  const syncGutterScroll = () => {
-    if (textareaRef.current) {
-      if (gutterRef.current) {
-        gutterRef.current.scrollTop = textareaRef.current.scrollTop
-      }
-      if (highlightRef.current) {
-        highlightRef.current.scrollTop = textareaRef.current.scrollTop
-        highlightRef.current.scrollLeft = textareaRef.current.scrollLeft
-      }
+  const syncEditorLayers = useCallback(() => {
+    const ta = textareaRef.current
+    if (!ta) return
+    if (gutterRef.current) {
+      gutterRef.current.style.height = `${ta.clientHeight}px`
+      gutterRef.current.scrollTop = ta.scrollTop
     }
-  }
+    if (highlightRef.current) {
+      highlightRef.current.style.width = `${ta.clientWidth}px`
+      highlightRef.current.style.height = `${ta.clientHeight}px`
+      highlightRef.current.scrollTop = ta.scrollTop
+      highlightRef.current.scrollLeft = ta.scrollLeft
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    syncEditorLayers()
+    const ta = textareaRef.current
+    if (!ta || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      syncEditorLayers()
+    })
+    observer.observe(ta)
+    return () => observer.disconnect()
+  }, [syncEditorLayers, script, viewMode, strategyKind])
 
   const highlightedScript = useMemo(() => highlightScriptKeywords(script), [script])
 
@@ -179,7 +209,7 @@ export default function StrategyEditor({
     el.setSelectionRange(offset, offset)
     const lineHeight = 20
     el.scrollTop = Math.max(0, (line - 3) * lineHeight)
-    syncGutterScroll()
+    syncEditorLayers()
   }
 
   const insertAtCursor = (snippet: string) => {
@@ -366,7 +396,7 @@ export default function StrategyEditor({
         </div>
       </div>
 
-      {activeTemplate ? (
+      {activeTemplate && isUnchangedTemplate ? (
         <p className="bt-template-desc">
           {activeTemplate.blocks ? <span className="bt-blocks-badge">Blocks</span> : null}
           <strong>{activeTemplate.summary}</strong> {activeTemplate.explain}
@@ -461,7 +491,7 @@ export default function StrategyEditor({
                   value={script}
                   onChange={(e) => onChangeScript(e.target.value)}
                   onKeyDown={handleKeyDown}
-                  onScroll={syncGutterScroll}
+                  onScroll={syncEditorLayers}
                   spellCheck={false}
                   autoCapitalize="off"
                   autoCorrect="off"

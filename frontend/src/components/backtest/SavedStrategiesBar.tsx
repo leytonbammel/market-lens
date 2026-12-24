@@ -58,6 +58,7 @@ export default function SavedStrategiesBar({
 }: SavedStrategiesBarProps) {
   const strategies = useSavedStrategiesStore((s) => s.strategies)
   const unreadableCount = useSavedStrategiesStore((s) => s.unreadableCount)
+  const corruptStorageBackedUp = useSavedStrategiesStore((s) => s.corruptStorageBackedUp)
   const saveStrategy = useSavedStrategiesStore((s) => s.saveStrategy)
   const renameStrategy = useSavedStrategiesStore((s) => s.renameStrategy)
   const duplicateStrategy = useSavedStrategiesStore((s) => s.duplicateStrategy)
@@ -359,6 +360,13 @@ export default function SavedStrategiesBar({
               />
             </div>
           </div>
+
+          {corruptStorageBackedUp ? (
+            <p className="bt-inline-warn" role="status">
+              Previous saved strategies data could not be read and was backed up under{' '}
+              <code className="mono">marketlens-strategies-v1:backup</code>.
+            </p>
+          ) : null}
 
           {unreadableCount > 0 ? (
             <p className="bt-inline-warn" role="status">

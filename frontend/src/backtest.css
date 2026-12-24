@@ -157,43 +157,60 @@
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
-  display: grid;
+  overflow: hidden;
 }
 
 .bt-code-highlight,
+.bt-code-highlight code,
 .bt-textarea {
-  grid-area: 1 / 1;
-  min-width: 0;
-  width: 100%;
-  margin: 0;
-  padding: 8px 10px;
-  border: 0;
+  font-family: var(--font-mono);
   font-size: var(--text-xs);
+  font-weight: 400;
   line-height: 20px;
+  letter-spacing: normal;
   white-space: pre;
   tab-size: 4;
+  box-sizing: border-box;
 }
 
 .bt-code-highlight {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: 0;
+  padding: 8px 10px;
+  border: 0;
   pointer-events: none;
   color: var(--text-primary);
   overflow: hidden;
   user-select: none;
 }
 
+.bt-code-highlight code {
+  display: block;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+}
+
 .bt-kw {
   color: var(--accent);
-  font-weight: 600;
 }
 
 .bt-textarea {
   position: relative;
+  display: block;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  border: 0;
   background: transparent;
   color: var(--text-primary);
   -webkit-text-fill-color: transparent;
   caret-color: var(--text-primary);
   resize: vertical;
-  overflow-x: auto;
+  overflow: auto;
 }
 
 .bt-editor-hint {

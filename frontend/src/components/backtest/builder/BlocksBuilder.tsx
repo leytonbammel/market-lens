@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useState } from 'react'
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useMarketStore } from '../../../store/useMarketStore.ts'
 import {
   compileBlocks,
@@ -97,6 +97,7 @@ export default function BlocksBuilder({
 
   const [previewOpen, setPreviewOpen] = useState(false)
   const [copied, setCopied] = useState(false)
+  const prevRebalanceBeforePairRef = useRef<BlockStrategy['rebalance'] | null>(null)
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -202,20 +203,27 @@ export default function BlocksBuilder({
                     }
                   }
                 }
-                const nextRebalance: BlockStrategy['rebalance'] =
-                  card.id === 'pair'
-                    ? strategy.rebalance
-                    : strategy.style === 'pair'
-                      ? card.id === 'rules'
-                        ? strategy.rebalance
-                        : strategy.rebalance === 'signal'
-                          ? 'monthly'
-                          : strategy.rebalance
-                      : card.id === 'rules'
-                        ? 'signal'
-                        : strategy.rebalance === 'signal'
-                          ? 'monthly'
-                          : strategy.rebalance
+                let nextRebalance: BlockStrategy['rebalance']
+                if (card.id === 'pair') {
+                  prevRebalanceBeforePairRef.current = strategy.rebalance
+                  nextRebalance = strategy.rebalance
+                } else if (strategy.style === 'pair') {
+                  const saved = prevRebalanceBeforePairRef.current
+                  prevRebalanceBeforePairRef.current = null
+                  if (saved !== null) {
+                    nextRebalance =
+                      card.id === 'rules' ? saved : saved === 'signal' ? 'monthly' : saved
+                  } else {
+                    nextRebalance = card.id === 'rules' ? 'signal' : 'monthly'
+                  }
+                } else {
+                  nextRebalance =
+                    card.id === 'rules'
+                      ? 'signal'
+                      : strategy.rebalance === 'signal'
+                        ? 'monthly'
+                        : strategy.rebalance
+                }
                 onChange({
                   ...strategy,
                   style: card.id,

@@ -451,7 +451,7 @@ test.describe('Backtest view', () => {
     await expect(page.getByLabel('Strategy name')).toBeVisible()
     await expect(page.getByRole('region', { name: 'Collapsed strategy summary' })).toHaveCount(0)
 
-    // Cancelled run at 390px leaves the editor open
+    // Cancelled run at 390px waits for cancel to finish and leaves the editor open
     let holdOnce = true
     await page.route('**/api/backtest', async (route) => {
       if (holdOnce) {
@@ -464,10 +464,12 @@ test.describe('Backtest view', () => {
     })
     await page.getByRole('button', { name: 'Run backtest' }).click()
     await page.getByRole('button', { name: 'Cancel' }).click()
+    await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Run backtest' })).toBeEnabled()
     await expect(page.getByLabel('Strategy name')).toBeVisible()
     await expect(page.getByRole('region', { name: 'Collapsed strategy summary' })).toHaveCount(0)
 
-    // Automatic update after editing a parameter fires a run and leaves the editor open
+    // Automatic update after editing a parameter finishes (response handled & new results shown) and leaves editor open
     const autoUpdateResponse = page.waitForResponse(
       (res) => res.url().endsWith('/api/backtest') && res.status() === 200
     )
@@ -475,8 +477,120 @@ test.describe('Backtest view', () => {
     await smaInput.fill('180')
     await smaInput.press('Enter')
     await autoUpdateResponse
+    await expect(page.getByRole('button', { name: 'Run backtest' })).toBeEnabled()
+    await expect(page.getByText(/Settings changed - run again/i)).toHaveCount(0)
     await expect(page.getByLabel('Strategy name')).toBeVisible()
     await expect(page.getByRole('region', { name: 'Collapsed strategy summary' })).toHaveCount(0)
+
+    // Dropped queued run: press Run while script check is pending, let check fail, then fix script and let auto-update finish -> editor stays open
+    await switchToEditableScript(page)
+    let delayBrokenCheck = true
+    await page.route('**/api/backtest/check', async (route) => {
+      const body = route.request().postDataJSON() as { script?: string } | null
+      if (delayBrokenCheck && body?.script?.includes('BROKEN_SYNTAX')) {
+        delayBrokenCheck = false
+        await new Promise((r) => setTimeout(r, 600))
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ok: false,
+            error: { message: 'Unknown name BROKEN_SYNTAX', line: 1, column: 1 },
+          }),
+        })
+        return
+      }
+      await route.fallback()
+    })
+    const scriptArea = page.getByLabel('Strategy script')
+    await scriptArea.fill('BROKEN_SYNTAX(close)\nenter(close > 0)')
+    await page.getByRole('button', { name: 'Run backtest' }).click()
+    await expect(page.locator('.bt-script-error')).toBeVisible({ timeout: 5000 })
+
+    // Fix the script and let automatic update complete -> editor must remain open
+    const recoveryRun = page.waitForResponse(
+      (res) => res.url().endsWith('/api/backtest') && res.status() === 200
+    )
+    await scriptArea.fill('n = param("Days", 150, 20, 300, 10)\nenter(close > sma(close, n))')
+    await recoveryRun
+    await expect(page.getByRole('button', { name: 'Run backtest' })).toBeEnabled()
+    await expect(page.getByLabel('Strategy name')).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Collapsed strategy summary' })).toHaveCount(0)
+  })
+
+  test('keeps script highlight layer aligned with textarea when resized and scrolled both ways', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=SPY,GLD&view=backtest')
+    await switchToEditableScript(page)
+
+    const longLines = [
+      'def gap(x, n=50):',
+      '    return (x - sma(x, n)) / sma(x, n)  # ' + 'long_comment_segment_'.repeat(8),
+      ...Array.from(
+        { length: 58 },
+        (_, i) => `# line ${i + 3}: ${'padding_text_for_horizontal_scroll_'.repeat(4)}`
+      ),
+      'enter(gap(close, 50) > 0)',
+    ].join('\n')
+
+    const ta = page.getByLabel('Strategy script')
+    await ta.fill(longLines)
+
+    const metrics = await page.evaluate(async () => {
+      const textarea = document.querySelector<HTMLTextAreaElement>('.bt-textarea')!
+      const highlight = document.querySelector<HTMLPreElement>('.bt-code-highlight')!
+      const code = highlight.querySelector<HTMLElement>('code')!
+
+      textarea.style.height = '140px'
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+
+      textarea.scrollTop = 260
+      textarea.scrollLeft = 140
+      textarea.dispatchEvent(new Event('scroll'))
+      await new Promise((r) => requestAnimationFrame(r))
+
+      const taStyle = getComputedStyle(textarea)
+      const codeStyle = getComputedStyle(code)
+      return {
+        taScrollTop: textarea.scrollTop,
+        hiScrollTop: highlight.scrollTop,
+        taScrollLeft: textarea.scrollLeft,
+        hiScrollLeft: highlight.scrollLeft,
+        taClientW: textarea.clientWidth,
+        hiClientW: highlight.clientWidth,
+        taClientH: textarea.clientHeight,
+        hiClientH: highlight.clientHeight,
+        taFont: {
+          fontFamily: taStyle.fontFamily,
+          fontSize: taStyle.fontSize,
+          fontWeight: taStyle.fontWeight,
+          lineHeight: taStyle.lineHeight,
+          letterSpacing: taStyle.letterSpacing,
+          tabSize: taStyle.tabSize,
+          whiteSpace: taStyle.whiteSpace,
+        },
+        codeFont: {
+          fontFamily: codeStyle.fontFamily,
+          fontSize: codeStyle.fontSize,
+          fontWeight: codeStyle.fontWeight,
+          lineHeight: codeStyle.lineHeight,
+          letterSpacing: codeStyle.letterSpacing,
+          tabSize: codeStyle.tabSize,
+          whiteSpace: codeStyle.whiteSpace,
+        },
+      }
+    })
+
+    expect(metrics.taScrollTop).toBeGreaterThan(0)
+    expect(metrics.taScrollLeft).toBeGreaterThan(0)
+    expect(metrics.hiScrollTop).toBe(metrics.taScrollTop)
+    expect(metrics.hiScrollLeft).toBe(metrics.taScrollLeft)
+    expect(metrics.hiClientW).toBe(metrics.taClientW)
+    expect(metrics.hiClientH).toBe(metrics.taClientH)
+    expect(metrics.codeFont).toEqual(metrics.taFont)
   })
 
   test('builds and runs a Pair mode strategy, preserves rebalance on exit, saves A=B draft across reload, and sends asset_costs', async ({

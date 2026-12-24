@@ -26,6 +26,10 @@ import { useBacktestRunStore } from '../src/store/useBacktestRunStore.ts'
 import {
   importStrategiesJson,
   loadSavedStrategiesStateFromStorage,
+  MAX_SAVED_STRATEGIES,
+  parseSavedStrategiesWithUnreadable,
+  SAVED_STRATEGIES_BACKUP_KEY,
+  SAVED_STRATEGIES_STORAGE_KEY,
   saveStrategiesToStorage,
   toSavedStrategy,
   upsertSavedStrategy,
@@ -1256,5 +1260,66 @@ describe('asset_costs & distinct variation counter (Fix round 1)', () => {
     } finally {
       globalThis.fetch = origFetch
     }
+  })
+
+  it('scans past 50 valid entries to preserve trailing unreadable ones and backs up corrupt storage before writing', () => {
+    const fiftyValid = Array.from({ length: MAX_SAVED_STRATEGIES }, (_, i) =>
+      toSavedStrategy(
+        {
+          id: `st-${i}`,
+          name: `Strategy ${i}`,
+          kind: 'script',
+          script: `enter(close > sma(close, ${20 + i}))`,
+          blocks: null,
+          params: {},
+        },
+        DEFAULT_BACKTEST_SETTINGS,
+        'SPY'
+      )
+    )
+    const trailingUnreadable = { id: 'bad-tail', name: 'Bad', kind: 'blocks', blocks: { version: 99 } }
+    const parsed = parseSavedStrategiesWithUnreadable(
+      JSON.stringify([...fiftyValid, trailingUnreadable])
+    )
+    expect(parsed.valid.length).toBe(MAX_SAVED_STRATEGIES)
+    expect(parsed.unreadable).toEqual([trailingUnreadable])
+    expect(parsed.corruptRaw).toBeNull()
+
+    // Corrupt non-array storage is backed up once before writing
+    const mem: Record<string, string> = {
+      [SAVED_STRATEGIES_STORAGE_KEY]: '{"not":"an array"}',
+    }
+    const storage = {
+      getItem: (k: string) => mem[k] ?? null,
+      setItem: (k: string, v: string) => {
+        mem[k] = v
+      },
+      removeItem: (k: string) => {
+        delete mem[k]
+      },
+    }
+    const corruptState = loadSavedStrategiesStateFromStorage(storage)
+    expect(corruptState.corruptRaw).toBe('{"not":"an array"}')
+    expect(saveStrategiesToStorage([fiftyValid[0]], storage, [], corruptState.corruptRaw)).toBe(true)
+    expect(mem[SAVED_STRATEGIES_BACKUP_KEY]).toBe('{"not":"an array"}')
+    expect(loadSavedStrategiesStateFromStorage(storage).valid.length).toBe(1)
+
+    // If backup write fails, main key is NOT overwritten
+    const failMem: Record<string, string> = {
+      [SAVED_STRATEGIES_STORAGE_KEY]: 'not-json{{{',
+    }
+    const failingBackupStorage = {
+      getItem: (k: string) => failMem[k] ?? null,
+      setItem: (k: string, v: string) => {
+        if (k === SAVED_STRATEGIES_BACKUP_KEY) throw new Error('QuotaExceededError')
+        failMem[k] = v
+      },
+      removeItem: (k: string) => {
+        delete failMem[k]
+      },
+    }
+    const corrupt2 = loadSavedStrategiesStateFromStorage(failingBackupStorage)
+    expect(saveStrategiesToStorage([fiftyValid[0]], failingBackupStorage, [], corrupt2.corruptRaw)).toBe(false)
+    expect(failMem[SAVED_STRATEGIES_STORAGE_KEY]).toBe('not-json{{{')
   })
 })
