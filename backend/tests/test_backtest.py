@@ -130,6 +130,14 @@ def test_stress_multiplies_an_assets_own_costs():
     assert grown[0] > grown[1] > grown[2]
 
 
+def test_a_stop_with_daily_targets_is_explained():
+    columns = {"A": walk(DAYS, 1)}
+    script = 'target(1)\nstop_loss(0.05)\nrebalance("{}")'
+    said = lambda every: simulated(columns, script.format(every), FREE).warnings  # noqa: E731
+    assert any("opens again the next day" in w for w in said("daily"))
+    assert not any("opens again" in w for w in said("monthly"))
+
+
 SCRIPTS = [
     "enter(close > sma(close, 20))",
     "enter(crosses_above(sma(close, 5), sma(close, 20)))\nexit(rsi(close, 5) > 70)\nallocate('held')",

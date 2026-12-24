@@ -85,4 +85,5 @@ by 5 points or more): with rules the default `signal` trades only on
 entries and exits; targets default to `monthly`, decided on the first day of the new period.
 A stop takes a share (0.1 is 10%) or a series read on the entry day, such as
 `stop_loss(3 * stdev(returns(close), 20))`.
-After a stop, a position reopens only once the enter rule has been false and is true again.
+After a stop, a position under rules reopens only once the enter rule has been false and is true
+again. Under targets it reopens at the next rebalance, so with daily targets a stop does little.

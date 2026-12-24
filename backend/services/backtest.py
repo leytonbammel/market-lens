@@ -396,6 +396,11 @@ def simulate(
     )
     lag = 0 if settings.fill == "same" else 1
     jumps = not stops  # stops look at every day
+    if stops and target is not None and schedule == "daily":
+        warnings.append(
+            "The weights are set every day, so a stopped position opens again the next day. "
+            "Rebalance less often for a stop to matter."
+        )
     bust = False
 
     def allocation(i: int) -> np.ndarray:
