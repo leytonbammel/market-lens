@@ -261,6 +261,11 @@ export function formatHeatmapCellAriaLabel(details: HeatmapCellDetails): string 
         : 'n/a'
     parts.push(`stress ${sStr} (n=${details.stressObs ?? 0})`)
     parts.push(`calm ${cStr} (n=${details.calmObs ?? 0})`)
+    // In the difference view the cell's value above is already the difference.
+    const diff = (details.stressValue ?? NaN) - (details.calmValue ?? NaN)
+    if (mode === 'corr' && Number.isFinite(diff)) {
+      parts.push(`stress minus calm ${formatSigned(diff, 2)}`)
+    }
   } else {
     if (details.delta !== null && details.delta !== undefined && Number.isFinite(details.delta)) {
       parts.push(`change vs prior ${formatSigned(details.delta, 2)}`)

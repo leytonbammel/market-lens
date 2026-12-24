@@ -156,6 +156,16 @@ describe('heatmap utilities', () => {
     expect(diag).toContain('diagonal cell')
     expect(diag).not.toContain('press Enter')
 
+    // The difference view's value is the difference, so only the other two views add it.
+    const splitCell = { rowTicker: 'SPY', colTicker: 'TLT', stressValue: 0.3, calmValue: -0.2 }
+    const inStress = { ...splitCell, value: 0.3, mode: 'corr' as const, metricLabel: 'stress-day correlation' }
+    expect(formatHeatmapCellAriaLabel(inStress)).toContain('stress minus calm +0.50')
+    expect(formatHeatmapCellAriaLabel({ ...inStress, calmValue: null })).not.toContain('minus')
+    const inDiff = formatHeatmapCellAriaLabel({
+      ...splitCell, value: 0.5, mode: 'change', metricLabel: 'stress minus calm correlation difference',
+    })
+    expect(inDiff.match(/stress minus calm/g)).toHaveLength(1)
+
     const stressReadout = formatHeatmapCellReadout({
       rowTicker: 'SPY',
       colTicker: 'TLT',

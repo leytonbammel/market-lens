@@ -186,6 +186,15 @@ def test_real_moves_of_exchange_rates_are_kept(values, dropped):
     assert currency.clean_rates(rates).index.equals(rates.index.delete(dropped))
 
 
+@pytest.mark.parametrize("values, dropped", [
+    ([0.055, 0.055, 0.0594, 0.05505, 0.055], [2]),  # +7.7% and fully taken back
+    ([0.055, 0.055, 0.0594, 0.0558, 0.0558], []),  # 81% taken back: may be a real move
+])
+def test_small_bad_rate_is_dropped_only_if_nearly_all_of_it_is_reversed(values, dropped):
+    rates = pd.Series(values, index=pd.bdate_range("2024-01-01", periods=len(values), tz="UTC"))
+    assert currency.clean_rates(rates).index.equals(rates.index.delete(dropped))
+
+
 AUD_2008 = [0.7214, 0.7115, 0.67, 0.683, 0.6438, 0.7044, 0.7015, 0.6568, 0.6849]
 
 
