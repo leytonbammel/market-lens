@@ -28,6 +28,10 @@ class Assumptions(BaseModel):
     fee: float = Field(0.0005, ge=0, le=0.05, description="Share of the traded value")
     slippage: float = Field(0.0005, ge=0, le=0.05, description="Share of the traded value")
     fixed_fee: float = Field(0, ge=0, le=1e6, description="Money per trade")
+    asset_costs: dict[Name, Annotated[float, Field(ge=0, le=0.1, allow_inf_nan=False)]] = Field(
+        {}, max_length=MAX_TICKERS,
+        description="Shares of the traded value that replace fee and slippage for some assets",
+    )
     fill: Literal["next", "same"] = "next"
     max_leverage: float = Field(1, ge=0.1, le=5)
     allow_short: bool = False

@@ -202,14 +202,16 @@ def stress(
 
     first, last = prepared.first, prepared.last
     # Without costs there is nothing to multiply, so a usual amount is tried instead.
-    known = settings.fee + settings.slippage + settings.fixed_fee > 0
-    usual = settings if known else replace(settings, fee=0.0005, slippage=0.0005)
+    own = {t: c for t, c in settings.asset_costs.items() if t in market.tickers}
+    known = settings.fee + settings.slippage + settings.fixed_fee + sum(own.values()) > 0
+    usual = settings if known else replace(settings, fee=0.0005, slippage=0.0005, asset_costs={})
     costs = [("No costs", 0.0)] if known else [("0.1% per trade", 1.0)]
     costs += [("2× the costs", 2.0), ("5× the costs", 5.0)] if known else [("0.5% per trade", 5.0)]
     add("costs", [
         (label, outcome(market, replace(
             usual, fee=min(usual.fee * k, 0.08), slippage=min(usual.slippage * k, 0.08),
             fixed_fee=usual.fixed_fee * k,
+            asset_costs={t: min(c * k, 0.16) for t, c in usual.asset_costs.items()},
         ), first, last))
         for label, k in costs
     ])

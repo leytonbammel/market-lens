@@ -3,7 +3,7 @@ docs/BACKTESTING.md.
 """
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 
@@ -29,6 +29,8 @@ class Settings:
     fee: float = 0.0005  # shares of the traded value
     slippage: float = 0.0005
     fixed_fee: float = 0.0  # per trade, in money
+    # Shares of the traded value that replace `fee` and `slippage` for some assets.
+    asset_costs: dict[str, float] = field(default_factory=dict)
     fill: str = "next"  # or "same"
     delay: int = 0  # further bars between a decision and its fill
     offset: int = 0  # trading days into each period on which a schedule acts
@@ -177,7 +179,8 @@ class _Book:
         self.open: list[dict[str, Any] | None] = [None] * count
         self.trades: list[dict[str, Any]] = []
         self.pnl = np.zeros(count)
-        self.rate = settings.fee + settings.slippage
+        usual = settings.fee + settings.slippage
+        self.rate = np.array([settings.asset_costs.get(t, usual) for t in tickers], float)
 
     def equity(self, price: np.ndarray) -> float:
         return self.cash + float(self.units @ price)
@@ -214,7 +217,7 @@ class _Book:
             change = goal - now
             change[np.abs(change) <= _DUST * max(equity, 0.0)] = 0.0
             orders = np.count_nonzero(change)
-            cost = self.rate * np.abs(change).sum() + fixed * orders
+            cost = float(self.rate @ np.abs(change)) + fixed * orders
             if abs(equity - cost - after) < 1e-12 * max(equity, 1.0):
                 break
             after = equity - cost
@@ -230,7 +233,7 @@ class _Book:
         else:
             closing = units if units * held < 0 else 0.0
         opening = units - closing
-        fees = self.rate * abs(value) + self.settings.fixed_fee
+        fees = self.rate[j] * abs(value) + self.settings.fixed_fee
         close_fee = fees * abs(closing / units)
         if closing:
             trip = self.open[j]

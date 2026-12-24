@@ -106,6 +106,30 @@ def test_the_day_of_the_month_can_be_moved():
     assert [len(g["rows"]) for g in out["groups"] if g["id"] == "schedule"] == [3]
 
 
+def test_an_asset_can_have_its_own_costs():
+    columns = {"A": walk(DAYS, 1), "B": walk(DAYS, 2)}
+    usual = replace(FREE, fee=0.001, slippage=0.001)
+    same = simulated(columns, "target(0.5)", replace(usual, asset_costs={"A": 0.002, "Z": 0.05}))
+    np.testing.assert_allclose(same.equity, simulated(columns, "target(0.5)", usual).equity)
+    own = simulated(columns, "target(0.5)", replace(FREE, asset_costs={"B": 0.01}))
+    paid = {t: sum(x["costs"] for x in own.trades if x["ticker"] == t) for t in columns}
+    assert paid["A"] == 0 and paid["B"] > 0
+    assert own.costs.sum() == pytest.approx(paid["B"], abs=0.02)
+    # The first purchase: 1% of half of what is left after it.
+    assert own.costs[own.costs > 0][0] == pytest.approx(FREE.capital * 0.005 / 1.005, rel=1e-6)
+
+
+def test_stress_multiplies_an_assets_own_costs():
+    frame = pd.DataFrame({"A": walk(DAYS, 1), "B": walk(DAYS, 2)})
+    out = backtest_checks.stress(frame, {}, ["A", "B"], [], "target(0.5)", {},
+                                 replace(FREE, asset_costs={"B": 0.01}),
+                                 DAYS[0].date(), DAYS[-1].date(), None)
+    rows = next(g["rows"] for g in out["groups"] if g["id"] == "costs")
+    assert [r["label"] for r in rows] == ["No costs", "2× the costs", "5× the costs"]
+    grown = [r["total_return"] for r in rows]
+    assert grown[0] > grown[1] > grown[2]
+
+
 SCRIPTS = [
     "enter(close > sma(close, 20))",
     "enter(crosses_above(sma(close, 5), sma(close, 20)))\nexit(rsi(close, 5) > 70)\nallocate('held')",

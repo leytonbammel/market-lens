@@ -33,7 +33,8 @@ negative shift, and `test_backtest_lang.py` checks each one by changing later da
 - With a base currency, a bad exchange rate is recognised from later days (`currency.clean_rates`).
 
 ## Accounting
-- Fractional units. Weights drift between trades. Fees and slippage are a share of the traded
+- Fractional units. Weights drift between trades. Fees and slippage (or one
+  `asset_costs` share for an asset that costs more or less than the others) are a share of the traded
   value, taken from equity at the fill; a full position is sized so that cash does not go negative.
 - Cash earns the T-bill yield when the risk-free setting is on, otherwise nothing. Borrowed
   cash pays `borrow_rate` on top of that yield, short positions pay `borrow_rate`. Gross exposure is capped by `max_leverage` (1 by default).
