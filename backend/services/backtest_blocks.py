@@ -115,7 +115,9 @@ class _Form:
             return self.make(sign, left, right)
         if isinstance(node, ast.Compare) and len(node.ops) == 1:
             sign, left, right = _COMPARE[type(node.ops[0])], self.value(node.left), self.value(node.comparators[0])
-            if sign in _TURNED and _fixed(left) and not _fixed(right):  # 30 > rsi(x) is rsi(x) < 30
+            if sign in _TURNED and _fixed(left) and not _fixed(right) and (
+                left[0] == "num" or _sources(left) == _sources(right)  # else the days counted may differ
+            ):  # 30 > rsi(x) is rsi(x) < 30
                 sign, left, right = _TURNED[sign], right, left
             return self.make(sign, left, right)
         if isinstance(node, ast.Call):
@@ -158,6 +160,13 @@ class _Form:
 def _fixed(node: tuple) -> bool:
     """Whether this is what a value is compared with: a number, or a number of times something."""
     return node[0] == "num" or (node[0] == "*" and node[1][0] == "num")
+
+
+def _sources(node: tuple) -> set[tuple]:
+    """The data a value is made of: close, volume and other tickers."""
+    if node[0] == "name" or node[:2] == ("call", "series"):
+        return {node}
+    return set().union(*(_sources(part) for part in node if isinstance(part, tuple)))
 
 
 def _short(text: str) -> str:

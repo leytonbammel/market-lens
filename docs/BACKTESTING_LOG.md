@@ -1,8 +1,10 @@
 # Backtesting log
 
+**Paused at the user's request on 2026-12-24** at a finished, released milestone. Nothing is half done.
+
 Work happens on `backtesting-dev` (worktree `~/files/projects/market-lens-dev`), because the running
 app serves this repository's main folder. `backtesting` is fast-forwarded at tested milestones.
-Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6389), API on 8100.
+The test database, its containers and the API on 8100 were removed when the work was paused.
 
 ## Done
 - Engine, script language, API (`/backtest`, `/check`, `/sweep`, `/stress`).

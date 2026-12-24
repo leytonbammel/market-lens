@@ -94,6 +94,11 @@ def test_a_multiple_or_a_recent_condition_changes_the_mark(other):
     assert to_blocks(other)["mark"] != to_blocks("enter(close > 1.1 * ema(close, 9))")["mark"]
 
 
+def test_sides_with_other_data_are_not_turned_round():
+    a, b = (to_blocks(f"enter(every({rule}, 3))")["mark"] for rule in ("1.1 * close > volume", "volume < 1.1 * close"))
+    assert a != b
+
+
 def test_several_rules_are_any_of_them():
     twice = to_blocks("enter(close > 5)\nenter(volume > 9)")
     assert twice["blocks"]["enter"]["join"] == "any"

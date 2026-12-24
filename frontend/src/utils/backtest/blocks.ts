@@ -305,14 +305,8 @@ function numberBounds(value: number, peerKind?: OperandKind): ParamBounds {
 
 function timesBounds(value: number): ParamBounds {
   const clean = Number.isFinite(value) ? Number(value.toFixed(6)) : 1
-  let step = 0.1
-  if (Math.abs(clean * 10 - Math.round(clean * 10)) > 1e-6) {
-    if (Math.abs(clean * 20 - Math.round(clean * 20)) <= 1e-6) {
-      step = 0.05
-    } else {
-      step = 0.01
-    }
-  }
+  // The same step for 1.1 as for 1.05, so that the slider can always go back
+  const step = Math.abs(clean * 20 - Math.round(clean * 20)) <= 1e-6 ? 0.05 : 0.01
   return computeBounds(clean, 0.5, 3, step, MIN_CONDITION_TIMES, MAX_CONDITION_TIMES, false)
 }
 
@@ -1650,10 +1644,10 @@ function sanitizeGroup(raw: unknown, depth: number, fallbackId: string): Group |
         supportsConditionTimes(right.kind) &&
         typeof itemRec.times === 'number' &&
         Number.isFinite(itemRec.times) &&
-        itemRec.times >= MIN_CONDITION_TIMES &&
-        itemRec.times <= MAX_CONDITION_TIMES
+        itemRec.times > 0
       ) {
-        cond.times = Number(itemRec.times.toFixed(6))
+        const times = Math.min(MAX_CONDITION_TIMES, Math.max(MIN_CONDITION_TIMES, itemRec.times))
+        cond.times = Number(times.toFixed(6))
       }
       if (typeof itemRec.days === 'number' && Number.isFinite(itemRec.days) && itemRec.days > 1) {
         cond.days = Math.min(MAX_WINDOW, Math.max(1, Math.round(itemRec.days)))

@@ -408,9 +408,13 @@ export default function PortfolioView({
 
   const backtestDisabledReason = hasAnyInvalidDraft
     ? (invalidHint ?? 'Fix invalid weights before testing in Backtest.')
-    : previewTotal <= 0 || !hasValidPositiveWeights || !backtestPercentages
-      ? 'Enter at least one positive weight to test in Backtest.'
-      : null
+    : isPlaceholderData && !hasUncommittedInput
+      ? 'Available once the portfolio has been updated.'
+      : previewTotal <= 0 || !hasValidPositiveWeights
+        ? 'Enter at least one positive weight to test in Backtest.'
+        : !backtestPercentages
+          ? 'None of the assets with a weight can be held in this range.'
+          : null
 
   const handleTestInBacktest = () => {
     if (backtestDisabledReason || !backtestPercentages) return

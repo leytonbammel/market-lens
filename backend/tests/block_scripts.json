@@ -53,6 +53,6 @@
  },
  {
   "name": "Volume breakout",
-  "script": "# Entry rules\nhigh_days = param(\"Entry prior high days\", 20, 5, 250, 5)\nentry_high = lag(highest(close, high_days), 1)\nentry_cond = close > entry_high\nvol_avg_days = param(\"Entry volume average days\", 20, 2, 252, 1)\nentry_vol_avg = sma(volume, vol_avg_days)\nentry_mult = param(\"Entry volume average multiple\", 1.2, 0.5, 3, 0.1)\nentry_cond_2 = volume > entry_mult * entry_vol_avg\nenter(entry_cond and entry_cond_2)\n\n# Exit rules\nlow_days = param(\"Exit prior low days\", 10, 5, 250, 5)\nexit_low = lag(lowest(close, low_days), 1)\nexit(close < exit_low)"
+  "script": "# Entry rules\nhigh_days = param(\"Entry prior high days\", 20, 5, 250, 5)\nentry_high = lag(highest(close, high_days), 1)\nentry_cond = close > entry_high\nvol_avg_days = param(\"Entry volume average days\", 20, 2, 252, 1)\nentry_vol_avg = sma(volume, vol_avg_days)\nentry_mult = param(\"Entry volume average multiple\", 1.2, 0.5, 3, 0.05)\nentry_cond_2 = volume > entry_mult * entry_vol_avg\nenter(entry_cond and entry_cond_2)\n\n# Exit rules\nlow_days = param(\"Exit prior low days\", 10, 5, 250, 5)\nexit_low = lag(lowest(close, low_days), 1)\nexit(close < exit_low)"
  }
 ]

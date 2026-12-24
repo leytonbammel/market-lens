@@ -215,7 +215,14 @@ export default function ConditionRow({
                   step={1}
                   whole
                   clamp={false}
-                  onCommit={(days) => onChange({ ...condition, days })}
+                  onCommit={(days) => {
+                    if (days > 1) {
+                      onChange({ ...condition, days })
+                    } else {
+                      const { days: _d, within: _w, ...rest } = condition
+                      onChange(rest)
+                    }
+                  }}
                 />
                 <span className="bt-inline-text">bars</span>
               </label>

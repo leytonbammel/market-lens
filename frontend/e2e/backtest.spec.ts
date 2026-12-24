@@ -1564,7 +1564,7 @@ test.describe('Backtest view', () => {
     await expect(preview).toBeVisible()
     await expect(preview).toContainText('param("Entry volume average days", 20, 2, 252, 1)')
     await expect(preview).toContainText('entry_vol_avg = sma(volume, vol_avg_days)')
-    await expect(preview).toContainText('param("Entry volume average multiple", 1.5, 0.5, 3, 0.1)')
+    await expect(preview).toContainText('param("Entry volume average multiple", 1.5, 0.5, 3, 0.05)')
     await expect(preview).toContainText('param("Entry recent bars", 5, 2, 30, 1)')
     await expect(preview).toContainText('enter(any_in(volume > entry_mult * entry_vol_avg, entry_days))')
 

@@ -1344,7 +1344,7 @@ describe('condition times and within (Task 13)', () => {
       ]),
     })
     const timesScript = compileBlocks(timesOnly)
-    expect(timesScript).toContain('param("Entry volume average multiple", 1.5, 0.5, 3, 0.1)')
+    expect(timesScript).toContain('param("Entry volume average multiple", 1.5, 0.5, 3, 0.05)')
     expect(timesScript).toContain('enter(volume > entry_mult * entry_vol_avg)')
 
     const fineStep05 = base({
@@ -1409,7 +1409,7 @@ describe('condition times and within (Task 13)', () => {
       ]),
     })
     const bothScript = compileBlocks(both)
-    expect(bothScript).toContain('param("Entry volume average multiple", 1.5, 0.5, 3, 0.1)')
+    expect(bothScript).toContain('param("Entry volume average multiple", 1.5, 0.5, 3, 0.05)')
     expect(bothScript).toContain('param("Entry recent bars", 5, 2, 30, 1)')
     expect(bothScript).toContain('enter(any_in(volume > entry_mult * entry_vol_avg, entry_days))')
 
@@ -1597,7 +1597,7 @@ describe('condition times and within (Task 13)', () => {
     expect(items[2].times).toBeUndefined()
     expect(items[2].days).toBe(4)
     expect(items[2].within).toBeUndefined()
-    expect(items[3].times).toBeUndefined()
+    expect(items[3].times).toBe(100)
     expect(items[4].times).toBeUndefined()
     expect(items[5].times).toBeUndefined()
 
