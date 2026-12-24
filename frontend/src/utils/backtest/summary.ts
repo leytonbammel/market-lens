@@ -97,7 +97,9 @@ export function buildBacktestVerdict(result: BacktestSuccessResponse): string {
   const closed = result.trade_summary.closed
   if (closed === 0) {
     parts.push(
-      'No closed trades were recorded over this window, so there is little trade evidence to judge.'
+      result.trade_summary.open > 0
+        ? 'Every position it opened was still held at the end, so there are no finished trades to judge it by.'
+        : 'It held nothing in this period.'
     )
   } else if (closed < LOW_TRADE_THRESHOLD) {
     parts.push(

@@ -345,6 +345,11 @@ describe('backtest verdict & formatting utilities', () => {
     expect(verdict.toLowerCase()).not.toContain('buy')
     expect(verdict.toLowerCase()).not.toContain('sell')
 
+    const none = (open: number) =>
+      buildBacktestVerdict({ ...sampleResult, trade_summary: { ...sampleResult.trade_summary, closed: 0, open } })
+    expect(none(4)).toContain('Every position it opened was still held at the end')
+    expect(none(0)).toContain('It held nothing in this period.')
+
     // Lower return but higher Sharpe than holding
     const lowerRetHigherSharpe: BacktestSuccessResponse = {
       ...sampleResult,

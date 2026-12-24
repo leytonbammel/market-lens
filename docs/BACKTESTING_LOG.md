@@ -54,9 +54,10 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
   the 20 days after compared with a usual 20 days (shows whether a stop helped).
 - Script editor: names completed while typing (Tab, or Ctrl+Space), the arguments of the current function
   shown below, full highlighting, and undo of a completion in one step.
+- Portfolio tab: "Test in Backtest" opens the weights set there as a strategy, and says when they were
+  fitted to the same prices.
 
 ## Ideas, by value
-- Portfolio tab: a button that tests the weights set there as an "Own weights" strategy (in progress).
 - Open, high and low prices: intraday stops and fills at the open. Needs a database change.
 
 ## Known limits
