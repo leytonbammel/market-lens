@@ -1,0 +1,73 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createDefaultBlockStrategy } from '../src/utils/backtest/blocksMeta.ts'
+import { BACKTEST_STORAGE_KEY } from '../src/utils/backtest/storage.ts'
+
+const SCRIPT = '# mine\nenter(close > param("Days", 5, 1, 9))'
+
+/** A freshly loaded backtest store, as after a page reload. */
+async function loadStore(stored: Record<string, unknown> | null) {
+  const items = new Map<string, string>()
+  if (stored) items.set(BACKTEST_STORAGE_KEY, JSON.stringify({ state: stored, version: 0 }))
+  const localStorage = {
+    getItem: (k: string) => items.get(k) ?? null,
+    setItem: (k: string, v: string) => void items.set(k, v),
+    removeItem: (k: string) => void items.delete(k),
+  }
+  vi.stubGlobal('localStorage', localStorage)
+  vi.stubGlobal('window', { location: { search: '' }, localStorage })
+  vi.resetModules()
+  const { useBacktestStore } = await import('../src/store/useBacktestStore.ts')
+  return { store: useBacktestStore, saved: () => JSON.parse(items.get(BACKTEST_STORAGE_KEY) ?? '{}').state }
+}
+
+async function converted() {
+  const first = await loadStore(null)
+  const st = first.store.getState()
+  st.setScript(SCRIPT)
+  st.setParam('Days', 7)
+  const cur = first.store.getState().strategy
+  first.store
+    .getState()
+    .applyConvertedBlocks({ strategyId: cur.id, script: cur.script, params: { ...cur.params } }, createDefaultBlockStrategy())
+  return first
+}
+
+describe('the kept script', () => {
+  beforeEach(() => vi.unstubAllGlobals())
+
+  it('survives a reload and restores script and parameters', async () => {
+    const first = await converted()
+    first.store.getState().setBlocks({ ...createDefaultBlockStrategy(), rebalance: 'monthly' })
+    const second = await loadStore(first.saved())
+    expect(second.store.getState().strategy.keptScript).toEqual({ script: SCRIPT, params: { Days: 7 } })
+    second.store.getState().restoreSavedScript()
+    expect(second.store.getState().strategy).toMatchObject({ kind: 'script', script: SCRIPT, params: { Days: 7 } })
+  })
+
+  it('loads stored data from before it existed, and ignores a broken one', async () => {
+    const first = await converted()
+    const saved = first.saved()
+    delete saved.strategy.keptScript
+    expect((await loadStore(saved)).store.getState().strategy.keptScript ?? null).toBeNull()
+    saved.strategy.keptScript = { script: 5, params: 'x' }
+    expect((await loadStore(saved)).store.getState().strategy.keptScript ?? null).toBeNull()
+  })
+
+  it('comes back with undo of a template pick', async () => {
+    const { store } = await converted()
+    const { getTemplateById } = await import('../src/utils/backtest/templates.ts')
+    const tpl = getTemplateById('buy_and_hold') ?? (await import('../src/utils/backtest/templates.ts')).BACKTEST_TEMPLATES[1]
+    store.getState().applyTemplate(tpl, [], 'Loaded template')
+    expect(store.getState().strategy.keptScript ?? null).toBeNull()
+    store.getState().restoreReplacedDraft()
+    expect(store.getState().strategy.keptScript).toEqual({ script: SCRIPT, params: { Days: 7 } })
+  })
+
+  it('stays after Edit as script, and restores the script and parameters', async () => {
+    const { store } = await converted()
+    store.getState().convertBlocksToScript()
+    expect(store.getState().strategy.keptScript).toEqual({ script: SCRIPT, params: { Days: 7 } })
+    store.getState().restoreSavedScript()
+    expect(store.getState().strategy).toMatchObject({ kind: 'script', script: SCRIPT, params: { Days: 7 } })
+  })
+})

@@ -49,6 +49,11 @@ describe('describeBestTrades', () => {
       expect(t).not.toContain('% of the profit')
     }
   })
+  it('says lost, not a negative amount, when the best trades lost money', () => {
+    const t = describeBestTrades(trades(-1000, -300))
+    expect(t).toContain('lost 300')
+    expect(t).not.toContain('-300')
+  })
   it('is null for null fields or a missing field', () => {
     expect(describeBestTrades(trades(null, 5))).toBeNull()
     expect(describeBestTrades(trades(100, null))).toBeNull()

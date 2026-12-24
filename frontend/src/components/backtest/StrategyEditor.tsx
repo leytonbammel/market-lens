@@ -158,6 +158,7 @@ export default function StrategyEditor({
   const [viewMode, setViewMode] = useState<'blocks' | 'script'>(strategyKind)
   const [convert, setConvert] = useState<ConvertState>({ kind: 'idle' })
   const convertingRef = useRef(false)
+  const genRef = useRef(0)
   const mountedRef = useRef(true)
   const scriptTabRef = useRef<HTMLButtonElement>(null)
   const strategyIdRef = useRef(strategyId)
@@ -167,6 +168,13 @@ export default function StrategyEditor({
   useEffect(() => {
     setViewMode(strategyKind)
   }, [strategyKind, strategyId])
+
+  // Another strategy: drop the busy state; the answer of the earlier one is ignored.
+  useEffect(() => {
+    genRef.current += 1
+    convertingRef.current = false
+    setConvert((c) => (c.kind === 'busy' ? { kind: 'idle' } : c))
+  }, [strategyId])
 
   useEffect(() => {
     mountedRef.current = true
@@ -316,6 +324,7 @@ export default function StrategyEditor({
   const startConversion = async () => {
     if (convertingRef.current) return
     convertingRef.current = true
+    const gen = genRef.current
     setConvert({ kind: 'busy' })
     let outcome: ConvertScriptOutcome
     try {
@@ -323,6 +332,7 @@ export default function StrategyEditor({
     } catch {
       outcome = { status: 'refused', reason: 'The script could not be converted. It is unchanged.' }
     }
+    if (gen !== genRef.current) return
     convertingRef.current = false
     if (!mountedRef.current) return
     if (outcome.status === 'converted') setConvert({ kind: 'converted', plots: outcome.plots })

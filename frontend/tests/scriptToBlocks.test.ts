@@ -1,9 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BlocksResponse } from '../src/api/backtestApi.ts'
 import { useBacktestStore } from '../src/store/useBacktestStore.ts'
 import { compileBlocks } from '../src/utils/backtest/blocks.ts'
 import { createDefaultBlockStrategy } from '../src/utils/backtest/blocksMeta.ts'
 import {
+  CONVERT_TIMEOUT_MS,
+  LESS_DATA_REASON,
+  paramsToAsk,
   NETWORK_REASON,
   NOT_THE_SAME_REASON,
   scriptToBlocks,
@@ -126,15 +129,15 @@ describe('converting a script in the store', () => {
     const s = useBacktestStore.getState().strategy
     const from = { strategyId: s.id, script: s.script, params: { ...s.params } }
     useBacktestStore.getState().applyConvertedBlocks(from, createDefaultBlockStrategy())
-    expect(useBacktestStore.getState().savedScriptUndo).toBe(from.script)
+    expect(useBacktestStore.getState().strategy.keptScript).toEqual({ script: from.script, params: from.params })
     useBacktestStore.getState().setBlocks({ ...createDefaultBlockStrategy(), rebalance: 'monthly' })
-    expect(useBacktestStore.getState().savedScriptUndo).toBe(from.script)
+    expect(useBacktestStore.getState().strategy.keptScript).toEqual({ script: from.script, params: from.params })
     useBacktestStore.getState().restoreSavedScript()
     expect(useBacktestStore.getState().strategy.script).toBe(from.script)
 
     useBacktestStore.getState().applyConvertedBlocks(from, createDefaultBlockStrategy())
     useBacktestStore.getState().undoConvertedScript()
-    expect(useBacktestStore.getState().savedScriptUndo).toBeNull()
+    expect(useBacktestStore.getState().strategy.keptScript ?? null).toBeNull()
   })
 
   it('starts the block history afresh on conversion', () => {
@@ -145,5 +148,43 @@ describe('converting a script in the store', () => {
     const from = { strategyId: s.id, script: s.script, params: { ...s.params } }
     useBacktestStore.getState().applyConvertedBlocks(from, createDefaultBlockStrategy())
     expect(useBacktestStore.getState().blockHistory[s.id]).toEqual({ past: [], future: [] })
+  })
+})
+
+describe('paramsToAsk', () => {
+  it('uses resolved values only for the current, valid check', () => {
+    const resolved = { Days: 9 }
+    const stored = { Days: 7 }
+    expect(paramsToAsk(true, true, resolved, stored)).toBe(resolved)
+    expect(paramsToAsk(false, true, resolved, stored)).toBe(stored)
+    expect(paramsToAsk(true, false, resolved, stored)).toBe(stored)
+  })
+})
+
+describe('scriptToBlocks limits and reasons', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('ends a hanging request as a network failure after 15 seconds', async () => {
+    vi.useFakeTimers()
+    let aborted = false
+    const post = vi.fn((_req: unknown, signal?: AbortSignal) => {
+      signal?.addEventListener('abort', () => (aborted = true))
+      return new Promise<BlocksResponse>(() => {})
+    })
+    const pending = scriptToBlocks('s', {}, post)
+    await vi.advanceTimersByTimeAsync(CONVERT_TIMEOUT_MS - 1)
+    expect(aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(2)
+    expect(await pending).toEqual({ ok: false, kind: 'network', reason: NETWORK_REASON })
+    expect(aborted).toBe(true)
+  })
+
+  it('says what may differ when marks differ and the script plots or loads a series', async () => {
+    for (const [script, plots] of [['plot(close)', false], ['enter(series("FRED:X") > 1)', false], ['s', true]] as const) {
+      const post = vi.fn().mockResolvedValueOnce(good('a', { plots })).mockResolvedValueOnce(good('b'))
+      expect(await scriptToBlocks(script, {}, post)).toMatchObject({ ok: false, reason: LESS_DATA_REASON })
+    }
+    const post = vi.fn().mockResolvedValueOnce(good('a')).mockResolvedValueOnce(good('b'))
+    expect(await scriptToBlocks('enter(close > 1)', {}, post)).toMatchObject({ reason: NOT_THE_SAME_REASON })
   })
 })

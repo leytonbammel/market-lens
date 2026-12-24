@@ -101,7 +101,6 @@ export interface BacktestState {
   dirty: boolean
   replacedDraftUndo: ReplacedDraftUndo | null
   detachedBlocksUndo: BlockStrategy | null
-  savedScriptUndo: string | null
   convertedScriptUndo: ConvertedScriptUndo | null
   blockHistory: Record<string, BlockHistoryEntry>
   blockParamBaseline: Record<string, number>
@@ -179,7 +178,6 @@ export const useBacktestStore = create<BacktestState>()(
       dirty: false,
       replacedDraftUndo: null,
       detachedBlocksUndo: null,
-      savedScriptUndo: null,
       convertedScriptUndo: null,
       blockHistory: {},
       blockParamBaseline: INITIAL_STRATEGY.blocks
@@ -200,7 +198,6 @@ export const useBacktestStore = create<BacktestState>()(
           strategy,
           dirty: true,
           detachedBlocksUndo: null,
-          savedScriptUndo: null,
           blockParamBaseline: strategy.blocks ? extractBlockParamValues(strategy.blocks) : {},
           lastSliderEdit: null,
         }),
@@ -241,7 +238,6 @@ export const useBacktestStore = create<BacktestState>()(
           settings: sanitizeBacktestSettings(settings),
           benchmark: sanitizeBenchmark(benchmark),
           detachedBlocksUndo: null,
-          savedScriptUndo: null,
           blockParamBaseline: strategy.blocks ? extractBlockParamValues(strategy.blocks) : {},
           lastSliderEdit: null,
         })),
@@ -261,7 +257,6 @@ export const useBacktestStore = create<BacktestState>()(
             settings: { ...prev.settings },
             benchmark: prev.benchmark,
             detachedBlocksUndo: null,
-            savedScriptUndo: null,
             blockParamBaseline: prev.strategy.blocks
               ? extractBlockParamValues(prev.strategy.blocks)
               : {},
@@ -369,7 +364,6 @@ export const useBacktestStore = create<BacktestState>()(
           const snapshot = cloneBlocks(state.strategy.blocks)
           return {
             detachedBlocksUndo: snapshot,
-            savedScriptUndo: null,
             strategy: {
               ...state.strategy,
               kind: 'script',
@@ -385,16 +379,19 @@ export const useBacktestStore = create<BacktestState>()(
         set((state) => {
           if (!state.detachedBlocksUndo) return state
           const restored = cloneBlocks(state.detachedBlocksUndo)
-          const prevScript = state.strategy.kind === 'script' ? state.strategy.script : null
+          const cur = state.strategy
           return {
             detachedBlocksUndo: null,
-            savedScriptUndo: prevScript,
             strategy: {
-              ...state.strategy,
+              ...cur,
               kind: 'blocks',
               blocks: restored,
               script: compileBlocks(restored),
               params: {},
+              keptScript:
+                cur.kind === 'script'
+                  ? { script: cur.script, params: { ...cur.params } }
+                  : (cur.keptScript ?? null),
             },
             lastSliderEdit: null,
           }
@@ -402,20 +399,23 @@ export const useBacktestStore = create<BacktestState>()(
 
       switchToBlocksFromScript: () =>
         set((state) => {
-          const prevScript = state.strategy.kind === 'script' ? state.strategy.script : null
+          const cur = state.strategy
           const nextBlocks = state.detachedBlocksUndo
             ? cloneBlocks(state.detachedBlocksUndo)
             : createDefaultBlockStrategy()
           return {
-            savedScriptUndo: prevScript,
             detachedBlocksUndo: null,
             blockParamBaseline: extractBlockParamValues(nextBlocks),
             strategy: {
-              ...state.strategy,
+              ...cur,
               kind: 'blocks',
               blocks: nextBlocks,
               script: compileBlocks(nextBlocks),
               params: {},
+              keptScript:
+                cur.kind === 'script'
+                  ? { script: cur.script, params: { ...cur.params } }
+                  : (cur.keptScript ?? null),
             },
             lastSliderEdit: null,
           }
@@ -423,17 +423,18 @@ export const useBacktestStore = create<BacktestState>()(
 
       restoreSavedScript: () =>
         set((state) => {
-          if (state.savedScriptUndo === null) return state
+          const kept = state.strategy.keptScript
+          if (!kept) return state
           const prevBlocks = state.strategy.blocks ? cloneBlocks(state.strategy.blocks) : null
           return {
-            savedScriptUndo: null,
             detachedBlocksUndo: prevBlocks,
             strategy: {
               ...state.strategy,
               kind: 'script',
               blocks: null,
-              script: state.savedScriptUndo,
-              params: {},
+              script: kept.script,
+              params: { ...kept.params },
+              keptScript: null,
             },
             lastSliderEdit: null,
           }
@@ -461,10 +462,16 @@ export const useBacktestStore = create<BacktestState>()(
             params: { ...cur.params },
             blocksScript,
           },
-          savedScriptUndo: cur.script,
           blockHistory: { ...get().blockHistory, [cur.id]: { past: [], future: [] } },
           blockParamBaseline: extractBlockParamValues(next),
-          strategy: { ...cur, kind: 'blocks', blocks: next, script: blocksScript, params: {} },
+          strategy: {
+            ...cur,
+            kind: 'blocks',
+            blocks: next,
+            script: blocksScript,
+            params: {},
+            keptScript: { script: cur.script, params: { ...cur.params } },
+          },
           lastSliderEdit: null,
         })
         return true
@@ -486,13 +493,13 @@ export const useBacktestStore = create<BacktestState>()(
         set({
           dirty: true,
           convertedScriptUndo: null,
-          savedScriptUndo: null,
           strategy: {
             ...cur,
             kind: 'script',
             blocks: null,
             script: undo.script,
             params: { ...undo.params },
+            keptScript: null,
           },
           blockParamBaseline: {},
           lastSliderEdit: null,
@@ -635,7 +642,6 @@ export const useBacktestStore = create<BacktestState>()(
                 : null,
             dirty: false,
             detachedBlocksUndo: null,
-            savedScriptUndo: null,
             blockParamBaseline: blocks ? extractBlockParamValues(blocks) : {},
             lastSliderEdit: null,
             strategy: {
@@ -706,7 +712,6 @@ export const useBacktestStore = create<BacktestState>()(
           dirty: clean.dirty ?? false,
           needs: EMPTY_NEEDS,
           detachedBlocksUndo: null,
-          savedScriptUndo: null,
           blockHistory: {},
           blockParamBaseline: clean.strategy.blocks
             ? extractBlockParamValues(clean.strategy.blocks)

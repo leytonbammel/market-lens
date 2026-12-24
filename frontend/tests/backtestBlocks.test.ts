@@ -759,7 +759,7 @@ describe('validateBlocks, sanitizeBlocks, and describeBlocks', () => {
     // Switching to Blocks saves the script so it can be restored
     useBacktestStore.getState().switchToBlocksFromScript()
     expect(useBacktestStore.getState().strategy.kind).toBe('blocks')
-    expect(useBacktestStore.getState().savedScriptUndo).toBe(customScript)
+    expect(useBacktestStore.getState().strategy.keptScript?.script).toBe(customScript)
 
     useBacktestStore.getState().restoreSavedScript()
     expect(useBacktestStore.getState().strategy.kind).toBe('script')

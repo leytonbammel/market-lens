@@ -36,7 +36,14 @@ export const BACKTEST_LIMITS = {
 
 export type StrategyKind = 'script' | 'blocks'
 
+/** The script a strategy was before it became blocks, with its parameter values. */
+export interface KeptScript {
+  script: string
+  params: Record<string, number>
+}
+
 export interface Strategy {
+  keptScript?: KeptScript | null
   id: string
   name: string
   kind: StrategyKind
@@ -186,6 +193,13 @@ export function sanitizeBenchmark(raw: unknown): string | null {
   return TICKER_RE.test(canon) ? canon : DEFAULT_BACKTEST_BENCHMARK
 }
 
+export function sanitizeKeptScript(raw: unknown): KeptScript | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const rec = raw as Record<string, unknown>
+  if (typeof rec.script !== 'string' || rec.script.length === 0) return null
+  return { script: rec.script.slice(0, MAX_SCRIPT_LENGTH), params: sanitizeParams(rec.params) }
+}
+
 export function sanitizeStrategy(raw: unknown, fallback: Strategy): Strategy {
   if (!raw || typeof raw !== 'object') return { ...fallback, params: { ...fallback.params } }
   const rec = raw as Record<string, unknown>
@@ -207,7 +221,10 @@ export function sanitizeStrategy(raw: unknown, fallback: Strategy): Strategy {
         ? rec.script.slice(0, MAX_SCRIPT_LENGTH)
         : fallback.script
   const params = sanitizeParams(rec.params)
-  return { id, name, kind, script, blocks: kind === 'blocks' ? blocks : null, params }
+  const out: Strategy = { id, name, kind, script, blocks: kind === 'blocks' ? blocks : null, params }
+  const kept = sanitizeKeptScript(rec.keptScript)
+  if (kept) out.keptScript = kept
+  return out
 }
 
 export function parsePersistedBacktestState(

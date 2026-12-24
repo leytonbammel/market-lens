@@ -38,7 +38,7 @@ export function describeBestTrades(
   if (!best || best.profit === null || t.profit === null || !Number.isFinite(t.profit)) return null
   const subject = `The best ${count} of ${t.count} trades`
   if (t.profit <= 0) {
-    return `The trades lost money overall, so there is no share of profit to give. ${subject} made ${formatMoney(best.profit)}.`
+    return `The trades lost money overall, so there is no share of profit to give. ${subject} ${best.profit < 0 ? 'lost' : 'made'} ${formatMoney(Math.abs(best.profit))}.`
   }
   if (best.profit > t.profit) {
     return `${subject} made more than the whole profit: the other trades lost money together.`

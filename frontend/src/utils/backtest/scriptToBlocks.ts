@@ -1,7 +1,24 @@
 import type { BlocksResponse, CheckRequest } from '../../api/backtestApi.ts'
 import { compileBlocks, sanitizeBlocks, validateBlocks, type BlockStrategy } from './blocks.ts'
 
-export type PostBlocks = (request: CheckRequest) => Promise<BlocksResponse>
+export type PostBlocks = (request: CheckRequest, signal?: AbortSignal) => Promise<BlocksResponse>
+
+export const CONVERT_TIMEOUT_MS = 15_000
+export const LESS_DATA_REASON =
+  'Blocks would load less price history or fewer series than this script, so results could differ.'
+
+/**
+ * The parameter values to ask with: the checked, resolved ones only when the check belongs to the
+ * script as it is now (it may still be the answer for the previous script), else the stored ones.
+ */
+export function paramsToAsk(
+  checkIsCurrent: boolean,
+  checkOk: boolean,
+  resolved: Record<string, number>,
+  stored: Record<string, number>
+): Record<string, number> {
+  return checkIsCurrent && checkOk ? resolved : stored
+}
 
 export type ScriptToBlocksResult =
   | { ok: true; blocks: BlockStrategy; plots: boolean }
@@ -26,6 +43,30 @@ const notTheSame = (): ScriptToBlocksResult => ({
  * compile them, post the result and compare the two marks. Blocks that fail the check are never returned.
  */
 export async function scriptToBlocks(
+  script: string,
+  params: Record<string, number>,
+  rawPost: PostBlocks,
+  timeoutMs = CONVERT_TIMEOUT_MS
+): Promise<ScriptToBlocksResult> {
+  // One limit for both calls: a hanging request ends as a network failure.
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort()
+      reject(new Error('timeout'))
+    }, timeoutMs)
+  })
+  timeout.catch(() => undefined)
+  const post: PostBlocks = (request) => Promise.race([rawPost(request, controller.signal), timeout])
+  try {
+    return await convert(script, params, post)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function convert(
   script: string,
   params: Record<string, number>,
   post: PostBlocks
@@ -65,6 +106,11 @@ export async function scriptToBlocks(
     return { ok: false, kind: 'network', reason: NETWORK_REASON }
   }
   if (!second.ok || second.mark === null || second.mark === undefined) return notTheSame()
-  if (second.mark !== first.mark) return notTheSame()
+  if (second.mark !== first.mark) {
+    const loadsMore = first.plots === true || /\bseries\s*\(/.test(script) || /\bplot\s*\(/.test(script)
+    return loadsMore
+      ? { ok: false, kind: 'refused', reason: LESS_DATA_REASON }
+      : notTheSame()
+  }
   return { ok: true, blocks, plots: first.plots === true }
 }

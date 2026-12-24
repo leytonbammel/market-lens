@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import '../../backtest.css'
 import { postBacktestBlocks, useScriptCheck, type BacktestRequest } from '../../api/backtestApi.ts'
-import { scriptToBlocks } from '../../utils/backtest/scriptToBlocks.ts'
+import { paramsToAsk, scriptToBlocks } from '../../utils/backtest/scriptToBlocks.ts'
 import { useUploadedSeries } from '../../api/marketApi.ts'
 import { useBacktestRunStore, type BacktestRunHistoryItem } from '../../store/useBacktestRunStore.ts'
 import { useBacktestStore } from '../../store/useBacktestStore.ts'
@@ -113,7 +113,6 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
   const autoUpdate = useBacktestStore((s) => s.autoUpdate)
   const needs = useBacktestStore((s) => s.needs)
   const detachedBlocksUndo = useBacktestStore((s) => s.detachedBlocksUndo)
-  const savedScriptUndo = useBacktestStore((s) => s.savedScriptUndo)
   const convertedScriptUndo = useBacktestStore((s) => s.convertedScriptUndo)
   const blockHistory = useBacktestStore((s) => s.blockHistory)
   const blockParamBaseline = useBacktestStore((s) => s.blockParamBaseline)
@@ -517,7 +516,7 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
     const start = useBacktestStore.getState().strategy
     if (start.kind !== 'script') return { status: 'stale' }
     const from = { strategyId: start.id, script: start.script, params: { ...start.params } }
-    const asked = checkResult?.ok ? resolvedParams : start.params
+    const asked = paramsToAsk(isCurrentScriptChecked, checkResult?.ok === true, resolvedParams, start.params)
     const result = await scriptToBlocks(from.script, { ...asked }, postBacktestBlocks)
     if (!result.ok) {
       const now = useBacktestStore.getState().strategy
@@ -531,7 +530,7 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
     return useBacktestStore.getState().applyConvertedBlocks(from, result.blocks)
       ? { status: 'converted', plots: result.plots }
       : { status: 'stale' }
-  }, [checkResult, resolvedParams])
+  }, [checkResult, resolvedParams, isCurrentScriptChecked])
 
   const handleUndoConversion = useCallback((): string | null => {
     const restored = useBacktestStore.getState().undoConvertedScript()
@@ -874,7 +873,7 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
               canUndoBlocks={canUndoBlocks}
               canRedoBlocks={canRedoBlocks}
               hasDetachedBlocksUndo={detachedBlocksUndo !== null}
-              hasSavedScriptUndo={savedScriptUndo !== null}
+              hasSavedScriptUndo={Boolean(strategy.keptScript)}
               hasConvertedUndo={convertedScriptUndo !== null}
               onConvertScriptToBlocks={handleConvertScript}
               onUndoConversion={handleUndoConversion}
