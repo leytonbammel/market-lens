@@ -543,8 +543,7 @@ class Compiler {
       supportsConditionTimes(cond.right.kind) &&
       cond.times !== undefined &&
       Number.isFinite(cond.times) &&
-      cond.times > 0 &&
-      cond.times !== 1
+      cond.times > 0
     ) {
       const rightMeta = OPERAND_META[cond.right.kind]
       const rightTickerTag =
@@ -1652,8 +1651,7 @@ function sanitizeGroup(raw: unknown, depth: number, fallbackId: string): Group |
         typeof itemRec.times === 'number' &&
         Number.isFinite(itemRec.times) &&
         itemRec.times >= MIN_CONDITION_TIMES &&
-        itemRec.times <= MAX_CONDITION_TIMES &&
-        itemRec.times !== 1
+        itemRec.times <= MAX_CONDITION_TIMES
       ) {
         cond.times = Number(itemRec.times.toFixed(6))
       }
@@ -1946,8 +1944,7 @@ function describeGroup(group: Group): string {
       supportsConditionTimes(item.right.kind) &&
       item.times !== undefined &&
       Number.isFinite(item.times) &&
-      item.times > 0 &&
-      item.times !== 1
+      item.times > 0
         ? `${fmtNum(item.times)} × ${rightBase}`
         : rightBase
     const holdSuffix =
