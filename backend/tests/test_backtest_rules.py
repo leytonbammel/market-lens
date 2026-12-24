@@ -147,3 +147,21 @@ def test_what_came_after_a_short_is_seen_from_its_side():
     assert row["after"] == pytest.approx(-(1.001**20 - 1), abs=1e-6) == row["usual"]
     assert run("target(1)")[2]["exits"] == []
     assert run("enter(close > 0)\nexit(close < 0)")[2]["exits"] == []
+
+
+def test_exits_look_no_further_than_a_wipe_out():
+    values = np.full((len(DAYS), 2), 100.0)
+    values[300:, 1] = 500.0  # wipes out the short in B
+    values[290:300, 0] = 101.0
+    script = """
+enter(is_asset("A") and rsi(close, 2) > 200)
+enter_short(is_asset("B") or weekday() == 0)
+exit_short(is_asset("A") and weekday() == 2)
+"""
+    frame = pd.DataFrame(values, DAYS, ["A", "B"])
+    out = run(script, frame=frame, settings=Settings(allow_short=True))[2]
+    assert out["bust"]
+    (row,) = [e for e in out["exits"] if e["reason"] == "rule"]
+    end = DAYS.get_loc(pd.Timestamp("2015-01-01") + pd.offsets.BDay(300))
+    late = [t for t in out["trades"] if t["exit"] and DAYS.get_loc(t["exit"]) + 20 > end]
+    assert late and row["after_count"] <= row["count"] - len([t for t in late if t["ticker"] == "A"])

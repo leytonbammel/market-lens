@@ -452,6 +452,7 @@ export const useBacktestStore = create<BacktestState>()(
               script: kept.script,
               params: { ...kept.params },
               keptScript: null,
+              ...(kept.generated ? { generatedScript: kept.script } : {}),
             },
             lastSliderEdit: null,
           }

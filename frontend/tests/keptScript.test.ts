@@ -166,6 +166,25 @@ describe('the kept script', () => {
     expect(second.getState().strategy.keptScript).toEqual(KEPT)
   })
 
+  it('still knows a restored generated script from one the user wrote', async () => {
+    const { store } = await loadStore(null)
+    const tuneAndReturn = (days: number) => {
+      store.getState().convertBlocksToScript()
+      store.getState().setParam('Days', days)
+      store.getState().switchToBlocksFromScript()
+    }
+    store.getState().setBlocks(createDefaultBlockStrategy())
+    tuneAndReturn(60)
+    store.getState().setBlocks({ ...createDefaultBlockStrategy(), rebalance: 'monthly' })
+    store.getState().convertBlocksToScript()
+    store.getState().switchToBlocksFromScript()
+    store.getState().restoreSavedScript()
+    store.getState().switchToBlocksFromScript()
+    store.getState().setBlocks({ ...createDefaultBlockStrategy(), rebalance: 'monthly' })
+    tuneAndReturn(90)
+    expect(store.getState().strategy.keptScript).toMatchObject({ params: { Days: 90 }, generated: true })
+  })
+
   it('gives every selected asset a share in own weights', async () => {
     const { getTemplateById, resolveTemplateForTickers } = await import('../src/utils/backtest/templates.ts')
     const tickers = Array.from({ length: 12 }, (_, i) => `T${i}`)

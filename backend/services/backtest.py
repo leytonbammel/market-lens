@@ -1025,7 +1025,7 @@ def report(
             pd.DataFrame(
                 np.where(market.close.bars.mask[rows], market.close.data[rows], np.nan),
                 index, market.tickers,
-            ),
+            )[: int(np.argmax(sim.equity <= 0)) + 1 if sim.bust else None],
         ),
         "timing": None if sim.bust
         else backtest_insight.timing(sim.weights, market.close.data[rows], years=years),
