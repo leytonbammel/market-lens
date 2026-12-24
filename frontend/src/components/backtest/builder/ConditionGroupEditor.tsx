@@ -55,6 +55,15 @@ export default function ConditionGroupEditor({
   onMoveDown,
 }: ConditionGroupEditorProps) {
   const ownIssues = issues.filter((i) => i.id === group.id)
+  const mode: 'all' | 'any' | 'none' = group.negate ? 'none' : group.join
+
+  const setMode = (nextMode: 'all' | 'any' | 'none') => {
+    if (nextMode === 'none') {
+      onChange({ ...group, join: 'any', negate: true })
+    } else {
+      onChange({ ...group, join: nextMode, negate: undefined })
+    }
+  }
 
   const updateItem = (idx: number, nextItem: Condition | Group) => {
     const items = [...group.items]
@@ -98,33 +107,32 @@ export default function ConditionGroupEditor({
       <div className="bt-group-head">
         <div className="bt-group-controls">
           {title ? <span className="bt-group-title">{title}</span> : null}
-          <div className="segmented" role="group" aria-label="Match all or any conditions">
+          <div className="segmented" role="group" aria-label="Match all, any, or none of conditions">
             <button
               type="button"
-              className={group.join === 'all' ? 'segmented-btn is-active' : 'segmented-btn'}
-              aria-pressed={group.join === 'all'}
-              onClick={() => onChange({ ...group, join: 'all' })}
+              className={mode === 'all' ? 'segmented-btn is-active' : 'segmented-btn'}
+              aria-pressed={mode === 'all'}
+              onClick={() => setMode('all')}
             >
               All of
             </button>
             <button
               type="button"
-              className={group.join === 'any' ? 'segmented-btn is-active' : 'segmented-btn'}
-              aria-pressed={group.join === 'any'}
-              onClick={() => onChange({ ...group, join: 'any' })}
+              className={mode === 'any' ? 'segmented-btn is-active' : 'segmented-btn'}
+              aria-pressed={mode === 'any'}
+              onClick={() => setMode('any')}
             >
               Any of
             </button>
+            <button
+              type="button"
+              className={mode === 'none' ? 'segmented-btn is-active' : 'segmented-btn'}
+              aria-pressed={mode === 'none'}
+              onClick={() => setMode('none')}
+            >
+              None of
+            </button>
           </div>
-
-          <label className="bt-mini-check">
-            <input
-              type="checkbox"
-              checked={Boolean(group.negate)}
-              onChange={(e) => onChange({ ...group, negate: e.target.checked || undefined })}
-            />
-            <span>Not</span>
-          </label>
         </div>
 
         <div className="bt-item-actions">

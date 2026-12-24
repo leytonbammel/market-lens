@@ -2,6 +2,7 @@ import React, { useEffect, useId, useState } from 'react'
 import type { BacktestSettings, FillTiming } from '../../api/backtestApi.ts'
 import { formatAssumptionsSummary } from '../../utils/backtest/results.ts'
 import { COMMON_PORTFOLIO_BENCHMARKS } from '../../utils/portfolio.ts'
+import NumberField from './NumberField.tsx'
 
 export interface AssumptionsPanelProps {
   settings: BacktestSettings
@@ -17,12 +18,13 @@ function roundPct(fraction: number, decimals = 3): number {
   return Math.round(fraction * 100 * factor) / factor
 }
 
-function DraftNumberField({
+function LabeledNumberField({
   id,
   label,
   value,
   min,
   max,
+  step = 1,
   onCommit,
 }: {
   id: string
@@ -30,49 +32,22 @@ function DraftNumberField({
   value: number
   min: number
   max: number
+  step?: number
   onCommit: (next: number) => void
 }) {
-  const [draft, setDraft] = useState(String(value))
-
-  useEffect(() => {
-    setDraft(String(value))
-  }, [value])
-
-  const commit = () => {
-    const trimmed = draft.trim()
-    if (!trimmed) {
-      setDraft(String(value))
-      return
-    }
-    const parsed = Number(trimmed)
-    if (!Number.isFinite(parsed)) {
-      setDraft(String(value))
-      return
-    }
-    const clamped = Math.min(max, Math.max(min, parsed))
-    setDraft(String(clamped))
-    onCommit(clamped)
-  }
-
   return (
     <div className="bt-field">
       <label htmlFor={id} className="bt-label">
         {label}
       </label>
-      <input
+      <NumberField
         id={id}
-        type="text"
-        inputMode="decimal"
         className="bt-input mono"
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault()
-            commit()
-          }
-        }}
+        value={value}
+        min={min}
+        max={max}
+        step={step}
+        onCommit={onCommit}
       />
     </div>
   )
@@ -134,39 +109,43 @@ export default function AssumptionsPanel({
       {open ? (
         <div id={panelId} className="bt-assumptions-body">
           <div className="bt-assumptions-grid">
-            <DraftNumberField
+            <LabeledNumberField
               id={`${baseId}-capital`}
               label="Starting money"
               value={settings.capital}
               min={1}
               max={1e12}
+              step={1000}
               onCommit={(val) => onUpdateSettings({ capital: val })}
             />
 
-            <DraftNumberField
+            <LabeledNumberField
               id={`${baseId}-fee`}
               label="Fee (%)"
               value={roundPct(settings.fee)}
               min={0}
               max={5}
+              step={0.05}
               onCommit={(val) => onUpdateSettings({ fee: val / 100 })}
             />
 
-            <DraftNumberField
+            <LabeledNumberField
               id={`${baseId}-slip`}
               label="Slippage (%)"
               value={roundPct(settings.slippage)}
               min={0}
               max={5}
+              step={0.05}
               onCommit={(val) => onUpdateSettings({ slippage: val / 100 })}
             />
 
-            <DraftNumberField
+            <LabeledNumberField
               id={`${baseId}-fixed`}
               label="Fixed fee per trade"
               value={settings.fixed_fee}
               min={0}
               max={1e6}
+              step={1}
               onCommit={(val) => onUpdateSettings({ fixed_fee: val })}
             />
 
@@ -194,30 +173,33 @@ export default function AssumptionsPanel({
               ) : null}
             </div>
 
-            <DraftNumberField
+            <LabeledNumberField
               id={`${baseId}-lev`}
               label="Max exposure (%)"
               value={roundPct(settings.max_leverage, 1)}
               min={10}
               max={500}
+              step={10}
               onCommit={(val) => onUpdateSettings({ max_leverage: val / 100 })}
             />
 
-            <DraftNumberField
+            <LabeledNumberField
               id={`${baseId}-borrow`}
               label="Borrow rate (% / yr)"
               value={roundPct(settings.borrow_rate, 2)}
               min={0}
               max={100}
+              step={0.5}
               onCommit={(val) => onUpdateSettings({ borrow_rate: val / 100 })}
             />
 
-            <DraftNumberField
+            <LabeledNumberField
               id={`${baseId}-holdout`}
               label="Out-of-sample share (%)"
               value={roundPct(settings.holdout, 1)}
               min={0}
               max={80}
+              step={5}
               onCommit={(val) => onUpdateSettings({ holdout: val / 100 })}
             />
 
@@ -238,6 +220,9 @@ export default function AssumptionsPanel({
                   if (e.key === 'Enter') {
                     e.preventDefault()
                     commitBenchmark(benchDraft)
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault()
+                    setBenchDraft(benchmark ?? '')
                   }
                 }}
               />

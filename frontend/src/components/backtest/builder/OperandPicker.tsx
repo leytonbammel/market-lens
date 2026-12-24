@@ -7,6 +7,7 @@ import {
   OPERAND_GROUPS,
   OPERAND_META,
 } from '../../../utils/backtest/blocksMeta.ts'
+import NumberField from '../NumberField.tsx'
 
 export interface OperandPickerProps {
   operand: Operand
@@ -50,13 +51,13 @@ export default function OperandPicker({
 
   const handleKindChange = (kind: OperandKind) => {
     const fresh = createDefaultOperand(kind)
-    if (!perAssetOnly && OPERAND_META[kind].supportsTicker && operand.ticker) {
+    if (!perAssetOnly && OPERAND_META[kind].supportsTicker && typeof operand.ticker === 'string') {
       fresh.ticker = operand.ticker
     }
     onChange(fresh)
   }
 
-  const hasTicker = Boolean(operand.ticker && operand.ticker.trim())
+  const isOtherSeries = typeof operand.ticker === 'string'
   const showTickerToggle = !perAssetOnly && meta.supportsTicker
 
   const displayNumber =
@@ -64,10 +65,8 @@ export default function OperandPicker({
       ? Number(((operand.value ?? 0) * 100).toFixed(4))
       : (operand.value ?? meta.defaultValue ?? 0)
 
-  const handleNumberChange = (raw: string) => {
-    const parsed = Number(raw)
-    if (!Number.isFinite(parsed)) return
-    const nextVal = operand.kind === 'number' && percentMode ? parsed / 100 : parsed
+  const handleNumberCommit = (num: number) => {
+    const nextVal = operand.kind === 'number' && percentMode ? num / 100 : num
     onChange({ ...operand, value: nextVal })
   }
 
@@ -96,19 +95,16 @@ export default function OperandPicker({
         {meta.hasWindow ? (
           <label htmlFor={windowId} className="bt-inline-num-wrap">
             <span className="bt-inline-text">over</span>
-            <input
+            <NumberField
               id={windowId}
-              type="number"
-              className="bt-input bt-input--compact mono"
-              aria-label={`${label} bars`}
+              ariaLabel={`${label} bars`}
+              value={operand.n ?? meta.defaultN ?? meta.minWindow}
               min={meta.minWindow}
               max={2000}
               step={1}
-              value={operand.n ?? meta.defaultN ?? meta.minWindow}
-              onChange={(e) => {
-                const v = Number(e.target.value)
-                if (Number.isFinite(v)) onChange({ ...operand, n: Math.round(v) })
-              }}
+              whole
+              clamp={false}
+              onCommit={(n) => onChange({ ...operand, n })}
             />
             <span className="bt-inline-text">bars</span>
           </label>
@@ -117,20 +113,19 @@ export default function OperandPicker({
         {meta.hasValue ? (
           <label htmlFor={valueId} className="bt-inline-num-wrap">
             {meta.valueLabel ? <span className="bt-inline-text">{meta.valueLabel}</span> : null}
-            <input
+            <NumberField
               id={valueId}
-              type="number"
-              className="bt-input bt-input--compact mono"
-              aria-label={
+              ariaLabel={
                 operand.kind === 'number'
                   ? percentMode
                     ? `${label} (%)`
                     : `${label} value`
                   : `${label} ${meta.valueLabel ?? 'value'}`
               }
-              step={operand.kind === 'number' && !percentMode ? 'any' : 0.25}
               value={displayNumber}
-              onChange={(e) => handleNumberChange(e.target.value)}
+              step={operand.kind === 'number' ? (percentMode ? 1 : 1) : 0.25}
+              clamp={false}
+              onCommit={handleNumberCommit}
             />
             {operand.kind === 'number' && percentMode ? (
               <span className="bt-inline-text">%</span>
@@ -144,7 +139,7 @@ export default function OperandPicker({
               id={scopeId}
               aria-label={`${label} series source`}
               className="bt-select bt-scope-select"
-              value={hasTicker ? 'other' : 'self'}
+              value={isOtherSeries ? 'other' : 'self'}
               onChange={(e) => {
                 if (e.target.value === 'self') {
                   onChange({ ...operand, ticker: null })
@@ -157,7 +152,7 @@ export default function OperandPicker({
               <option value="other">of another series</option>
             </select>
 
-            {hasTicker ? (
+            {isOtherSeries ? (
               <>
                 <input
                   id={tickerId}

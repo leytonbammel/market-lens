@@ -8,6 +8,7 @@ import {
   applyBlockParamValue,
   compileBlocks,
   compileBlocksWithMap,
+  extractBlockParamValues,
   type BlockStrategy,
 } from '../utils/backtest/blocks.ts'
 import { createDefaultBlockStrategy } from '../utils/backtest/blocksMeta.ts'
@@ -24,7 +25,6 @@ import {
 } from '../utils/backtest/storage.ts'
 import {
   getDefaultTemplate,
-  getTemplateById,
   type BacktestTemplate,
 } from '../utils/backtest/templates.ts'
 
@@ -33,18 +33,34 @@ export interface BacktestNeeds {
   lookbackDays: number
 }
 
+export interface BlockHistoryEntry {
+  past: BlockStrategy[]
+  future: BlockStrategy[]
+}
+
+const MAX_BLOCK_HISTORY = 50
+const SLIDER_COALESCE_MS = 800
+
 export interface BacktestState {
   strategy: Strategy
   settings: BacktestSettings
   benchmark: string | null
+  autoUpdate: boolean | null
   needs: BacktestNeeds
   detachedBlocksUndo: BlockStrategy | null
+  savedScriptUndo: string | null
+  blockHistory: Record<string, BlockHistoryEntry>
+  blockParamBaseline: Record<string, number>
+  lastSliderEdit: { strategyId: string; paramName: string; at: number } | null
   setStrategy: (strategy: Strategy) => void
   setScript: (script: string) => void
   setBlocks: (blocks: BlockStrategy) => void
+  undoBlocks: () => void
+  redoBlocks: () => void
   convertBlocksToScript: () => void
   restoreBlocksFromUndo: () => void
-  switchToNewBlocks: () => void
+  switchToBlocksFromScript: () => void
+  restoreSavedScript: () => void
   setStrategyName: (name: string) => void
   setParam: (name: string, value: number) => void
   resetParams: () => void
@@ -52,6 +68,8 @@ export interface BacktestState {
   updateSettings: (patch: Partial<BacktestSettings>) => void
   resetSettings: () => void
   setBenchmark: (ticker: string | null) => void
+  setAutoUpdate: (enabled: boolean) => void
+  markFirstSuccessfulRun: () => void
   setNeeds: (needs: BacktestNeeds) => void
 }
 
@@ -73,17 +91,32 @@ function createInitialStrategy(): Strategy {
 }
 
 const EMPTY_NEEDS: BacktestNeeds = { series: [], lookbackDays: 0 }
+const INITIAL_STRATEGY = createInitialStrategy()
 
 export const useBacktestStore = create<BacktestState>()(
   persist(
     (set) => ({
-      strategy: createInitialStrategy(),
+      strategy: INITIAL_STRATEGY,
       settings: { ...DEFAULT_BACKTEST_SETTINGS },
       benchmark: DEFAULT_BACKTEST_BENCHMARK,
+      autoUpdate: null,
       needs: EMPTY_NEEDS,
       detachedBlocksUndo: null,
+      savedScriptUndo: null,
+      blockHistory: {},
+      blockParamBaseline: INITIAL_STRATEGY.blocks
+        ? extractBlockParamValues(INITIAL_STRATEGY.blocks)
+        : {},
+      lastSliderEdit: null,
 
-      setStrategy: (strategy) => set({ strategy, detachedBlocksUndo: null }),
+      setStrategy: (strategy) =>
+        set({
+          strategy,
+          detachedBlocksUndo: null,
+          savedScriptUndo: null,
+          blockParamBaseline: strategy.blocks ? extractBlockParamValues(strategy.blocks) : {},
+          lastSliderEdit: null,
+        }),
 
       setScript: (script) =>
         set((state) => ({
@@ -93,19 +126,87 @@ export const useBacktestStore = create<BacktestState>()(
             blocks: null,
             script: script.slice(0, MAX_SCRIPT_LENGTH),
           },
+          lastSliderEdit: null,
         })),
 
       setBlocks: (blocks) =>
-        set((state) => ({
-          strategy: {
-            ...state.strategy,
-            kind: 'blocks',
-            blocks,
-            script: compileBlocks(blocks),
-            params: {},
-          },
-          detachedBlocksUndo: null,
-        })),
+        set((state) => {
+          const id = state.strategy.id
+          const prevBlocks = state.strategy.blocks
+          const prevHist = state.blockHistory[id] ?? { past: [], future: [] }
+          const nextPast =
+            prevBlocks !== null
+              ? [...prevHist.past.slice(-(MAX_BLOCK_HISTORY - 1)), cloneBlocks(prevBlocks)]
+              : prevHist.past
+          return {
+            strategy: {
+              ...state.strategy,
+              kind: 'blocks',
+              blocks,
+              script: compileBlocks(blocks),
+              params: {},
+            },
+            blockHistory: {
+              ...state.blockHistory,
+              [id]: { past: nextPast, future: [] },
+            },
+            detachedBlocksUndo: null,
+            lastSliderEdit: null,
+          }
+        }),
+
+      undoBlocks: () =>
+        set((state) => {
+          if (state.strategy.kind !== 'blocks' || !state.strategy.blocks) return state
+          const id = state.strategy.id
+          const hist = state.blockHistory[id]
+          if (!hist || hist.past.length === 0) return state
+          const previous = hist.past[hist.past.length - 1]
+          const nextPast = hist.past.slice(0, -1)
+          const nextFuture = [
+            cloneBlocks(state.strategy.blocks),
+            ...hist.future.slice(0, MAX_BLOCK_HISTORY - 1),
+          ]
+          return {
+            strategy: {
+              ...state.strategy,
+              blocks: previous,
+              script: compileBlocks(previous),
+              params: {},
+            },
+            blockHistory: {
+              ...state.blockHistory,
+              [id]: { past: nextPast, future: nextFuture },
+            },
+            lastSliderEdit: null,
+          }
+        }),
+
+      redoBlocks: () =>
+        set((state) => {
+          if (state.strategy.kind !== 'blocks' || !state.strategy.blocks) return state
+          const id = state.strategy.id
+          const hist = state.blockHistory[id]
+          if (!hist || hist.future.length === 0) return state
+          const [next, ...restFuture] = hist.future
+          const nextPast = [
+            ...hist.past.slice(-(MAX_BLOCK_HISTORY - 1)),
+            cloneBlocks(state.strategy.blocks),
+          ]
+          return {
+            strategy: {
+              ...state.strategy,
+              blocks: next,
+              script: compileBlocks(next),
+              params: {},
+            },
+            blockHistory: {
+              ...state.blockHistory,
+              [id]: { past: nextPast, future: restFuture },
+            },
+            lastSliderEdit: null,
+          }
+        }),
 
       convertBlocksToScript: () =>
         set((state) => {
@@ -113,6 +214,7 @@ export const useBacktestStore = create<BacktestState>()(
           const snapshot = cloneBlocks(state.strategy.blocks)
           return {
             detachedBlocksUndo: snapshot,
+            savedScriptUndo: null,
             strategy: {
               ...state.strategy,
               kind: 'script',
@@ -120,6 +222,7 @@ export const useBacktestStore = create<BacktestState>()(
               script: compileBlocks(snapshot),
               params: {},
             },
+            lastSliderEdit: null,
           }
         }),
 
@@ -127,8 +230,10 @@ export const useBacktestStore = create<BacktestState>()(
         set((state) => {
           if (!state.detachedBlocksUndo) return state
           const restored = cloneBlocks(state.detachedBlocksUndo)
+          const prevScript = state.strategy.kind === 'script' ? state.strategy.script : null
           return {
             detachedBlocksUndo: null,
+            savedScriptUndo: prevScript,
             strategy: {
               ...state.strategy,
               kind: 'blocks',
@@ -136,22 +241,46 @@ export const useBacktestStore = create<BacktestState>()(
               script: compileBlocks(restored),
               params: {},
             },
+            lastSliderEdit: null,
           }
         }),
 
-      switchToNewBlocks: () =>
+      switchToBlocksFromScript: () =>
         set((state) => {
-          const fresh = createDefaultBlockStrategy()
+          const prevScript = state.strategy.kind === 'script' ? state.strategy.script : null
+          const nextBlocks = state.detachedBlocksUndo
+            ? cloneBlocks(state.detachedBlocksUndo)
+            : createDefaultBlockStrategy()
           return {
+            savedScriptUndo: prevScript,
             detachedBlocksUndo: null,
+            blockParamBaseline: extractBlockParamValues(nextBlocks),
             strategy: {
               ...state.strategy,
-              id: 'custom-blocks',
               kind: 'blocks',
-              blocks: fresh,
-              script: compileBlocks(fresh),
+              blocks: nextBlocks,
+              script: compileBlocks(nextBlocks),
               params: {},
             },
+            lastSliderEdit: null,
+          }
+        }),
+
+      restoreSavedScript: () =>
+        set((state) => {
+          if (state.savedScriptUndo === null) return state
+          const prevBlocks = state.strategy.blocks ? cloneBlocks(state.strategy.blocks) : null
+          return {
+            savedScriptUndo: null,
+            detachedBlocksUndo: prevBlocks,
+            strategy: {
+              ...state.strategy,
+              kind: 'script',
+              blocks: null,
+              script: state.savedScriptUndo,
+              params: {},
+            },
+            lastSliderEdit: null,
           }
         }),
 
@@ -170,6 +299,20 @@ export const useBacktestStore = create<BacktestState>()(
             const compiled = compileBlocksWithMap(state.strategy.blocks)
             const target = compiled.paramMap[name]
             if (target) {
+              const id = state.strategy.id
+              const now = Date.now()
+              const canCoalesce =
+                state.lastSliderEdit !== null &&
+                state.lastSliderEdit.strategyId === id &&
+                state.lastSliderEdit.paramName === name &&
+                now - state.lastSliderEdit.at <= SLIDER_COALESCE_MS
+              const prevHist = state.blockHistory[id] ?? { past: [], future: [] }
+              const nextPast = canCoalesce
+                ? prevHist.past
+                : [
+                    ...prevHist.past.slice(-(MAX_BLOCK_HISTORY - 1)),
+                    cloneBlocks(state.strategy.blocks),
+                  ]
               const nextBlocks = applyBlockParamValue(state.strategy.blocks, target, value)
               return {
                 strategy: {
@@ -181,6 +324,11 @@ export const useBacktestStore = create<BacktestState>()(
                     [name]: value,
                   },
                 },
+                blockHistory: {
+                  ...state.blockHistory,
+                  [id]: { past: nextPast, future: [] },
+                },
+                lastSliderEdit: { strategyId: id, paramName: name, at: now },
               }
             }
           }
@@ -197,18 +345,43 @@ export const useBacktestStore = create<BacktestState>()(
 
       resetParams: () =>
         set((state) => {
-          if (state.strategy.kind === 'blocks') {
-            const tpl = getTemplateById(state.strategy.id)
-            if (tpl?.blocks) {
-              const restored = cloneBlocks(tpl.blocks)
-              return {
-                strategy: {
-                  ...state.strategy,
-                  blocks: restored,
-                  script: compileBlocks(restored),
-                  params: {},
-                },
+          if (state.strategy.kind === 'blocks' && state.strategy.blocks) {
+            const compiled = compileBlocksWithMap(state.strategy.blocks)
+            let nextBlocks = cloneBlocks(state.strategy.blocks)
+            let changed = false
+            for (const [paramName, target] of Object.entries(compiled.paramMap)) {
+              const baseVal = state.blockParamBaseline[paramName]
+              if (baseVal !== undefined && Number.isFinite(baseVal)) {
+                nextBlocks = applyBlockParamValue(nextBlocks, target, baseVal)
+                changed = true
               }
+            }
+            if (!changed) {
+              return {
+                strategy: { ...state.strategy, params: {} },
+                lastSliderEdit: null,
+              }
+            }
+            const id = state.strategy.id
+            const prevHist = state.blockHistory[id] ?? { past: [], future: [] }
+            return {
+              strategy: {
+                ...state.strategy,
+                blocks: nextBlocks,
+                script: compileBlocks(nextBlocks),
+                params: {},
+              },
+              blockHistory: {
+                ...state.blockHistory,
+                [id]: {
+                  past: [
+                    ...prevHist.past.slice(-(MAX_BLOCK_HISTORY - 1)),
+                    cloneBlocks(state.strategy.blocks),
+                  ],
+                  future: [],
+                },
+              },
+              lastSliderEdit: null,
             }
           }
           return {
@@ -225,6 +398,9 @@ export const useBacktestStore = create<BacktestState>()(
           const blocks = template.blocks ? cloneBlocks(template.blocks) : null
           return {
             detachedBlocksUndo: null,
+            savedScriptUndo: null,
+            blockParamBaseline: blocks ? extractBlockParamValues(blocks) : {},
+            lastSliderEdit: null,
             strategy: {
               id: template.id,
               name: template.name,
@@ -255,6 +431,11 @@ export const useBacktestStore = create<BacktestState>()(
           benchmark: sanitizeBenchmark(ticker),
         }),
 
+      setAutoUpdate: (enabled) => set({ autoUpdate: enabled }),
+
+      markFirstSuccessfulRun: () =>
+        set((state) => (state.autoUpdate === null ? { autoUpdate: true } : state)),
+
       setNeeds: (needs) =>
         set((state) => {
           const sameDays = state.needs.lookbackDays === needs.lookbackDays
@@ -271,6 +452,7 @@ export const useBacktestStore = create<BacktestState>()(
         strategy: state.strategy,
         settings: state.settings,
         benchmark: state.benchmark,
+        autoUpdate: state.autoUpdate,
       }),
       merge: (persisted, current) => {
         const clean = parsePersistedBacktestState(persisted, createInitialStrategy())
@@ -279,8 +461,15 @@ export const useBacktestStore = create<BacktestState>()(
           strategy: clean.strategy,
           settings: clean.settings,
           benchmark: clean.benchmark,
+          autoUpdate: clean.autoUpdate ?? null,
           needs: EMPTY_NEEDS,
           detachedBlocksUndo: null,
+          savedScriptUndo: null,
+          blockHistory: {},
+          blockParamBaseline: clean.strategy.blocks
+            ? extractBlockParamValues(clean.strategy.blocks)
+            : {},
+          lastSliderEdit: null,
         }
       },
     }

@@ -1239,3 +1239,169 @@
     min-height: 44px;
   }
 }
+
+/* Two-column desktop layout (>= 1200px) & responsive ordering */
+.bt-layout {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.bt-editor-col,
+.bt-results-col {
+  min-width: 0;
+  outline: none;
+}
+
+/* On narrow screens (<1200px), show "Try a Strategy" above the editor when no result yet */
+@media (max-width: 1199px) {
+  .bt-layout.no-results .bt-results-col {
+    order: -1;
+  }
+
+  .bt-collapse-btn {
+    display: none;
+  }
+}
+
+@media (min-width: 1200px) {
+  .bt-layout {
+    display: grid;
+    grid-template-columns: 480px minmax(0, 1fr);
+    align-items: start;
+    gap: var(--space-4);
+  }
+
+  .bt-layout.is-editor-collapsed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .bt-layout:not(.is-editor-collapsed) .bt-editor-col {
+    position: sticky;
+    top: 76px;
+    max-height: calc(100vh - 92px);
+    overflow-y: auto;
+    padding-right: 2px;
+  }
+
+  /* Compact wrapping inside 480px editor column */
+  .bt-layout:not(.is-editor-collapsed) .bt-editor-top {
+    grid-template-columns: 1fr;
+  }
+
+  .bt-layout:not(.is-editor-collapsed) .bt-style-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .bt-layout:not(.is-editor-collapsed) .bt-cond-sentence {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .bt-layout:not(.is-editor-collapsed) .bt-operand {
+    flex: 1 1 auto;
+  }
+}
+
+.bt-collapsed-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-card, 8px);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+.bt-collapsed-name {
+  flex: 1 1 auto;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.bt-auto-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* Compact "How much and when" section */
+.bt-compact-section {
+  gap: var(--space-2);
+}
+
+.bt-compact-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--border);
+}
+
+.bt-compact-row:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.bt-compact-inline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.bt-select--inline {
+  width: auto;
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+.bt-stops-compact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bt-stop-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--radius-control, 6px);
+  border: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+
+/* Grouped "Try a Strategy" template picker */
+.bt-starter-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.bt-starter-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.bt-starter-section-title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.bt-starter-name .bt-blocks-badge {
+  margin-left: 6px;
+  margin-right: 0;
+}

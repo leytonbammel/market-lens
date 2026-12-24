@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useId, useMemo, useState } from 'react'
 import {
   compileBlocks,
   describeBlocks,
@@ -6,16 +6,19 @@ import {
   type BlockStrategy,
 } from '../../../utils/backtest/blocks.ts'
 import { createDefaultGroup } from '../../../utils/backtest/blocksMeta.ts'
+import NumberField from '../NumberField.tsx'
 import ConditionGroupEditor from './ConditionGroupEditor.tsx'
 import OperandPicker from './OperandPicker.tsx'
 import SizingAndStops from './SizingAndStops.tsx'
 
 export interface BlocksBuilderProps {
   strategy: BlockStrategy
+  canUndo: boolean
+  canRedo: boolean
   onChange: (next: BlockStrategy) => void
+  onUndo: () => void
+  onRedo: () => void
 }
-
-const MAX_HISTORY = 50
 
 const STYLE_CARDS: readonly {
   id: BlockStrategy['style']
@@ -39,18 +42,35 @@ const STYLE_CARDS: readonly {
   },
 ]
 
-function isEditableElement(target: EventTarget | null): boolean {
+const TEXT_INPUT_TYPES = new Set([
+  'text',
+  'number',
+  'search',
+  'email',
+  'url',
+  'tel',
+  'password',
+])
+
+function isTextEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
-  const tag = target.tagName
-  return (
-    tag === 'INPUT' ||
-    tag === 'TEXTAREA' ||
-    tag === 'SELECT' ||
-    target.isContentEditable
-  )
+  if (target.isContentEditable) return true
+  if (target.tagName === 'TEXTAREA') return true
+  if (target.tagName === 'INPUT') {
+    const type = ((target as HTMLInputElement).type || 'text').toLowerCase()
+    return TEXT_INPUT_TYPES.has(type)
+  }
+  return false
 }
 
-export default function BlocksBuilder({ strategy, onChange }: BlocksBuilderProps) {
+export default function BlocksBuilder({
+  strategy,
+  canUndo,
+  canRedo,
+  onChange,
+  onUndo,
+  onRedo,
+}: BlocksBuilderProps) {
   const rotKeepId = useId()
   const rotOrderId = useId()
   const rotFilterId = useId()
@@ -60,63 +80,29 @@ export default function BlocksBuilder({ strategy, onChange }: BlocksBuilderProps
   const shortToggleId = useId()
   const shortExitToggleId = useId()
 
-  const [past, setPast] = useState<BlockStrategy[]>([])
-  const [future, setFuture] = useState<BlockStrategy[]>([])
   const [previewOpen, setPreviewOpen] = useState(false)
   const [copied, setCopied] = useState(false)
 
-  const latestRef = useRef(strategy)
-  latestRef.current = strategy
-
-  const commit = useCallback(
-    (next: BlockStrategy) => {
-      setPast((prev) => [...prev.slice(-(MAX_HISTORY - 1)), latestRef.current])
-      setFuture([])
-      onChange(next)
-    },
-    [onChange]
-  )
-
-  const undo = useCallback(() => {
-    setPast((prev) => {
-      if (prev.length === 0) return prev
-      const previous = prev[prev.length - 1]
-      setFuture((f) => [latestRef.current, ...f.slice(0, MAX_HISTORY - 1)])
-      onChange(previous)
-      return prev.slice(0, -1)
-    })
-  }, [onChange])
-
-  const redo = useCallback(() => {
-    setFuture((prev) => {
-      if (prev.length === 0) return prev
-      const [next, ...rest] = prev
-      setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), latestRef.current])
-      onChange(next)
-      return rest
-    })
-  }, [onChange])
-
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isEditableElement(e.target)) return
+      if (isTextEditableTarget(e.target)) return
       if (!(e.ctrlKey || e.metaKey)) return
       const key = e.key.toLowerCase()
       if (key === 'z' && !e.shiftKey) {
-        if (past.length > 0) {
+        if (canUndo) {
           e.preventDefault()
-          undo()
+          onUndo()
         }
       } else if ((key === 'z' && e.shiftKey) || key === 'y') {
-        if (future.length > 0) {
+        if (canRedo) {
           e.preventDefault()
-          redo()
+          onRedo()
         }
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [past.length, future.length, undo, redo])
+  }, [canUndo, canRedo, onUndo, onRedo])
 
   const summary = useMemo(() => describeBlocks(strategy), [strategy])
   const issues = useMemo(() => validateBlocks(strategy), [strategy])
@@ -146,18 +132,18 @@ export default function BlocksBuilder({ strategy, onChange }: BlocksBuilderProps
           <button
             type="button"
             className="btn btn-ghost btn-sm"
-            disabled={past.length === 0}
+            disabled={!canUndo}
             title="Undo (Ctrl/⌘+Z)"
-            onClick={undo}
+            onClick={onUndo}
           >
             Undo
           </button>
           <button
             type="button"
             className="btn btn-ghost btn-sm"
-            disabled={future.length === 0}
+            disabled={!canRedo}
             title="Redo (Ctrl/⌘+Shift+Z)"
-            onClick={redo}
+            onClick={onRedo}
           >
             Redo
           </button>
@@ -184,7 +170,7 @@ export default function BlocksBuilder({ strategy, onChange }: BlocksBuilderProps
               className={active ? 'bt-style-card is-active' : 'bt-style-card'}
               onClick={() => {
                 if (active) return
-                commit({
+                onChange({
                   ...strategy,
                   style: card.id,
                   rebalance:
@@ -211,7 +197,7 @@ export default function BlocksBuilder({ strategy, onChange }: BlocksBuilderProps
               group={strategy.enter}
               depth={1}
               issues={issues}
-              onChange={(enter) => commit({ ...strategy, enter })}
+              onChange={(enter) => onChange({ ...strategy, enter })}
             />
           </section>
 
@@ -223,7 +209,7 @@ export default function BlocksBuilder({ strategy, onChange }: BlocksBuilderProps
                   type="button"
                   className={strategy.exit === null ? 'segmented-btn is-active' : 'segmented-btn'}
                   aria-pressed={strategy.exit === null}
-                  onClick={() => commit({ ...strategy, exit: null })}
+                  onClick={() => onChange({ ...strategy, exit: null })}
                 >
                   When entry ends
                 </button>
@@ -232,7 +218,7 @@ export default function BlocksBuilder({ strategy, onChange }: BlocksBuilderProps
                   className={strategy.exit !== null ? 'segmented-btn is-active' : 'segmented-btn'}
                   aria-pressed={strategy.exit !== null}
                   onClick={() =>
-                    commit({
+                    onChange({
                       ...strategy,
                       exit: strategy.exit ?? createDefaultGroup('exit-root'),
                     })
@@ -251,7 +237,7 @@ export default function BlocksBuilder({ strategy, onChange }: BlocksBuilderProps
                 group={strategy.exit}
                 depth={1}
                 issues={issues}
-                onChange={(exit) => commit({ ...strategy, exit })}
+                onChange={(exit) => onChange({ ...strategy, exit })}
               />
             )}
           </section>
@@ -263,7 +249,7 @@ export default function BlocksBuilder({ strategy, onChange }: BlocksBuilderProps
                 type="checkbox"
                 checked={strategy.short !== null}
                 onChange={(e) =>
-                  commit({
+                  onChange({
                     ...strategy,
                     short: e.target.checked
                       ? { enter: createDefaultGroup('short-enter-root'), exit: null }
@@ -282,7 +268,7 @@ export default function BlocksBuilder({ strategy, onChange }: BlocksBuilderProps
                   title="Short when"
                   issues={issues}
                   onChange={(enter) =>
-                    commit({
+                    onChange({
                       ...strategy,
                       short: strategy.short ? { ...strategy.short, enter } : null,
                     })
@@ -296,7 +282,7 @@ export default function BlocksBuilder({ strategy, onChange }: BlocksBuilderProps
                     checked={strategy.short.exit !== null}
                     onChange={(e) => {
                       if (!strategy.short) return
-                      commit({
+                      onChange({
                         ...strategy,
                         short: {
                           ...strategy.short,
@@ -317,7 +303,7 @@ export default function BlocksBuilder({ strategy, onChange }: BlocksBuilderProps
                     title="Exit short when"
                     issues={issues}
                     onChange={(exit) =>
-                      commit({
+                      onChange({
                         ...strategy,
                         short: strategy.short ? { ...strategy.short, exit } : null,
                       })
@@ -341,7 +327,7 @@ export default function BlocksBuilder({ strategy, onChange }: BlocksBuilderProps
                 label="Rotation score"
                 perAssetOnly
                 onChange={(score) =>
-                  commit({ ...strategy, rotation: { ...strategy.rotation, score } })
+                  onChange({ ...strategy, rotation: { ...strategy.rotation, score } })
                 }
               />
             </div>
@@ -356,7 +342,7 @@ export default function BlocksBuilder({ strategy, onChange }: BlocksBuilderProps
                   className="bt-select"
                   value={strategy.rotation.order}
                   onChange={(e) =>
-                    commit({
+                    onChange({
                       ...strategy,
                       rotation: {
                         ...strategy.rotation,
@@ -374,23 +360,18 @@ export default function BlocksBuilder({ strategy, onChange }: BlocksBuilderProps
                 <label htmlFor={rotKeepId} className="bt-label">
                   Number of assets
                 </label>
-                <input
+                <NumberField
                   id={rotKeepId}
-                  type="number"
                   className="bt-input bt-input--num mono"
+                  value={strategy.rotation.keep}
                   min={1}
                   max={50}
                   step={1}
-                  value={strategy.rotation.keep}
-                  onChange={(e) => {
-                    const v = Number(e.target.value)
-                    if (Number.isFinite(v)) {
-                      commit({
-                        ...strategy,
-                        rotation: { ...strategy.rotation, keep: Math.round(v) },
-                      })
-                    }
-                  }}
+                  whole
+                  clamp={false}
+                  onCommit={(keep) =>
+                    onChange({ ...strategy, rotation: { ...strategy.rotation, keep } })
+                  }
                 />
               </div>
             </div>
@@ -403,7 +384,7 @@ export default function BlocksBuilder({ strategy, onChange }: BlocksBuilderProps
                 type="checkbox"
                 checked={strategy.rotation.onlyIf !== null}
                 onChange={(e) =>
-                  commit({
+                  onChange({
                     ...strategy,
                     rotation: {
                       ...strategy.rotation,
@@ -431,7 +412,7 @@ export default function BlocksBuilder({ strategy, onChange }: BlocksBuilderProps
                 depth={1}
                 issues={issues}
                 onChange={(onlyIf) =>
-                  commit({ ...strategy, rotation: { ...strategy.rotation, onlyIf } })
+                  onChange({ ...strategy, rotation: { ...strategy.rotation, onlyIf } })
                 }
               />
             ) : null}
@@ -460,7 +441,7 @@ export default function BlocksBuilder({ strategy, onChange }: BlocksBuilderProps
                 className="bt-select"
                 value={strategy.mix.method}
                 onChange={(e) =>
-                  commit({
+                  onChange({
                     ...strategy,
                     mix: {
                       ...strategy.mix,
@@ -480,20 +461,16 @@ export default function BlocksBuilder({ strategy, onChange }: BlocksBuilderProps
                 <label htmlFor={mixNId} className="bt-label">
                   Volatility window (bars)
                 </label>
-                <input
+                <NumberField
                   id={mixNId}
-                  type="number"
                   className="bt-input bt-input--num mono"
+                  value={strategy.mix.n}
                   min={2}
                   max={2000}
-                  step={1}
-                  value={strategy.mix.n}
-                  onChange={(e) => {
-                    const v = Number(e.target.value)
-                    if (Number.isFinite(v)) {
-                      commit({ ...strategy, mix: { ...strategy.mix, n: Math.round(v) } })
-                    }
-                  }}
+                  step={5}
+                  whole
+                  clamp={false}
+                  onCommit={(n) => onChange({ ...strategy, mix: { ...strategy.mix, n } })}
                 />
               </div>
             ) : null}
@@ -503,23 +480,17 @@ export default function BlocksBuilder({ strategy, onChange }: BlocksBuilderProps
                 <label htmlFor={mixVolId} className="bt-label">
                   Target yearly volatility (%)
                 </label>
-                <input
+                <NumberField
                   id={mixVolId}
-                  type="number"
                   className="bt-input bt-input--num mono"
+                  value={Number((strategy.mix.volatility * 100).toFixed(2))}
                   min={1}
                   max={500}
                   step={1}
-                  value={Number((strategy.mix.volatility * 100).toFixed(2))}
-                  onChange={(e) => {
-                    const v = Number(e.target.value)
-                    if (Number.isFinite(v)) {
-                      commit({
-                        ...strategy,
-                        mix: { ...strategy.mix, volatility: Math.max(0.01, v / 100) },
-                      })
-                    }
-                  }}
+                  clamp={false}
+                  onCommit={(v) =>
+                    onChange({ ...strategy, mix: { ...strategy.mix, volatility: v / 100 } })
+                  }
                 />
               </div>
             ) : null}
@@ -535,7 +506,7 @@ export default function BlocksBuilder({ strategy, onChange }: BlocksBuilderProps
         </section>
       ) : null}
 
-      <SizingAndStops strategy={strategy} issues={issues} onChange={commit} />
+      <SizingAndStops strategy={strategy} issues={issues} onChange={onChange} />
 
       <div className="bt-preview-box">
         <div className="bt-preview-head">

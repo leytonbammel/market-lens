@@ -104,6 +104,7 @@ export interface BlockValidationIssue {
   message: string
 }
 
+export const MAX_TAKE_PROFIT = 50 // 5000% — consistent between UI, validator, and compiler
 const MAX_PARAMS = 20
 const MAX_SERIES = 10
 const MAX_WINDOW = 2000
@@ -147,24 +148,26 @@ interface ParamBounds {
   step: number
 }
 
+/** Fixed range widened only when the value lies outside; never silently clamps value. */
 function computeBounds(
   rawValue: number,
-  defaultMin: number,
-  defaultMax: number,
+  fixedMin: number,
+  fixedMax: number,
   step: number,
   hardMin: number | null,
   hardMax: number | null,
   whole: boolean
 ): ParamBounds {
-  let value = Number.isFinite(rawValue) ? rawValue : defaultMin
+  let value = Number.isFinite(rawValue) ? rawValue : fixedMin
   if (whole) value = Math.round(value)
-  if (hardMin !== null) value = Math.max(hardMin, value)
-  if (hardMax !== null) value = Math.min(hardMax, value)
 
-  let min = Math.min(defaultMin, value)
-  let max = Math.max(defaultMax, value)
+  let min = Math.min(fixedMin, value)
+  let max = Math.max(fixedMax, value)
   if (hardMin !== null) min = Math.max(hardMin, min)
   if (hardMax !== null) max = Math.min(hardMax, max)
+  // Always ensure bounds contain the value even if value is out of hard bounds
+  min = Math.min(min, value)
+  max = Math.max(max, value)
 
   let cleanStep = step
   if (whole) {
@@ -177,40 +180,54 @@ function computeBounds(
     max = Number(max.toFixed(6))
     value = Number(value.toFixed(6))
   }
-  if (max <= min) {
-    max = hardMax !== null ? Math.min(hardMax, min + cleanStep) : min + cleanStep
-    if (max <= min) min = Math.max(hardMin ?? -Infinity, max - cleanStep)
-  }
+  if (max <= min) max = min + cleanStep
   return { value, min, max, step: cleanStep }
 }
 
-function windowBounds(n: number, minWindow: number): ParamBounds {
-  const clamped = Math.min(MAX_WINDOW, Math.max(minWindow, Math.round(n || minWindow)))
-  const defMin = Math.max(minWindow, clamped <= 20 ? minWindow : Math.min(10, clamped))
-  const defMax = Math.min(MAX_WINDOW, Math.max(clamped * 2, clamped <= 30 ? 60 : 300))
-  const step = clamped >= 40 && clamped % 5 === 0 ? 5 : 1
-  return computeBounds(clamped, defMin, defMax, step, minWindow, MAX_WINDOW, true)
+const FIXED_WINDOW_BOUNDS: Partial<Record<OperandKind, [number, number, number]>> = {
+  sma: [5, 300, 5],
+  ema: [5, 300, 5],
+  highest: [5, 250, 5],
+  lowest: [5, 250, 5],
+  lag: [1, 60, 1],
+  roc: [5, 252, 5],
+  rsi: [2, 50, 1],
+  volatility: [10, 200, 5],
+  zscore: [5, 120, 5],
+  drawdown: [10, 252, 5],
+  percentile: [20, 300, 10],
+  macd_signal: [2, 30, 1],
+  bollinger_upper: [5, 100, 5],
+  bollinger_lower: [5, 100, 5],
+  slope: [10, 252, 5],
+  rank_roc: [5, 252, 5],
+}
+
+function windowBounds(n: number, minWindow: number, kind?: OperandKind): ParamBounds {
+  const spec = kind ? FIXED_WINDOW_BOUNDS[kind] : undefined
+  const fixedMin = Math.max(minWindow, spec ? spec[0] : minWindow)
+  const fixedMax = Math.min(MAX_WINDOW, spec ? spec[1] : 252)
+  const step = spec ? spec[2] : 1
+  return computeBounds(n, fixedMin, fixedMax, step, minWindow, MAX_WINDOW, true)
 }
 
 function numberBounds(value: number, peerKind?: OperandKind): ParamBounds {
   if (peerKind === 'rsi') {
-    return computeBounds(value, 10, 90, Number.isInteger(value) && value % 5 === 0 ? 5 : 1, 0, 100, Number.isInteger(value))
+    const whole = Number.isInteger(value)
+    return computeBounds(value, 10, 90, whole && value % 5 === 0 ? 5 : 1, 0, 100, whole)
   }
   if (peerKind === 'month') return computeBounds(value, 1, 12, 1, 1, 12, true)
   if (peerKind === 'weekday') return computeBounds(value, 0, 4, 1, 0, 4, true)
   if (peerKind === 'percentile') return computeBounds(value, 0, 1, 0.05, 0, 1, false)
   if (peerKind === 'rank_roc') return computeBounds(value, 1, 10, 1, 1, 50, true)
-  if (peerKind === 'drawdown') return computeBounds(value, -0.5, 0, 0.01, -0.99, 0, false)
+  if (peerKind === 'drawdown') return computeBounds(value, -0.5, 0, 0.01, -1, 0, false)
   if (peerKind === 'volatility') return computeBounds(value, 0.05, 0.6, 0.01, 0, 5, false)
   if (peerKind === 'roc' || peerKind === 'slope') {
     return computeBounds(value, -0.3, 0.5, 0.01, -1, 5, false)
   }
   if (peerKind === 'zscore') return computeBounds(value, -3, 3, 0.25, -10, 10, false)
-  const abs = Math.abs(value)
-  const span = abs > 0 ? Math.max(abs, 1) : 10
-  const whole = Number.isInteger(value) && abs >= 2
-  const step = whole ? 1 : Number((span / 20).toPrecision(1)) || 0.1
-  return computeBounds(value, value - span, value + span, step, null, null, whole)
+  const whole = Number.isInteger(value) && Math.abs(value) >= 2
+  return computeBounds(value, -10, 10, whole ? 1 : 0.1, null, null, whole)
 }
 
 function slugVar(raw: string): string {
@@ -314,12 +331,12 @@ class Compiler {
   }
 
   resolveSeries(ticker: string | null | undefined): string {
-    if (!ticker || !ticker.trim()) return 'close'
-    const canon = canonicalTicker(ticker)
-    if (!TICKER_RE.test(canon)) return 'close'
+    if (ticker === null || ticker === undefined) return 'close'
+    const trimmed = ticker.trim()
+    const canon = trimmed ? canonicalTicker(trimmed) : ''
     const existing = this.seriesVars.get(canon)
     if (existing) return existing
-    const v = this.allocVar(`series_${canon}`)
+    const v = this.allocVar(`series_${canon || 'invalid'}`)
     this.seriesVars.set(canon, v)
     this.lines.push(`${v} = series(${JSON.stringify(canon)})`)
     return v
@@ -335,7 +352,10 @@ class Compiler {
   ): string {
     const meta = OPERAND_META[operand.kind]
     const src = meta.supportsTicker ? this.resolveSeries(operand.ticker) : 'close'
-    const tickerTag = meta.supportsTicker && operand.ticker?.trim() ? `${canonicalTicker(operand.ticker)} ` : ''
+    const tickerTag =
+      meta.supportsTicker && typeof operand.ticker === 'string' && operand.ticker.trim()
+        ? `${canonicalTicker(operand.ticker)} `
+        : ''
 
     if (operand.kind === 'price') return src
     if (operand.kind === 'month') return 'month()'
@@ -349,7 +369,9 @@ class Compiler {
     if (operand.kind === 'number') {
       const val = operand.value ?? 0
       const bounds = numberBounds(val, peerKind)
-      const label = peerKind ? `${labelPrefix} ${OPERAND_META[peerKind].shortLabel} level` : `${labelPrefix} level`
+      const label = peerKind
+        ? `${labelPrefix} ${OPERAND_META[peerKind].shortLabel} level`
+        : `${labelPrefix} level`
       if (valTarget) return this.emitParam(`${varPrefix}_level`, label, bounds, valTarget)
       return fmtNum(bounds.value)
     }
@@ -361,7 +383,7 @@ class Compiler {
         ? this.emitParam(
             `${stem}_days`,
             `${labelPrefix} ${tickerTag}${meta.shortLabel} days`,
-            windowBounds(nVal, meta.minWindow),
+            windowBounds(nVal, meta.minWindow, operand.kind),
             nTarget
           )
         : fmtNum(Math.max(meta.minWindow, Math.round(nVal)))
@@ -404,7 +426,7 @@ class Compiler {
     return v
   }
 
-  compileCondition(cond: Condition, section: GroupSection): string {
+  compileConditionExpr(cond: Condition, section: GroupSection): string {
     const secVar = SECTION_VAR[section]
     const secLabel = SECTION_LABEL[section]
     const leftExpr = this.compileOperand(
@@ -435,32 +457,52 @@ class Compiler {
       const daysVar = this.emitParam(
         `${secVar}_days`,
         `${secLabel} consecutive bars`,
-        windowBounds(cond.days, 1),
+        computeBounds(cond.days, 2, 30, 1, 1, MAX_WINDOW, true),
         { kind: 'condition_days', section, conditionId: cond.id }
       )
       expr = `every(${expr}, ${daysVar})`
     }
-
-    const condVar = this.allocVar(`${secVar}_cond`)
-    this.lines.push(`${condVar} = ${expr}`)
-    return condVar
+    return expr
   }
 
-  compileGroup(group: Group, section: GroupSection): string {
+  compileGroupExpr(group: Group, section: GroupSection, inlineSingle = false): string {
+    const activeItems = group.items.filter(
+      (item) => item.type === 'condition' || item.items.length > 0
+    )
+    if (activeItems.length === 0) return 'close > 0'
+
+    // Single condition with no negation: return raw expression directly when allowed
+    if (activeItems.length === 1 && activeItems[0].type === 'condition' && !group.negate) {
+      const expr = this.compileConditionExpr(activeItems[0], section)
+      if (inlineSingle && expr.length <= 72) return expr
+      const v = this.allocVar(`${SECTION_VAR[section]}_rule`)
+      this.lines.push(`${v} = ${expr}`)
+      return v
+    }
+
     const parts: string[] = []
-    for (const item of group.items) {
+    for (const item of activeItems) {
       if (item.type === 'condition') {
-        parts.push(this.compileCondition(item, section))
-      } else if (item.items.length > 0) {
-        parts.push(this.compileGroup(item, section))
+        const expr = this.compileConditionExpr(item, section)
+        if (activeItems.length === 1 && inlineSingle && expr.length <= 66) {
+          parts.push(expr)
+        } else {
+          const condVar = this.allocVar(`${SECTION_VAR[section]}_cond`)
+          this.lines.push(`${condVar} = ${expr}`)
+          parts.push(condVar)
+        }
+      } else {
+        parts.push(this.compileGroupExpr(item, section, false))
       }
     }
-    if (parts.length === 0) return 'close > 0'
+
     const joiner = group.join === 'any' ? ' or ' : ' and '
     let combined = parts.length === 1 ? parts[0] : parts.join(joiner)
     if (group.negate) {
-      combined = parts.length === 1 ? `not ${combined}` : `not (${combined})`
+      combined = parts.length === 1 && !parts[0].includes(' ') ? `not ${combined}` : `not (${combined})`
     }
+    if (inlineSingle && combined.length <= 72) return combined
+
     const v = this.allocVar(`${SECTION_VAR[section]}_rule`)
     if (`${v} = ${combined}`.length <= 88) {
       this.lines.push(`${v} = ${combined}`)
@@ -475,7 +517,19 @@ class Compiler {
     return v
   }
 
-  emitRebalance(strategy: BlockStrategy, alwaysEmit: boolean): void {
+  emitCallWithGroup(fnName: string, group: Group, section: GroupSection): void {
+    const expr = this.compileGroupExpr(group, section, true)
+    const call = `${fnName}(${expr})`
+    if (call.length <= 88) {
+      this.lines.push(call)
+    } else {
+      const v = this.allocVar(`${SECTION_VAR[section]}_rule`)
+      this.lines.push(`${v} = ${expr}`)
+      this.lines.push(`${fnName}(${v})`)
+    }
+  }
+
+  emitRebalance(strategy: BlockStrategy, defaultRebalance: BlockStrategy['rebalance']): void {
     const drift = strategy.rebalanceDrift ?? 0
     if (strategy.rebalance !== 'signal' && drift > 0) {
       const driftVar = this.emitParam(
@@ -485,7 +539,7 @@ class Compiler {
         { kind: 'rebalance_drift' }
       )
       this.lines.push(`rebalance(${JSON.stringify(strategy.rebalance)}, ${driftVar})`)
-    } else if (alwaysEmit || strategy.rebalance !== 'signal') {
+    } else if (strategy.rebalance !== defaultRebalance) {
       this.lines.push(`rebalance(${JSON.stringify(strategy.rebalance)})`)
     }
   }
@@ -517,7 +571,7 @@ class Compiler {
       const v = this.emitParam(
         'take_profit_pct',
         'Take profit',
-        computeBounds(stops.gain, 0.05, 0.5, 0.01, 0.01, 50, false),
+        computeBounds(stops.gain, 0.05, 0.5, 0.01, 0.01, MAX_TAKE_PROFIT, false),
         { kind: 'stop_gain' }
       )
       this.lines.push(`take_profit(${v})`)
@@ -539,39 +593,42 @@ export function compileBlocksWithMap(strategy: BlockStrategy): CompiledBlocks {
 
   if (strategy.style === 'rules') {
     c.lines.push('# Entry rules')
-    const enterVar = c.compileGroup(strategy.enter, 'enter')
-    c.lines.push(`enter(${enterVar})`)
+    c.emitCallWithGroup('enter', strategy.enter, 'enter')
 
     if (strategy.exit && strategy.exit.items.length > 0) {
       c.lines.push('')
       c.lines.push('# Exit rules')
-      const exitVar = c.compileGroup(strategy.exit, 'exit')
-      c.lines.push(`exit(${exitVar})`)
+      c.emitCallWithGroup('exit', strategy.exit, 'exit')
     }
 
     if (strategy.short && strategy.short.enter.items.length > 0) {
       c.lines.push('')
       c.lines.push('# Short rules (requires Short positions enabled)')
-      const sEnter = c.compileGroup(strategy.short.enter, 'short_enter')
-      c.lines.push(`enter_short(${sEnter})`)
+      c.emitCallWithGroup('enter_short', strategy.short.enter, 'short_enter')
       if (strategy.short.exit && strategy.short.exit.items.length > 0) {
-        const sExit = c.compileGroup(strategy.short.exit, 'short_exit')
-        c.lines.push(`exit_short(${sExit})`)
+        c.emitCallWithGroup('exit_short', strategy.short.exit, 'short_exit')
       }
     }
 
-    c.lines.push('')
-    c.lines.push('# Position sizing')
+    const needSizingComment =
+      strategy.size.method !== 'slots' ||
+      strategy.limit !== null ||
+      strategy.rebalance !== 'signal' ||
+      (strategy.rebalanceDrift ?? 0) > 0
+    if (needSizingComment) {
+      c.lines.push('')
+      c.lines.push('# Position sizing & rebalance')
+    }
     if (strategy.size.method === 'inverse_volatility') {
       const nVar = c.emitParam(
         'size_vol_days',
         'Sizing volatility days',
-        windowBounds(strategy.size.n, 2),
+        windowBounds(strategy.size.n, 2, 'volatility'),
         { kind: 'size_n' }
       )
       c.lines.push(`allocate("inverse_volatility", ${nVar})`)
-    } else {
-      c.lines.push(`allocate(${JSON.stringify(strategy.size.method)})`)
+    } else if (strategy.size.method === 'held') {
+      c.lines.push('allocate("held")')
     }
 
     if (strategy.limit) {
@@ -595,7 +652,7 @@ export function compileBlocksWithMap(strategy: BlockStrategy): CompiledBlocks {
       }
     }
 
-    c.emitRebalance(strategy, false)
+    c.emitRebalance(strategy, 'signal')
     c.emitStops(strategy.stops)
   } else if (strategy.style === 'rotation') {
     c.lines.push('# Rotation: hold the strongest or weakest assets')
@@ -619,13 +676,13 @@ export function compileBlocksWithMap(strategy: BlockStrategy): CompiledBlocks {
     if (strategy.rotation.onlyIf && strategy.rotation.onlyIf.items.length > 0) {
       c.lines.push('')
       c.lines.push('# Eligibility filter')
-      const filterVar = c.compileGroup(strategy.rotation.onlyIf, 'rotation_only_if')
+      const filterVar = c.compileGroupExpr(strategy.rotation.onlyIf, 'rotation_only_if', false)
       c.lines.push(`target(where(${pickedVar} and ${filterVar}, 1, 0) / ${keepVar})`)
     } else {
       c.lines.push(`target(normalize(where(${pickedVar}, 1, 0)))`)
     }
 
-    c.emitRebalance(strategy, true)
+    c.emitRebalance(strategy, 'monthly')
     c.emitStops(strategy.stops)
   } else {
     c.lines.push('# Fixed mix: hold every asset with chosen weights')
@@ -635,7 +692,7 @@ export function compileBlocksWithMap(strategy: BlockStrategy): CompiledBlocks {
       const nVar = c.emitParam(
         'vol_days',
         'Volatility days',
-        windowBounds(strategy.mix.n, 2),
+        windowBounds(strategy.mix.n, 2, 'volatility'),
         { kind: 'mix_n' }
       )
       c.lines.push(`vol = volatility(close, ${nVar})`)
@@ -651,7 +708,7 @@ export function compileBlocksWithMap(strategy: BlockStrategy): CompiledBlocks {
       const nVar = c.emitParam(
         'vol_days',
         'Volatility days',
-        windowBounds(strategy.mix.n, 2),
+        windowBounds(strategy.mix.n, 2, 'volatility'),
         { kind: 'mix_n' }
       )
       c.lines.push(`vol = volatility(close, ${nVar})`)
@@ -659,7 +716,7 @@ export function compileBlocksWithMap(strategy: BlockStrategy): CompiledBlocks {
       c.lines.push('target(normalize(where(known(close), 1, 0)) * scale)')
     }
 
-    c.emitRebalance(strategy, true)
+    c.emitRebalance(strategy, 'monthly')
     c.emitStops(strategy.stops)
   }
 
@@ -668,6 +725,113 @@ export function compileBlocksWithMap(strategy: BlockStrategy): CompiledBlocks {
 
 export function compileBlocks(strategy: BlockStrategy): string {
   return compileBlocksWithMap(strategy).script
+}
+
+function findConditionInGroup(group: Group, conditionId: string): Condition | null {
+  for (const item of group.items) {
+    if (item.type === 'condition') {
+      if (item.id === conditionId) return item
+    } else {
+      const found = findConditionInGroup(item, conditionId)
+      if (found) return found
+    }
+  }
+  return null
+}
+
+function getSectionGroup(strategy: BlockStrategy, section: GroupSection): Group | null {
+  switch (section) {
+    case 'enter':
+      return strategy.enter
+    case 'exit':
+      return strategy.exit
+    case 'short_enter':
+      return strategy.short?.enter ?? null
+    case 'short_exit':
+      return strategy.short?.exit ?? null
+    case 'rotation_only_if':
+      return strategy.rotation.onlyIf
+  }
+}
+
+export function isPercentBlockParam(strategy: BlockStrategy, target: BlockParamTarget): boolean {
+  switch (target.kind) {
+    case 'mix_volatility':
+    case 'rebalance_drift':
+    case 'stop_loss':
+    case 'stop_trail':
+    case 'stop_gain':
+      return true
+    case 'operand_value': {
+      const grp = getSectionGroup(strategy, target.section)
+      const cond = grp ? findConditionInGroup(grp, target.conditionId) : null
+      if (!cond) return false
+      const own = cond[target.side]
+      if (own.kind !== 'number') return false
+      const peer = cond[target.side === 'left' ? 'right' : 'left']
+      return isPercentOperand(peer.kind)
+    }
+    default:
+      return false
+  }
+}
+
+export function getBlockParamValue(
+  strategy: BlockStrategy,
+  target: BlockParamTarget
+): number | undefined {
+  switch (target.kind) {
+    case 'operand_n':
+    case 'operand_value': {
+      const grp = getSectionGroup(strategy, target.section)
+      const cond = grp ? findConditionInGroup(grp, target.conditionId) : null
+      if (!cond) return undefined
+      return target.kind === 'operand_n' ? cond[target.side].n : cond[target.side].value
+    }
+    case 'condition_days': {
+      const grp = getSectionGroup(strategy, target.section)
+      const cond = grp ? findConditionInGroup(grp, target.conditionId) : null
+      return cond?.days
+    }
+    case 'size_n':
+      return strategy.size.n
+    case 'limit_count':
+      return strategy.limit?.count
+    case 'limit_by_n':
+      return strategy.limit?.by?.n
+    case 'limit_by_value':
+      return strategy.limit?.by?.value
+    case 'rotation_score_n':
+      return strategy.rotation.score.n
+    case 'rotation_score_value':
+      return strategy.rotation.score.value
+    case 'rotation_keep':
+      return strategy.rotation.keep
+    case 'mix_n':
+      return strategy.mix.n
+    case 'mix_volatility':
+      return strategy.mix.volatility
+    case 'rebalance_drift':
+      return strategy.rebalanceDrift
+    case 'stop_loss':
+      return strategy.stops.loss
+    case 'stop_trail':
+      return strategy.stops.trail
+    case 'stop_gain':
+      return strategy.stops.gain
+    case 'stop_days':
+      return strategy.stops.days
+  }
+}
+
+export function extractBlockParamValues(strategy: BlockStrategy): Record<string, number> {
+  const { paramMap } = compileBlocksWithMap(strategy)
+  const out: Record<string, number> = {}
+  for (const [name, target] of Object.entries(paramMap)) {
+    const val = getBlockParamValue(strategy, target)
+    if (val !== undefined && Number.isFinite(val)) out[name] = val
+  }
+  return out
 }
 
 function updateGroupCondition(
@@ -801,7 +965,12 @@ export function validateBlocks(strategy: BlockStrategy): BlockValidationIssue[] 
   const issues: BlockValidationIssue[] = []
   const tickers = new Set<string>()
 
-  const checkOperand = (id: string, operand: Operand, requirePerAsset = false) => {
+  const checkOperand = (
+    id: string,
+    operand: Operand,
+    requirePerAsset = false,
+    peerKind?: OperandKind
+  ) => {
     const meta = OPERAND_META[operand.kind]
     if (!meta) {
       issues.push({ id, message: 'Choose a valid indicator or value.' })
@@ -819,29 +988,53 @@ export function validateBlocks(strategy: BlockStrategy): BlockValidationIssue[] 
       }
     }
     if (operand.kind === 'number') {
-      if (operand.value === undefined || !Number.isFinite(operand.value)) {
+      const v = operand.value
+      if (v === undefined || !Number.isFinite(v)) {
         issues.push({ id, message: 'Enter a valid number.' })
+      } else if (peerKind === 'drawdown' && (v > 0 || v < -1)) {
+        issues.push({
+          id,
+          message: 'Drawdown level must be between -100% and 0% (e.g. -10% is 10% below peak).',
+        })
+      } else if (peerKind === 'percentile' && (v < 0 || v > 1)) {
+        issues.push({ id, message: 'Percentile level must be between 0% and 100%.' })
+      } else if (peerKind === 'month' && (!Number.isInteger(v) || v < 1 || v > 12)) {
+        issues.push({ id, message: 'Calendar month must be a whole number from 1 to 12.' })
+      } else if (peerKind === 'weekday' && (!Number.isInteger(v) || v < 0 || v > 4)) {
+        issues.push({ id, message: 'Weekday must be a whole number from 0 (Monday) to 4 (Friday).' })
+      } else if (peerKind === 'rsi' && (v < 0 || v > 100)) {
+        issues.push({ id, message: 'RSI level must be between 0 and 100.' })
+      } else if (peerKind === 'volatility' && (v < 0 || v > 5)) {
+        issues.push({ id, message: 'Volatility level must be between 0% and 500%.' })
+      } else if (peerKind === 'rank_roc' && (!Number.isInteger(v) || v < 1 || v > 50)) {
+        issues.push({ id, message: 'Return rank must be a whole number from 1 to 50.' })
       }
     } else if (operand.kind === 'bollinger_upper' || operand.kind === 'bollinger_lower') {
       if (operand.value === undefined || !Number.isFinite(operand.value) || operand.value <= 0) {
         issues.push({ id, message: 'Bollinger width must be above 0.' })
       }
     }
-    if (operand.ticker && operand.ticker.trim()) {
-      const canon = canonicalTicker(operand.ticker)
+    if (typeof operand.ticker === 'string') {
+      const trimmed = operand.ticker.trim()
       if (!meta.supportsTicker) {
-        issues.push({ id, message: `${meta.label} cannot use another series.` })
-      } else if (!TICKER_RE.test(canon)) {
-        issues.push({ id, message: `"${operand.ticker.trim()}" is not a valid ticker symbol.` })
+        if (trimmed) issues.push({ id, message: `${meta.label} cannot use another series.` })
+      } else if (!trimmed) {
+        issues.push({ id, message: 'Enter a ticker symbol (e.g. SPY or FRED:T10Y2Y).' })
       } else {
-        tickers.add(canon)
+        const canon = canonicalTicker(trimmed)
+        if (!TICKER_RE.test(canon)) {
+          issues.push({ id, message: `"${trimmed}" is not a valid ticker symbol.` })
+        } else {
+          tickers.add(canon)
+        }
       }
     }
     if (requirePerAsset) {
-      if (!meta.canRank || (operand.ticker && operand.ticker.trim())) {
+      if (!meta.canRank || typeof operand.ticker === 'string') {
         issues.push({
           id,
-          message: 'Ranking requires a per-asset indicator (not a number, calendar value, or external series).',
+          message:
+            'Ranking requires a per-asset indicator (not a number, rank, calendar value, or external series).',
         })
       }
     }
@@ -849,7 +1042,10 @@ export function validateBlocks(strategy: BlockStrategy): BlockValidationIssue[] 
 
   const checkGroup = (group: Group, depth: number) => {
     if (depth > MAX_GROUP_DEPTH) {
-      issues.push({ id: group.id, message: `Groups can be nested at most ${MAX_GROUP_DEPTH} levels deep.` })
+      issues.push({
+        id: group.id,
+        message: `Groups can be nested at most ${MAX_GROUP_DEPTH} levels deep.`,
+      })
       return
     }
     if (group.items.length === 0) {
@@ -860,11 +1056,19 @@ export function validateBlocks(strategy: BlockStrategy): BlockValidationIssue[] 
       if (item.type === 'group') {
         checkGroup(item, depth + 1)
       } else {
-        checkOperand(item.id, item.left)
-        checkOperand(item.id, item.right)
+        checkOperand(item.id, item.left, false, item.right.kind !== 'number' ? item.right.kind : undefined)
+        checkOperand(item.id, item.right, false, item.left.kind !== 'number' ? item.left.kind : undefined)
         if (item.days !== undefined) {
-          if (!Number.isFinite(item.days) || !Number.isInteger(item.days) || item.days < 1 || item.days > MAX_WINDOW) {
-            issues.push({ id: item.id, message: `Consecutive bars must be a whole number from 1 to ${MAX_WINDOW}.` })
+          if (
+            !Number.isFinite(item.days) ||
+            !Number.isInteger(item.days) ||
+            item.days < 1 ||
+            item.days > MAX_WINDOW
+          ) {
+            issues.push({
+              id: item.id,
+              message: `Consecutive bars must be a whole number from 1 to ${MAX_WINDOW}.`,
+            })
           }
         }
       }
@@ -880,7 +1084,10 @@ export function validateBlocks(strategy: BlockStrategy): BlockValidationIssue[] 
     }
     if (strategy.size.method === 'inverse_volatility') {
       if (!Number.isInteger(strategy.size.n) || strategy.size.n < 2 || strategy.size.n > MAX_WINDOW) {
-        issues.push({ id: 'size', message: `Sizing volatility bars must be between 2 and ${MAX_WINDOW}.` })
+        issues.push({
+          id: 'size',
+          message: `Sizing volatility bars must be between 2 and ${MAX_WINDOW}.`,
+        })
       }
     }
     if (strategy.limit) {
@@ -910,7 +1117,10 @@ export function validateBlocks(strategy: BlockStrategy): BlockValidationIssue[] 
 
   const drift = strategy.rebalanceDrift ?? 0
   if (!Number.isFinite(drift) || drift < 0 || drift >= 1) {
-    issues.push({ id: 'rebalance', message: 'Rebalance drift must be between 0 and 99 percentage points.' })
+    issues.push({
+      id: 'rebalance',
+      message: 'Rebalance drift must be between 0 and 99 percentage points.',
+    })
   }
 
   const { loss, trail, gain, days } = strategy.stops
@@ -920,8 +1130,8 @@ export function validateBlocks(strategy: BlockStrategy): BlockValidationIssue[] 
   if (!Number.isFinite(trail) || trail < 0 || trail >= 1) {
     issues.push({ id: 'stops', message: 'Trailing stop must be between 0% and 99%.' })
   }
-  if (!Number.isFinite(gain) || gain < 0 || gain >= 100) {
-    issues.push({ id: 'stops', message: 'Take profit must be between 0% and 9,999%.' })
+  if (!Number.isFinite(gain) || gain < 0 || gain > MAX_TAKE_PROFIT) {
+    issues.push({ id: 'stops', message: `Take profit must be between 0% and ${MAX_TAKE_PROFIT * 100}%.` })
   }
   if (!Number.isFinite(days) || !Number.isInteger(days) || days < 0 || days > 100000) {
     issues.push({ id: 'stops', message: 'Max hold days must be a whole number from 0 to 100,000.' })
@@ -944,12 +1154,19 @@ function sanitizeOperand(raw: unknown, fallback: Operand): Operand {
   const meta = OPERAND_META[kind]
   const out: Operand = { kind }
   if (meta.hasWindow) {
-    const n = typeof rec.n === 'number' && Number.isFinite(rec.n) ? Math.round(rec.n) : (meta.defaultN ?? meta.minWindow)
+    const n =
+      typeof rec.n === 'number' && Number.isFinite(rec.n)
+        ? Math.round(rec.n)
+        : (meta.defaultN ?? meta.minWindow)
     out.n = Math.min(MAX_WINDOW, Math.max(meta.minWindow, n))
   }
   if (meta.hasValue) {
-    const val = typeof rec.value === 'number' && Number.isFinite(rec.value) ? rec.value : (meta.defaultValue ?? 0)
-    out.value = kind === 'bollinger_upper' || kind === 'bollinger_lower' ? Math.max(0.1, Math.abs(val)) : val
+    const val =
+      typeof rec.value === 'number' && Number.isFinite(rec.value)
+        ? rec.value
+        : (meta.defaultValue ?? 0)
+    out.value =
+      kind === 'bollinger_upper' || kind === 'bollinger_lower' ? Math.max(0.1, Math.abs(val)) : val
   }
   if (meta.supportsTicker && typeof rec.ticker === 'string' && rec.ticker.trim()) {
     const canon = canonicalTicker(rec.ticker)
@@ -1036,9 +1253,10 @@ export function sanitizeBlocks(raw: unknown): BlockStrategy | null {
       typeof lRec.count === 'number' && Number.isFinite(lRec.count)
         ? Math.min(50, Math.max(1, Math.round(lRec.count)))
         : 3
+    const by = lRec.by ? sanitizeOperand(lRec.by, { kind: 'roc', n: 63 }) : null
     limit = {
       count,
-      by: lRec.by ? sanitizeOperand(lRec.by, { kind: 'roc', n: 63 }) : null,
+      by: by && OPERAND_META[by.kind].canRank ? by : null,
     }
   }
 
@@ -1046,8 +1264,9 @@ export function sanitizeBlocks(raw: unknown): BlockStrategy | null {
     rec.rotation && typeof rec.rotation === 'object'
       ? (rec.rotation as Record<string, unknown>)
       : {}
+  const rawScore = sanitizeOperand(rotRec.score, def.rotation.score)
   const rotation: BlockStrategy['rotation'] = {
-    score: sanitizeOperand(rotRec.score, def.rotation.score),
+    score: OPERAND_META[rawScore.kind].canRank ? rawScore : { ...def.rotation.score },
     keep:
       typeof rotRec.keep === 'number' && Number.isFinite(rotRec.keep)
         ? Math.min(50, Math.max(1, Math.round(rotRec.keep)))
@@ -1076,7 +1295,9 @@ export function sanitizeBlocks(raw: unknown): BlockStrategy | null {
   const rebalance: BlockStrategy['rebalance'] =
     typeof rec.rebalance === 'string' && REBALANCE_SET.has(rec.rebalance as BlockStrategy['rebalance'])
       ? (rec.rebalance as BlockStrategy['rebalance'])
-      : 'monthly'
+      : style === 'rules'
+        ? 'signal'
+        : 'monthly'
 
   const rebalanceDrift =
     typeof rec.rebalanceDrift === 'number' && Number.isFinite(rec.rebalanceDrift)
@@ -1092,7 +1313,7 @@ export function sanitizeBlocks(raw: unknown): BlockStrategy | null {
   const stops: BlockStrategy['stops'] = {
     loss: clamp(stRec.loss, 0, 0.95),
     trail: clamp(stRec.trail, 0, 0.95),
-    gain: clamp(stRec.gain, 0, 99),
+    gain: clamp(stRec.gain, 0, MAX_TAKE_PROFIT),
     days: clamp(stRec.days, 0, 100000, true),
   }
 
@@ -1177,7 +1398,8 @@ function describeGroup(group: Group): string {
     return `${left} ${OP_LABELS[item.op].prose} ${right}${holdSuffix}`
   })
   const joined = parts.join(group.join === 'any' ? ' or ' : ' and ')
-  return group.negate ? `not (${joined})` : joined
+  if (!group.negate) return joined
+  return group.join === 'any' ? `none of (${joined})` : `not (${joined})`
 }
 
 function describeStops(stops: BlockStrategy['stops']): string {
@@ -1192,7 +1414,9 @@ function describeStops(stops: BlockStrategy['stops']): string {
 function describeRebalance(rebalance: BlockStrategy['rebalance'], drift?: number): string {
   if (rebalance === 'signal') return 'rebalanced when signals change'
   const driftText =
-    drift && drift > 0 ? ` (only when a weight is off by ${Number((drift * 100).toFixed(1))} pts)` : ''
+    drift && drift > 0
+      ? ` (only when a weight is off by ${Number((drift * 100).toFixed(1))} pts)`
+      : ''
   return `rebalanced ${rebalance}${driftText}`
 }
 
@@ -1204,18 +1428,30 @@ export function describeBlocks(strategy: BlockStrategy): string {
       strategy.exit && strategy.exit.items.length > 0
         ? `; exit when ${describeGroup(strategy.exit)}`
         : ', and exit when that stops holding'
-    const shortText =
-      strategy.short && strategy.short.enter.items.length > 0
-        ? ` Short when ${describeGroup(strategy.short.enter)}.`
-        : ''
+    let shortText = ''
+    if (strategy.short && strategy.short.enter.items.length > 0) {
+      const sExit =
+        strategy.short.exit && strategy.short.exit.items.length > 0
+          ? `; exit short when ${describeGroup(strategy.short.exit)}`
+          : ', and exit short when that stops holding'
+      shortText = ` Short when ${describeGroup(strategy.short.enter)}${sExit}.`
+    }
     const sizeText =
       strategy.size.method === 'slots'
         ? 'equal slots'
         : strategy.size.method === 'held'
           ? 'equal share across held assets'
           : `inverse ${strategy.size.n}-bar volatility`
-    const limitText = strategy.limit ? `, up to ${strategy.limit.count} positions` : ''
-    return `Enter when ${enterText}${exitText}.${shortText} Size by ${sizeText}${limitText}.${stopsText}`
+    const limitText = strategy.limit
+      ? `, up to ${strategy.limit.count} positions${
+          strategy.limit.by ? ` (highest ${describeOperand(strategy.limit.by)})` : ''
+        }`
+      : ''
+    const rebText =
+      strategy.rebalance !== 'signal' || (strategy.rebalanceDrift ?? 0) > 0
+        ? `, ${describeRebalance(strategy.rebalance, strategy.rebalanceDrift)}`
+        : ''
+    return `Enter when ${enterText}${exitText}.${shortText} Size by ${sizeText}${limitText}${rebText}.${stopsText}`
   }
 
   if (strategy.style === 'rotation') {

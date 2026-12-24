@@ -11,6 +11,7 @@ import {
   isPercentOperand,
   OP_LABELS,
 } from '../../../utils/backtest/blocksMeta.ts'
+import NumberField from '../NumberField.tsx'
 import OperandPicker from './OperandPicker.tsx'
 
 export interface ConditionRowProps {
@@ -56,7 +57,6 @@ export default function ConditionRow({
   }
 
   const handleOpChange = (nextOp: Op) => {
-    // If comparing RSI to a default 30/70 number, flip smoothly when direction flips.
     if (condition.left.kind === 'rsi' && condition.right.kind === 'number') {
       const v = condition.right.value
       const isLowOp = nextOp === '<' || nextOp === '<=' || nextOp === 'crosses_below'
@@ -122,25 +122,20 @@ export default function ConditionRow({
                 })
               }
             />
-            <span>Must hold for multiple bars</span>
+            <span>For multiple bars</span>
           </label>
           {holdEnabled ? (
             <label htmlFor={daysInputId} className="bt-inline-num-wrap">
-              <input
+              <NumberField
                 id={daysInputId}
-                type="number"
-                className="bt-input bt-input--compact mono"
-                aria-label={`Condition ${index + 1} consecutive bars`}
+                ariaLabel={`Condition ${index + 1} consecutive bars`}
+                value={condition.days ?? 3}
                 min={2}
                 max={2000}
                 step={1}
-                value={condition.days ?? 3}
-                onChange={(e) => {
-                  const v = Number(e.target.value)
-                  if (Number.isFinite(v)) {
-                    onChange({ ...condition, days: Math.max(2, Math.round(v)) })
-                  }
-                }}
+                whole
+                clamp={false}
+                onCommit={(days) => onChange({ ...condition, days })}
               />
               <span className="bt-inline-text">bars in a row</span>
             </label>

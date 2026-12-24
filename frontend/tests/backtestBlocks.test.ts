@@ -5,6 +5,7 @@ import {
   compileBlocks,
   compileBlocksWithMap,
   describeBlocks,
+  isPercentBlockParam,
   sanitizeBlocks,
   validateBlocks,
   type BlockStrategy,
@@ -17,8 +18,10 @@ import {
   ALL_OPERAND_KINDS,
   ALL_OPS,
   createDefaultBlockStrategy,
+  OPERAND_META,
   RESERVED_LANG_NAMES,
 } from '../src/utils/backtest/blocksMeta.ts'
+import { useBacktestStore } from '../src/store/useBacktestStore.ts'
 import { BACKTEST_TEMPLATES } from '../src/utils/backtest/templates.ts'
 
 const FIXTURE_URL = new URL('./fixtures/block-scripts.json', import.meta.url)
@@ -598,5 +601,113 @@ describe('validateBlocks, sanitizeBlocks, and describeBlocks', () => {
     }
     expect(describeBlocks(FIXTURE_CASES[0].strategy)).toContain('200-bar average')
     expect(describeBlocks(FIXTURE_CASES[21].strategy)).toContain('5 pts')
+    // Short exit, limit.by ranking operand, and rules rebalance/drift
+    expect(describeBlocks(FIXTURE_CASES[17].strategy)).toContain('exit short when')
+    expect(describeBlocks(FIXTURE_CASES[16].strategy)).toContain('highest 63-bar return')
+    expect(describeBlocks(FIXTURE_CASES[18].strategy)).toContain('rebalanced quarterly')
+  })
+
+  it('enforces fix-round-1 compiler, validation, and bounds rules', () => {
+    // Default new rule strategy uses rebalance: 'signal'
+    expect(createDefaultBlockStrategy().rebalance).toBe('signal')
+
+    // rank_roc cannot be used as rotation score or limit.by
+    expect(OPERAND_META.rank_roc.canRank).toBe(false)
+    const badRot = base({
+      style: 'rotation',
+      rotation: { score: { kind: 'rank_roc', n: 63 }, keep: 2, order: 'highest', onlyIf: null },
+    })
+    expect(validateBlocks(badRot).some((i) => i.id === 'rotation')).toBe(true)
+
+    // Fixed parameter bounds do not shrink when value drops (200 -> 20 keeps max 300)
+    const sma20 = base({
+      enter: grp('e', [cond('c1', { kind: 'price' }, '>', { kind: 'sma', n: 20 })]),
+    })
+    expect(compileBlocks(sma20)).toContain('param("Entry SMA days", 20, 5, 300, 5)')
+    // Widens only when value lies outside fixed range
+    const sma500 = base({
+      enter: grp('e', [cond('c1', { kind: 'price' }, '>', { kind: 'sma', n: 500 })]),
+    })
+    expect(compileBlocks(sma500)).toContain('param("Entry SMA days", 500, 5, 500, 5)')
+
+    // Clean generated script drops useless aliases and default allocate("slots")/rebalance("signal")
+    const simpleScript = compileBlocks(sma20)
+    expect(simpleScript).toContain('enter(close > entry_sma)')
+    expect(simpleScript).not.toContain('entry_cond')
+    expect(simpleScript).not.toContain('entry_rule')
+    expect(simpleScript).not.toContain('allocate("slots")')
+    expect(simpleScript).not.toContain('rebalance("signal")')
+
+    // Levels are validated instead of silently clamped
+    const badLevels = base({
+      enter: grp('e', [
+        cond('c-dd', { kind: 'drawdown', n: 63 }, '<', { kind: 'number', value: 0.1 }),
+        cond('c-pct', { kind: 'percentile', n: 63 }, '>', { kind: 'number', value: 1.5 }),
+        cond('c-mon', { kind: 'month' }, '>=', { kind: 'number', value: 13 }),
+        cond('c-empty-t', { kind: 'price', ticker: '' }, '>', { kind: 'number', value: 0 }),
+      ]),
+    })
+    const levelIssues = validateBlocks(badLevels)
+    expect(levelIssues.some((i) => i.id === 'c-dd')).toBe(true)
+    expect(levelIssues.some((i) => i.id === 'c-pct')).toBe(true)
+    expect(levelIssues.some((i) => i.id === 'c-mon')).toBe(true)
+    expect(levelIssues.some((i) => i.id === 'c-empty-t')).toBe(true)
+    // Invalid/empty ticker never silently compiles to close
+    expect(compileBlocks(badLevels)).toContain('series("")')
+
+    // Percent param detection includes drawdown, percentile, and stops
+    const pctStrat = base({
+      enter: grp('e', [
+        cond('c1', { kind: 'drawdown', n: 63 }, '<', { kind: 'number', value: -0.1 }),
+        cond('c2', { kind: 'percentile', n: 100 }, '>', { kind: 'number', value: 0.8 }),
+      ]),
+      stops: { loss: 0.1, trail: 0, gain: 0, days: 0 },
+    })
+    const { paramMap } = compileBlocksWithMap(pctStrat)
+    expect(isPercentBlockParam(pctStrat, paramMap['Entry drawdown level'])).toBe(true)
+    expect(isPercentBlockParam(pctStrat, paramMap['Entry percentile level'])).toBe(true)
+    expect(isPercentBlockParam(pctStrat, paramMap['Stop loss'])).toBe(true)
+  })
+
+  it('preserves handwritten scripts, undo history per strategy, and structural edits on resetParams', () => {
+    const store = useBacktestStore.getState()
+    const customScript = '# My custom handwritten script\nenter(close > sma(close, 42))'
+    store.setScript(customScript)
+    expect(useBacktestStore.getState().strategy.kind).toBe('script')
+
+    // Switching to Blocks saves the script so it can be restored
+    useBacktestStore.getState().switchToBlocksFromScript()
+    expect(useBacktestStore.getState().strategy.kind).toBe('blocks')
+    expect(useBacktestStore.getState().savedScriptUndo).toBe(customScript)
+
+    useBacktestStore.getState().restoreSavedScript()
+    expect(useBacktestStore.getState().strategy.kind).toBe('script')
+    expect(useBacktestStore.getState().strategy.script).toBe(customScript)
+
+    // Block baseline reset keeps structural edits (added condition) and resets baseline param numbers
+    useBacktestStore.getState().applyTemplate(BACKTEST_TEMPLATES[1]) // trend-sma (200)
+    const initial = useBacktestStore.getState().strategy.blocks!
+    const withSecond: BlockStrategy = {
+      ...initial,
+      enter: {
+        ...initial.enter,
+        items: [
+          ...initial.enter.items,
+          cond('extra-c2', { kind: 'rsi', n: 14 }, '<', { kind: 'number', value: 35 }),
+        ],
+      },
+    }
+    useBacktestStore.getState().setBlocks(withSecond)
+    useBacktestStore.getState().setParam('Entry SMA days', 120)
+    expect((useBacktestStore.getState().strategy.blocks!.enter.items[0] as Condition).right.n).toBe(120)
+
+    useBacktestStore.getState().resetParams()
+    const afterReset = useBacktestStore.getState().strategy.blocks!
+    expect(afterReset.enter.items.length).toBe(2) // structure preserved!
+    expect((afterReset.enter.items[0] as Condition).right.n).toBe(200) // baseline number restored!
+
+    // Undo restores 120
+    useBacktestStore.getState().undoBlocks()
+    expect((useBacktestStore.getState().strategy.blocks!.enter.items[0] as Condition).right.n).toBe(120)
   })
 })

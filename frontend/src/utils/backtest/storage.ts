@@ -26,6 +26,7 @@ export interface PersistedBacktestState {
   strategy: Strategy
   settings: BacktestSettings
   benchmark: string | null
+  autoUpdate?: boolean | null
 }
 
 function clampFinite(value: unknown, min: number, max: number, fallback: number): number {
@@ -108,12 +109,15 @@ export function parsePersistedBacktestState(
       strategy: { ...fallbackStrategy, params: { ...fallbackStrategy.params } },
       settings: { ...DEFAULT_BACKTEST_SETTINGS },
       benchmark: DEFAULT_BACKTEST_BENCHMARK,
+      autoUpdate: null,
     }
   }
   const rec = raw as Record<string, unknown>
+  const autoUpdate = typeof rec.autoUpdate === 'boolean' ? rec.autoUpdate : null
   return {
     strategy: sanitizeStrategy(rec.strategy, fallbackStrategy),
     settings: sanitizeBacktestSettings(rec.settings),
     benchmark: sanitizeBenchmark(rec.benchmark),
+    autoUpdate,
   }
 }

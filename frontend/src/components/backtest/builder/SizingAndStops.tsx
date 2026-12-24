@@ -1,9 +1,11 @@
 import React, { useId } from 'react'
-import type {
-  BlockStrategy,
-  BlockValidationIssue,
+import {
+  MAX_TAKE_PROFIT,
+  type BlockStrategy,
+  type BlockValidationIssue,
 } from '../../../utils/backtest/blocks.ts'
 import { REBALANCE_OPTIONS } from '../../../utils/backtest/blocksMeta.ts'
+import NumberField from '../NumberField.tsx'
 import OperandPicker from './OperandPicker.tsx'
 
 export interface SizingAndStopsProps {
@@ -52,76 +54,67 @@ export default function SizingAndStops({ strategy, issues, onChange }: SizingAnd
   const gainId = useId()
   const daysId = useId()
 
-  const sizeIssues = issues.filter((i) => i.id === 'size' || i.id === 'limit')
-  const rebIssues = issues.filter((i) => i.id === 'rebalance')
-  const stopIssues = issues.filter((i) => i.id === 'stops')
-
+  const sectionIssues = issues.filter(
+    (i) => i.id === 'size' || i.id === 'limit' || i.id === 'rebalance' || i.id === 'stops'
+  )
   const activeSizeMeta =
     SIZE_METHODS.find((m) => m.value === strategy.size.method) ?? SIZE_METHODS[0]
   const activeRebMeta =
     REBALANCE_OPTIONS.find((r) => r.value === strategy.rebalance) ?? REBALANCE_OPTIONS[0]
-
   const driftEnabled = (strategy.rebalanceDrift ?? 0) > 0
 
   return (
-    <div className="bt-builder-bottom">
-      {strategy.style === 'rules' ? (
-        <section className="bt-builder-section">
-          <h4 className="bt-builder-heading">Position sizing &amp; limits</h4>
+    <section className="bt-builder-section bt-compact-section">
+      <h4 className="bt-builder-heading">How much and when</h4>
 
-          <div className="bt-sizing-row">
-            <div className="bt-field">
-              <label htmlFor={sizeId} className="bt-label">
-                Sizing method
-              </label>
-              <select
-                id={sizeId}
-                className="bt-select"
-                value={strategy.size.method}
-                onChange={(e) =>
-                  onChange({
-                    ...strategy,
-                    size: {
-                      ...strategy.size,
-                      method: e.target.value as BlockStrategy['size']['method'],
-                    },
-                  })
-                }
-              >
-                {SIZE_METHODS.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-              <span className="bt-field-note">{activeSizeMeta.meaning}</span>
-            </div>
+      {strategy.style === 'rules' ? (
+        <div className="bt-compact-row">
+          <div className="bt-compact-inline">
+            <label htmlFor={sizeId} className="bt-label">
+              Sizing
+            </label>
+            <select
+              id={sizeId}
+              className="bt-select bt-select--inline"
+              value={strategy.size.method}
+              title={activeSizeMeta.meaning}
+              onChange={(e) =>
+                onChange({
+                  ...strategy,
+                  size: {
+                    ...strategy.size,
+                    method: e.target.value as BlockStrategy['size']['method'],
+                  },
+                })
+              }
+            >
+              {SIZE_METHODS.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
 
             {strategy.size.method === 'inverse_volatility' ? (
-              <div className="bt-field">
-                <label htmlFor={sizeNId} className="bt-label">
-                  Volatility window (bars)
-                </label>
-                <input
+              <label htmlFor={sizeNId} className="bt-inline-num-wrap">
+                <NumberField
                   id={sizeNId}
-                  type="number"
-                  className="bt-input bt-input--num mono"
+                  ariaLabel="Sizing volatility bars"
+                  value={strategy.size.n}
                   min={2}
                   max={2000}
-                  step={1}
-                  value={strategy.size.n}
-                  onChange={(e) => {
-                    const v = Number(e.target.value)
-                    if (Number.isFinite(v)) {
-                      onChange({ ...strategy, size: { ...strategy.size, n: Math.round(v) } })
-                    }
-                  }}
+                  step={5}
+                  whole
+                  clamp={false}
+                  onCommit={(n) => onChange({ ...strategy, size: { ...strategy.size, n } })}
                 />
-              </div>
+                <span className="bt-inline-text">bars</span>
+              </label>
             ) : null}
           </div>
+          <span className="bt-field-note">{activeSizeMeta.meaning}</span>
 
-          <div className="bt-limit-box">
+          <div className="bt-compact-inline">
             <label htmlFor={limitToggleId} className="bt-mini-check">
               <input
                 id={limitToggleId}
@@ -134,32 +127,27 @@ export default function SizingAndStops({ strategy, issues, onChange }: SizingAnd
                   })
                 }
               />
-              <span>Limit maximum open positions</span>
+              <span>Cap positions</span>
             </label>
 
             {strategy.limit ? (
-              <div className="bt-limit-controls">
+              <>
                 <label htmlFor={limitCountId} className="bt-inline-num-wrap">
-                  <span className="bt-inline-text">Hold at most</span>
-                  <input
+                  <NumberField
                     id={limitCountId}
-                    type="number"
-                    className="bt-input bt-input--compact mono"
+                    ariaLabel="Maximum open positions"
+                    value={strategy.limit.count}
                     min={1}
                     max={50}
                     step={1}
-                    value={strategy.limit.count}
-                    onChange={(e) => {
-                      const v = Number(e.target.value)
-                      if (Number.isFinite(v) && strategy.limit) {
-                        onChange({
-                          ...strategy,
-                          limit: { ...strategy.limit, count: Math.round(v) },
-                        })
-                      }
-                    }}
+                    whole
+                    clamp={false}
+                    onCommit={(count) =>
+                      strategy.limit &&
+                      onChange({ ...strategy, limit: { ...strategy.limit, count } })
+                    }
                   />
-                  <span className="bt-inline-text">positions</span>
+                  <span className="bt-inline-text">max</span>
                 </label>
 
                 <label htmlFor={limitByToggleId} className="bt-mini-check">
@@ -180,63 +168,52 @@ export default function SizingAndStops({ strategy, issues, onChange }: SizingAnd
                   />
                   <span>Pick highest by</span>
                 </label>
-
-                {strategy.limit.by ? (
-                  <OperandPicker
-                    operand={strategy.limit.by}
-                    label="Position ranking indicator"
-                    perAssetOnly
-                    onChange={(by) => {
-                      if (!strategy.limit) return
-                      onChange({ ...strategy, limit: { ...strategy.limit, by } })
-                    }}
-                  />
-                ) : null}
-              </div>
+              </>
             ) : null}
           </div>
 
-          {sizeIssues.length > 0 ? (
-            <ul className="bt-inline-errors" role="alert">
-              {sizeIssues.map((iss, idx) => (
-                <li key={idx}>{iss.message}</li>
-              ))}
-            </ul>
+          {strategy.limit?.by ? (
+            <OperandPicker
+              operand={strategy.limit.by}
+              label="Position ranking indicator"
+              perAssetOnly
+              onChange={(by) => {
+                if (!strategy.limit) return
+                onChange({ ...strategy, limit: { ...strategy.limit, by } })
+              }}
+            />
           ) : null}
-        </section>
+        </div>
       ) : null}
 
-      <section className="bt-builder-section">
-        <h4 className="bt-builder-heading">Rebalance schedule</h4>
-        <div className="bt-rebalance-row">
-          <div className="bt-field">
-            <label htmlFor={rebId} className="bt-label">
-              Rebalance
-            </label>
-            <select
-              id={rebId}
-              className="bt-select"
-              value={strategy.rebalance}
-              onChange={(e) => {
-                const nextReb = e.target.value as BlockStrategy['rebalance']
-                onChange({
-                  ...strategy,
-                  rebalance: nextReb,
-                  rebalanceDrift: nextReb === 'signal' ? 0 : strategy.rebalanceDrift,
-                })
-              }}
-            >
-              {REBALANCE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            <span className="bt-field-note">{activeRebMeta.meaning}</span>
-          </div>
+      <div className="bt-compact-row">
+        <div className="bt-compact-inline">
+          <label htmlFor={rebId} className="bt-label">
+            Rebalance
+          </label>
+          <select
+            id={rebId}
+            className="bt-select bt-select--inline"
+            value={strategy.rebalance}
+            title={activeRebMeta.meaning}
+            onChange={(e) => {
+              const nextReb = e.target.value as BlockStrategy['rebalance']
+              onChange({
+                ...strategy,
+                rebalance: nextReb,
+                rebalanceDrift: nextReb === 'signal' ? 0 : strategy.rebalanceDrift,
+              })
+            }}
+          >
+            {REBALANCE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
 
           {strategy.rebalance !== 'signal' ? (
-            <div className="bt-drift-wrap">
+            <>
               <label htmlFor={driftToggleId} className="bt-mini-check">
                 <input
                   id={driftToggleId}
@@ -249,48 +226,35 @@ export default function SizingAndStops({ strategy, issues, onChange }: SizingAnd
                     })
                   }
                 />
-                <span>Only if a weight is off by</span>
+                <span>Only if off by</span>
               </label>
               {driftEnabled ? (
                 <label htmlFor={driftInputId} className="bt-inline-num-wrap">
-                  <input
+                  <NumberField
                     id={driftInputId}
-                    type="number"
-                    className="bt-input bt-input--compact mono"
-                    aria-label="Rebalance drift threshold in percentage points"
+                    ariaLabel="Rebalance drift threshold in percentage points"
+                    value={pctDisplay(strategy.rebalanceDrift ?? 0.05)}
                     min={0.5}
                     max={95}
                     step={0.5}
-                    value={pctDisplay(strategy.rebalanceDrift ?? 0.05)}
-                    onChange={(e) => {
-                      const v = Number(e.target.value)
-                      if (Number.isFinite(v)) {
-                        onChange({
-                          ...strategy,
-                          rebalanceDrift: Math.max(0.005, Math.min(0.95, v / 100)),
-                        })
-                      }
-                    }}
+                    clamp={false}
+                    onCommit={(pts) =>
+                      onChange({ ...strategy, rebalanceDrift: pts / 100 })
+                    }
                   />
-                  <span className="bt-inline-text">points</span>
+                  <span className="bt-inline-text">pts</span>
                 </label>
               ) : null}
-            </div>
+            </>
           ) : null}
         </div>
-        {rebIssues.length > 0 ? (
-          <ul className="bt-inline-errors" role="alert">
-            {rebIssues.map((iss, idx) => (
-              <li key={idx}>{iss.message}</li>
-            ))}
-          </ul>
-        ) : null}
-      </section>
+        <span className="bt-field-note">{activeRebMeta.meaning}</span>
+      </div>
 
-      <section className="bt-builder-section">
-        <h4 className="bt-builder-heading">Optional protections</h4>
-        <div className="bt-stops-grid">
-          <div className="bt-stop-item">
+      <div className="bt-compact-row">
+        <span className="bt-label">Protections</span>
+        <div className="bt-stops-compact">
+          <div className="bt-stop-chip">
             <label htmlFor={lossId} className="bt-mini-check">
               <input
                 id={lossId}
@@ -306,31 +270,24 @@ export default function SizingAndStops({ strategy, issues, onChange }: SizingAnd
               <span>Stop loss</span>
             </label>
             {strategy.stops.loss > 0 ? (
-              <div className="bt-inline-num-wrap">
-                <input
-                  type="number"
-                  aria-label="Stop loss percent"
-                  className="bt-input bt-input--compact mono"
+              <span className="bt-inline-num-wrap">
+                <NumberField
+                  ariaLabel="Stop loss percent"
+                  value={pctDisplay(strategy.stops.loss)}
                   min={0.5}
                   max={95}
-                  step={0.5}
-                  value={pctDisplay(strategy.stops.loss)}
-                  onChange={(e) => {
-                    const v = Number(e.target.value)
-                    if (Number.isFinite(v)) {
-                      onChange({
-                        ...strategy,
-                        stops: { ...strategy.stops, loss: Math.max(0.005, Math.min(0.95, v / 100)) },
-                      })
-                    }
-                  }}
+                  step={1}
+                  clamp={false}
+                  onCommit={(v) =>
+                    onChange({ ...strategy, stops: { ...strategy.stops, loss: v / 100 } })
+                  }
                 />
                 <span className="bt-inline-text">%</span>
-              </div>
+              </span>
             ) : null}
           </div>
 
-          <div className="bt-stop-item">
+          <div className="bt-stop-chip">
             <label htmlFor={trailId} className="bt-mini-check">
               <input
                 id={trailId}
@@ -346,31 +303,24 @@ export default function SizingAndStops({ strategy, issues, onChange }: SizingAnd
               <span>Trailing stop</span>
             </label>
             {strategy.stops.trail > 0 ? (
-              <div className="bt-inline-num-wrap">
-                <input
-                  type="number"
-                  aria-label="Trailing stop percent"
-                  className="bt-input bt-input--compact mono"
+              <span className="bt-inline-num-wrap">
+                <NumberField
+                  ariaLabel="Trailing stop percent"
+                  value={pctDisplay(strategy.stops.trail)}
                   min={0.5}
                   max={95}
-                  step={0.5}
-                  value={pctDisplay(strategy.stops.trail)}
-                  onChange={(e) => {
-                    const v = Number(e.target.value)
-                    if (Number.isFinite(v)) {
-                      onChange({
-                        ...strategy,
-                        stops: { ...strategy.stops, trail: Math.max(0.005, Math.min(0.95, v / 100)) },
-                      })
-                    }
-                  }}
+                  step={1}
+                  clamp={false}
+                  onCommit={(v) =>
+                    onChange({ ...strategy, stops: { ...strategy.stops, trail: v / 100 } })
+                  }
                 />
                 <span className="bt-inline-text">%</span>
-              </div>
+              </span>
             ) : null}
           </div>
 
-          <div className="bt-stop-item">
+          <div className="bt-stop-chip">
             <label htmlFor={gainId} className="bt-mini-check">
               <input
                 id={gainId}
@@ -386,31 +336,24 @@ export default function SizingAndStops({ strategy, issues, onChange }: SizingAnd
               <span>Take profit</span>
             </label>
             {strategy.stops.gain > 0 ? (
-              <div className="bt-inline-num-wrap">
-                <input
-                  type="number"
-                  aria-label="Take profit percent"
-                  className="bt-input bt-input--compact mono"
-                  min={1}
-                  max={5000}
-                  step={1}
+              <span className="bt-inline-num-wrap">
+                <NumberField
+                  ariaLabel="Take profit percent"
                   value={pctDisplay(strategy.stops.gain)}
-                  onChange={(e) => {
-                    const v = Number(e.target.value)
-                    if (Number.isFinite(v)) {
-                      onChange({
-                        ...strategy,
-                        stops: { ...strategy.stops, gain: Math.max(0.01, Math.min(99, v / 100)) },
-                      })
-                    }
-                  }}
+                  min={1}
+                  max={MAX_TAKE_PROFIT * 100}
+                  step={5}
+                  clamp={false}
+                  onCommit={(v) =>
+                    onChange({ ...strategy, stops: { ...strategy.stops, gain: v / 100 } })
+                  }
                 />
                 <span className="bt-inline-text">%</span>
-              </div>
+              </span>
             ) : null}
           </div>
 
-          <div className="bt-stop-item">
+          <div className="bt-stop-chip">
             <label htmlFor={daysId} className="bt-mini-check">
               <input
                 id={daysId}
@@ -423,41 +366,36 @@ export default function SizingAndStops({ strategy, issues, onChange }: SizingAnd
                   })
                 }
               />
-              <span>Longest holding time</span>
+              <span>Max hold</span>
             </label>
             {strategy.stops.days > 0 ? (
-              <div className="bt-inline-num-wrap">
-                <input
-                  type="number"
-                  aria-label="Longest holding time in bars"
-                  className="bt-input bt-input--compact mono"
+              <span className="bt-inline-num-wrap">
+                <NumberField
+                  ariaLabel="Longest holding time in bars"
+                  value={strategy.stops.days}
                   min={1}
                   max={100000}
-                  step={1}
-                  value={strategy.stops.days}
-                  onChange={(e) => {
-                    const v = Number(e.target.value)
-                    if (Number.isFinite(v)) {
-                      onChange({
-                        ...strategy,
-                        stops: { ...strategy.stops, days: Math.max(1, Math.round(v)) },
-                      })
-                    }
-                  }}
+                  step={5}
+                  whole
+                  clamp={false}
+                  onCommit={(days) =>
+                    onChange({ ...strategy, stops: { ...strategy.stops, days } })
+                  }
                 />
                 <span className="bt-inline-text">bars</span>
-              </div>
+              </span>
             ) : null}
           </div>
         </div>
-        {stopIssues.length > 0 ? (
-          <ul className="bt-inline-errors" role="alert">
-            {stopIssues.map((iss, idx) => (
-              <li key={idx}>{iss.message}</li>
-            ))}
-          </ul>
-        ) : null}
-      </section>
-    </div>
+      </div>
+
+      {sectionIssues.length > 0 ? (
+        <ul className="bt-inline-errors" role="alert">
+          {sectionIssues.map((iss, idx) => (
+            <li key={idx}>{iss.message}</li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
   )
 }

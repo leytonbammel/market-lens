@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { CheckResponse } from '../../api/backtestApi.ts'
-import type { BlockStrategy } from '../../utils/backtest/blocks.ts'
+import type { BlockStrategy, BlockValidationIssue } from '../../utils/backtest/blocks.ts'
 import {
   BACKTEST_REFERENCE,
   filterReferenceItems,
@@ -21,20 +21,27 @@ export interface StrategyEditorProps {
   strategyKind: StrategyKind
   script: string
   blocks: BlockStrategy | null
+  blockIssues: readonly BlockValidationIssue[]
+  canUndoBlocks: boolean
+  canRedoBlocks: boolean
   hasDetachedBlocksUndo: boolean
+  hasSavedScriptUndo: boolean
   checkResult: CheckResponse | undefined
   isChecking: boolean
   onChangeName: (name: string) => void
   onChangeScript: (script: string) => void
   onChangeBlocks: (blocks: BlockStrategy) => void
+  onUndoBlocks: () => void
+  onRedoBlocks: () => void
   onConvertToScript: () => void
   onRestoreBlocks: () => void
-  onSwitchToNewBlocks: () => void
+  onSwitchToBlocksFromScript: () => void
+  onRestoreSavedScript: () => void
   onApplyTemplate: (template: BacktestTemplate) => void
   onRunShortcut: () => void
 }
 
-const TEMPLATE_GROUPS: readonly TemplateGroup[] = [
+export const TEMPLATE_GROUPS: readonly TemplateGroup[] = [
   'Baseline',
   'Trend',
   'Mean Reversion',
@@ -62,15 +69,22 @@ export default function StrategyEditor({
   strategyKind,
   script,
   blocks,
+  blockIssues,
+  canUndoBlocks,
+  canRedoBlocks,
   hasDetachedBlocksUndo,
+  hasSavedScriptUndo,
   checkResult,
   isChecking,
   onChangeName,
   onChangeScript,
   onChangeBlocks,
+  onUndoBlocks,
+  onRedoBlocks,
   onConvertToScript,
   onRestoreBlocks,
-  onSwitchToNewBlocks,
+  onSwitchToBlocksFromScript,
+  onRestoreSavedScript,
   onApplyTemplate,
   onRunShortcut,
 }: StrategyEditorProps) {
@@ -84,11 +98,13 @@ export default function StrategyEditor({
   const escapeNextTabRef = useRef(false)
 
   const [viewMode, setViewMode] = useState<'blocks' | 'script'>(strategyKind)
+  const [confirmBlocksSwitch, setConfirmBlocksSwitch] = useState(false)
   const [refOpen, setRefOpen] = useState(false)
   const [refQuery, setRefQuery] = useState('')
 
   useEffect(() => {
     setViewMode(strategyKind)
+    setConfirmBlocksSwitch(false)
   }, [strategyKind, strategyId])
 
   const activeTemplate = useMemo(() => getTemplateById(strategyId) ?? null, [strategyId])
@@ -184,15 +200,17 @@ export default function StrategyEditor({
 
   const handleSelectMode = (mode: 'blocks' | 'script') => {
     if (mode === 'blocks' && strategyKind === 'script') {
-      if (hasDetachedBlocksUndo) {
-        onRestoreBlocks()
-      } else {
-        onSwitchToNewBlocks()
-      }
-      setViewMode('blocks')
+      setConfirmBlocksSwitch(true)
       return
     }
+    setConfirmBlocksSwitch(false)
     setViewMode(mode)
+  }
+
+  const confirmSwitchToBlocks = () => {
+    setConfirmBlocksSwitch(false)
+    onSwitchToBlocksFromScript()
+    setViewMode('blocks')
   }
 
   return (
@@ -220,15 +238,53 @@ export default function StrategyEditor({
         </div>
 
         <span className="bt-check-badge" aria-live="polite">
-          {isChecking
-            ? 'Checking…'
-            : errorInfo
-              ? 'Script has an error'
-              : checkResult?.ok
-                ? `Valid (${checkResult.style === 'target' ? 'target weights' : 'entry/exit rules'})`
-                : ''}
+          {blockIssues.length > 0
+            ? 'Fix block issues'
+            : isChecking
+              ? 'Checking…'
+              : errorInfo
+                ? 'Script has an error'
+                : checkResult?.ok
+                  ? `Valid (${checkResult.style === 'target' ? 'target weights' : 'entry/exit rules'})`
+                  : ''}
         </span>
       </div>
+
+      {confirmBlocksSwitch && strategyKind === 'script' ? (
+        <div className="bt-detach-banner" role="region" aria-label="Switch to Blocks confirmation">
+          <div className="bt-detach-copy">
+            <strong>Switch to Blocks?</strong>
+            <span>
+              {hasDetachedBlocksUndo
+                ? 'This restores the last blocks for this strategy. Your current script is kept so you can restore it anytime.'
+                : 'Handwritten scripts are not converted into blocks, so this starts a fresh block strategy. Your script is kept so you can restore it anytime.'}
+            </span>
+          </div>
+          <div className="bt-detach-actions">
+            <button type="button" className="btn btn-primary btn-sm" onClick={confirmSwitchToBlocks}>
+              Use Blocks
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setConfirmBlocksSwitch(false)}
+            >
+              Stay in script
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {strategyKind === 'blocks' && hasSavedScriptUndo ? (
+        <div className="bt-detach-banner">
+          <div className="bt-detach-copy">
+            <span>Your handwritten script is saved.</span>
+          </div>
+          <button type="button" className="btn btn-sm" onClick={onRestoreSavedScript}>
+            Restore my script
+          </button>
+        </div>
+      ) : null}
 
       <div className="bt-editor-top">
         <div className="bt-field">
@@ -278,21 +334,30 @@ export default function StrategyEditor({
       ) : null}
 
       {viewMode === 'blocks' && strategyKind === 'blocks' && blocks ? (
-        <BlocksBuilder strategy={blocks} onChange={onChangeBlocks} />
+        <BlocksBuilder
+          strategy={blocks}
+          canUndo={canUndoBlocks}
+          canRedo={canRedoBlocks}
+          onChange={onChangeBlocks}
+          onUndo={onUndoBlocks}
+          onRedo={onRedoBlocks}
+        />
       ) : viewMode === 'script' && strategyKind === 'blocks' && blocks ? (
         <div className="bt-detach-view">
           <div className="bt-detach-banner">
             <div className="bt-detach-copy">
               <strong>Generated from Blocks</strong>
               <span>
-                You can inspect the compiled script below. Converting to a script lets you edit
-                every line freely, but it will no longer follow the visual blocks.
+                {blockIssues.length > 0
+                  ? `Fix block issues before converting to a script: ${blockIssues[0].message}`
+                  : 'You can inspect the compiled script below. Converting to a script lets you edit every line freely, but it will no longer follow the visual blocks.'}
               </span>
             </div>
             <div className="bt-detach-actions">
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
+                disabled={blockIssues.length > 0}
                 onClick={onConvertToScript}
               >
                 Edit as script
@@ -315,15 +380,9 @@ export default function StrategyEditor({
           {hasDetachedBlocksUndo ? (
             <div className="bt-detach-banner">
               <div className="bt-detach-copy">
-                <span>
-                  This strategy was converted from Blocks and no longer follows them.
-                </span>
+                <span>This strategy was converted from Blocks and no longer follows them.</span>
               </div>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={onRestoreBlocks}
-              >
+              <button type="button" className="btn btn-sm" onClick={onRestoreBlocks}>
                 Undo: return to blocks
               </button>
             </div>

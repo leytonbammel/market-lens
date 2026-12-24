@@ -96,27 +96,28 @@ test.describe('Backtest view', () => {
     await page.getByRole('button', { name: '+ Condition' }).click()
     await page.getByLabel('Condition 2 left value', { exact: true }).selectOption('rsi')
     await page.getByLabel('Condition 2 comparison', { exact: true }).selectOption('<')
-    await expect(page.getByLabel('Condition 2 right value value', { exact: true })).toHaveValue('30')
-    await page.getByLabel('Condition 2 right value value', { exact: true }).fill('35')
+    const rsiVal = page.getByLabel('Condition 2 right value value', { exact: true })
+    await expect(rsiVal).toHaveValue('30')
+    await rsiVal.fill('35')
+    await rsiVal.press('Enter')
 
     // Run backtest and verify exact script posted to /api/backtest
     await page.getByRole('button', { name: 'Run backtest' }).click()
     await expect(page.getByRole('heading', { name: 'Summary' })).toBeVisible()
 
+    // Update automatically turns on after the first successful run
+    await expect(page.getByLabel('Update automatically')).toBeChecked()
+
     const expectedScript = [
       '# Entry rules',
-      'sma_days = param("Entry SMA days", 200, 10, 400, 5)',
+      'sma_days = param("Entry SMA days", 200, 5, 300, 5)',
       'entry_sma = sma(close, sma_days)',
       'entry_cond = close > entry_sma',
-      'rsi_days = param("Entry RSI days", 14, 1, 60, 1)',
+      'rsi_days = param("Entry RSI days", 14, 2, 50, 1)',
       'entry_rsi = rsi(close, rsi_days)',
       'entry_level = param("Entry RSI level", 35, 10, 90, 5)',
       'entry_cond_2 = entry_rsi < entry_level',
-      'entry_rule = entry_cond and entry_cond_2',
-      'enter(entry_rule)',
-      '',
-      '# Position sizing',
-      'allocate("slots")',
+      'enter(entry_cond and entry_cond_2)',
     ].join('\n')
     expect(postedScript).toBe(expectedScript)
 
@@ -131,8 +132,23 @@ test.describe('Backtest view', () => {
     await expect(page.getByText(/Generated from Blocks/i)).toBeVisible()
     await page.getByRole('button', { name: 'Edit as script' }).click()
     await expect(page.getByLabel('Strategy script')).toBeVisible()
-    await page.getByRole('button', { name: 'Undo: return to blocks' }).click()
-    await expect(page.getByRole('tab', { name: 'Blocks' })).toHaveAttribute('aria-selected', 'true')
+
+    // Non-destructive Script -> Blocks confirm & Restore my script
+    await page.getByLabel('Strategy script').fill('# custom script\nenter(close > sma(close, 33))')
+    await page.getByRole('tab', { name: 'Blocks' }).click()
+    await expect(page.getByText(/Switch to Blocks\?/i)).toBeVisible()
+    await page.getByRole('button', { name: 'Use Blocks' }).click()
+    await expect(page.getByRole('button', { name: 'Restore my script' })).toBeVisible()
+    await page.getByRole('button', { name: 'Restore my script' }).click()
+    await expect(page.getByLabel('Strategy script')).toHaveValue(
+      '# custom script\nenter(close > sma(close, 33))'
+    )
+
+    // Collapsible two-column editor on desktop (>= 1200px)
+    await page.getByRole('button', { name: 'Hide editor' }).click()
+    await expect(page.getByRole('button', { name: /Show editor/i })).toBeVisible()
+    await page.getByRole('button', { name: /Show editor/i }).click()
+    await expect(page.getByRole('button', { name: 'Hide editor' })).toBeVisible()
   })
 
   test('handles bust run with null calendar and null resampled without crashing', async ({

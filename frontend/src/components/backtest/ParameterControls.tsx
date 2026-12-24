@@ -1,10 +1,13 @@
-import React, { useEffect, useId, useState } from 'react'
+import React, { useId, useState } from 'react'
 import type { CheckParam } from '../../api/backtestApi.ts'
+import NumberField from './NumberField.tsx'
 
 export interface ParameterControlsProps {
   params: readonly CheckParam[]
   values: Readonly<Record<string, number>>
   hasAdjustedSaved?: boolean
+  percentParams?: ReadonlySet<string>
+  disabled?: boolean
   onChange: (name: string, value: number) => void
   onReset: () => void
 }
@@ -13,18 +16,19 @@ function ParamInputRow({
   id,
   param,
   current,
+  isPercent,
+  disabled,
   onChange,
 }: {
   id: string
   param: CheckParam
   current: number
+  isPercent: boolean
+  disabled: boolean
   onChange: (name: string, value: number) => void
 }) {
-  const [draft, setDraft] = useState(String(current))
-
-  useEffect(() => {
-    setDraft(String(current))
-  }, [current])
+  const [dragging, setDragging] = useState(false)
+  const scale = isPercent ? 100 : 1
 
   const hasRange =
     param.min !== null &&
@@ -33,39 +37,41 @@ function ParamInputRow({
     Number.isFinite(param.max) &&
     param.max > param.min
 
-  const step =
+  const rawStep =
     param.step !== null && Number.isFinite(param.step) && param.step > 0
       ? param.step
       : param.whole
         ? 1
-        : 'any'
+        : hasRange
+          ? (param.max! - param.min!) / 100
+          : 0.1
 
-  const commit = (raw: string) => {
-    const trimmed = raw.trim()
-    if (!trimmed) {
-      setDraft(String(current))
-      return
-    }
-    const parsed = Number(trimmed)
-    if (!Number.isFinite(parsed)) {
-      setDraft(String(current))
-      return
-    }
-    let next = parsed
-    if (param.min !== null && Number.isFinite(param.min)) next = Math.max(param.min, next)
-    if (param.max !== null && Number.isFinite(param.max)) next = Math.min(param.max, next)
-    if (param.whole) next = Math.round(next)
-    setDraft(String(next))
-    onChange(param.name, next)
+  const dispVal = Number((current * scale).toFixed(4))
+  const dispMin = param.min !== null ? Number((param.min * scale).toFixed(4)) : undefined
+  const dispMax = param.max !== null ? Number((param.max * scale).toFixed(4)) : undefined
+  const dispStep = Number((rawStep * scale).toFixed(4)) || 1
+
+  const commitDisp = (nextDisp: number) => {
+    let raw = nextDisp / scale
+    if (param.min !== null && Number.isFinite(param.min)) raw = Math.max(param.min, raw)
+    if (param.max !== null && Number.isFinite(param.max)) raw = Math.min(param.max, raw)
+    if (param.whole && !isPercent) raw = Math.round(raw)
+    onChange(param.name, Number(raw.toFixed(6)))
   }
+
+  const sliderDisabled = disabled && !dragging
 
   return (
     <div className="bt-param-row">
       <label htmlFor={id} className="bt-param-label">
-        <span>{param.name}</span>
+        <span>
+          {param.name}
+          {isPercent ? ' (%)' : ''}
+        </span>
         {hasRange ? (
           <span className="bt-param-bounds mono">
-            {param.min}–{param.max}
+            {dispMin}–{dispMax}
+            {isPercent ? '%' : ''}
           </span>
         ) : null}
       </label>
@@ -76,27 +82,30 @@ function ParamInputRow({
             type="range"
             className="bt-slider"
             aria-label={`${param.name} slider`}
-            min={param.min!}
-            max={param.max!}
-            step={step === 'any' ? (param.max! - param.min!) / 100 : step}
-            value={Math.min(param.max!, Math.max(param.min!, current))}
-            onChange={(e) => commit(e.target.value)}
+            disabled={sliderDisabled}
+            min={dispMin}
+            max={dispMax}
+            step={dispStep}
+            value={Math.min(dispMax!, Math.max(dispMin!, dispVal))}
+            onPointerDown={() => setDragging(true)}
+            onPointerUp={() => setDragging(false)}
+            onBlur={() => setDragging(false)}
+            onChange={(e) => {
+              const parsed = Number(e.target.value)
+              if (Number.isFinite(parsed)) commitDisp(parsed)
+            }}
           />
         ) : null}
-        <input
+        <NumberField
           id={id}
-          type="text"
-          inputMode="decimal"
           className="bt-input bt-input--num mono"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={() => commit(draft)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault()
-              commit(draft)
-            }
-          }}
+          value={dispVal}
+          min={dispMin}
+          max={dispMax}
+          step={dispStep}
+          whole={param.whole && !isPercent}
+          disabled={disabled}
+          onCommit={commitDisp}
         />
       </div>
     </div>
@@ -107,6 +116,8 @@ export default function ParameterControls({
   params,
   values,
   hasAdjustedSaved = false,
+  percentParams,
+  disabled = false,
   onChange,
   onReset,
 }: ParameterControlsProps) {
@@ -128,7 +139,7 @@ export default function ParameterControls({
         <button
           type="button"
           className="btn btn-ghost btn-sm"
-          disabled={!hasCustom}
+          disabled={!hasCustom || disabled}
           onClick={onReset}
         >
           Reset parameters
@@ -147,6 +158,8 @@ export default function ParameterControls({
               id={`${baseId}-p-${idx}`}
               param={param}
               current={current}
+              isPercent={Boolean(percentParams?.has(param.name))}
+              disabled={disabled}
               onChange={onChange}
             />
           )

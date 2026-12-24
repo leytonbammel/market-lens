@@ -221,7 +221,7 @@ export const OPERAND_META: Record<OperandKind, OperandMeta> = {
     hasValue: false,
     supportsTicker: false,
     perAssetOnly: true,
-    canRank: true,
+    canRank: false,
   },
   volatility: {
     kind: 'volatility',
@@ -267,14 +267,15 @@ export const OPERAND_META: Record<OperandKind, OperandMeta> = {
   percentile: {
     kind: 'percentile',
     group: 'Risk',
-    label: 'Percentile (0–1)',
+    label: 'Percentile (0–100%)',
     shortLabel: 'percentile',
-    meaning: 'Where today’s price sits within its last N bars (0 = lowest, 1 = highest).',
+    meaning: 'Where today’s price sits within its last N bars (0% = lowest, 100% = highest).',
     hasWindow: true,
     minWindow: 1,
     defaultN: 252,
     hasValue: false,
     supportsTicker: true,
+    isPercent: true,
     canRank: true,
   },
   month: {
@@ -468,7 +469,7 @@ export function createDefaultBlockStrategy(): BlockStrategy {
       n: 60,
       volatility: 0.12,
     },
-    rebalance: 'monthly',
+    rebalance: 'signal',
     rebalanceDrift: 0,
     stops: { loss: 0, trail: 0, gain: 0, days: 0 },
   }

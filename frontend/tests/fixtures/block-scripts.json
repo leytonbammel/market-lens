@@ -1,99 +1,99 @@
 [
   {
     "id": "01-price-above-sma",
-    "script": "# Entry rules\nsma_days = param(\"Entry SMA days\", 200, 10, 400, 5)\nentry_sma = sma(close, sma_days)\nentry_cond = close > entry_sma\nentry_rule = entry_cond\nenter(entry_rule)\n\n# Position sizing\nallocate(\"slots\")"
+    "script": "# Entry rules\nsma_days = param(\"Entry SMA days\", 200, 5, 300, 5)\nentry_sma = sma(close, sma_days)\nenter(close > entry_sma)"
   },
   {
     "id": "02-ema-cross-held",
-    "script": "# Entry rules\nema_days = param(\"Entry EMA days\", 20, 1, 60, 1)\nentry_ema = ema(close, ema_days)\nema_days_2 = param(\"Entry EMA days 2\", 50, 10, 300, 5)\nentry_ema_2 = ema(close, ema_days_2)\nentry_cond = crosses_above(entry_ema, entry_ema_2)\nentry_rule = entry_cond\nenter(entry_rule)\n\n# Exit rules\nema_days_3 = param(\"Exit EMA days\", 20, 1, 60, 1)\nexit_ema = ema(close, ema_days_3)\nema_days_4 = param(\"Exit EMA days 2\", 50, 10, 300, 5)\nexit_ema_2 = ema(close, ema_days_4)\nexit_cond = crosses_below(exit_ema, exit_ema_2)\nexit_rule = exit_cond\nexit(exit_rule)\n\n# Position sizing\nallocate(\"held\")"
+    "script": "# Entry rules\nema_days = param(\"Entry EMA days\", 20, 5, 300, 5)\nentry_ema = ema(close, ema_days)\nema_days_2 = param(\"Entry EMA days 2\", 50, 5, 300, 5)\nentry_ema_2 = ema(close, ema_days_2)\nenter(crosses_above(entry_ema, entry_ema_2))\n\n# Exit rules\nema_days_3 = param(\"Exit EMA days\", 20, 5, 300, 5)\nexit_ema = ema(close, ema_days_3)\nema_days_4 = param(\"Exit EMA days 2\", 50, 5, 300, 5)\nexit_ema_2 = ema(close, ema_days_4)\nexit(crosses_below(exit_ema, exit_ema_2))\n\n# Position sizing & rebalance\nallocate(\"held\")"
   },
   {
     "id": "03-breakout-highest-lowest",
-    "script": "# Entry rules\nhigh_days = param(\"Entry prior high days\", 55, 10, 300, 5)\nentry_high = lag(highest(close, high_days), 1)\nentry_cond = close > entry_high\nentry_rule = entry_cond\nenter(entry_rule)\n\n# Exit rules\nlow_days = param(\"Exit prior low days\", 20, 1, 60, 1)\nexit_low = lag(lowest(close, low_days), 1)\nexit_cond = close < exit_low\nexit_rule = exit_cond\nexit(exit_rule)\n\n# Position sizing\nallocate(\"slots\")"
+    "script": "# Entry rules\nhigh_days = param(\"Entry prior high days\", 55, 5, 250, 5)\nentry_high = lag(highest(close, high_days), 1)\nenter(close > entry_high)\n\n# Exit rules\nlow_days = param(\"Exit prior low days\", 20, 5, 250, 5)\nexit_low = lag(lowest(close, low_days), 1)\nexit(close < exit_low)"
   },
   {
     "id": "04-lag-every-days",
-    "script": "# Entry rules\nprev_days = param(\"Entry price N bars ago days\", 5, 1, 60, 1)\nentry_prev = lag(close, prev_days)\nentry_days = param(\"Entry consecutive bars\", 3, 1, 60, 1)\nentry_cond = every(close > entry_prev, entry_days)\nentry_rule = entry_cond\nenter(entry_rule)\n\n# Position sizing\nallocate(\"slots\")"
+    "script": "# Entry rules\nprev_days = param(\"Entry price N bars ago days\", 5, 1, 60, 1)\nentry_prev = lag(close, prev_days)\nentry_days = param(\"Entry consecutive bars\", 3, 2, 30, 1)\nenter(every(close > entry_prev, entry_days))"
   },
   {
     "id": "05-rsi-inv-vol-sizing",
-    "script": "# Entry rules\nsma_days = param(\"Entry SMA days\", 200, 10, 400, 5)\nentry_sma = sma(close, sma_days)\nentry_cond = close > entry_sma\nrsi_days = param(\"Entry RSI days\", 14, 1, 60, 1)\nentry_rsi = rsi(close, rsi_days)\nentry_level = param(\"Entry RSI level\", 30, 10, 90, 5)\nentry_cond_2 = entry_rsi <= entry_level\nentry_rule = entry_cond and entry_cond_2\nenter(entry_rule)\n\n# Exit rules\nrsi_days_2 = param(\"Exit RSI days\", 14, 1, 60, 1)\nexit_rsi = rsi(close, rsi_days_2)\nexit_level = param(\"Exit RSI level\", 70, 10, 90, 5)\nexit_cond = exit_rsi >= exit_level\nexit_rule = exit_cond\nexit(exit_rule)\n\n# Position sizing\nsize_vol_days = param(\"Sizing volatility days\", 40, 10, 300, 5)\nallocate(\"inverse_volatility\", size_vol_days)\nrebalance(\"weekly\")"
+    "script": "# Entry rules\nsma_days = param(\"Entry SMA days\", 200, 5, 300, 5)\nentry_sma = sma(close, sma_days)\nentry_cond = close > entry_sma\nrsi_days = param(\"Entry RSI days\", 14, 2, 50, 1)\nentry_rsi = rsi(close, rsi_days)\nentry_level = param(\"Entry RSI level\", 30, 10, 90, 5)\nentry_cond_2 = entry_rsi <= entry_level\nenter(entry_cond and entry_cond_2)\n\n# Exit rules\nrsi_days_2 = param(\"Exit RSI days\", 14, 2, 50, 1)\nexit_rsi = rsi(close, rsi_days_2)\nexit_level = param(\"Exit RSI level\", 70, 10, 90, 5)\nexit(exit_rsi >= exit_level)\n\n# Position sizing & rebalance\nsize_vol_days = param(\"Sizing volatility days\", 40, 10, 200, 5)\nallocate(\"inverse_volatility\", size_vol_days)\nrebalance(\"weekly\")"
   },
   {
     "id": "06-roc-and-volatility",
-    "script": "# Entry rules\nret_days = param(\"Entry return days\", 126, 10, 300, 1)\nentry_ret = roc(close, ret_days)\nentry_level = param(\"Entry return level\", 0.05, -0.3, 0.5, 0.01)\nentry_cond = entry_ret > entry_level\nvol_days = param(\"Entry volatility days\", 60, 10, 300, 5)\nentry_vol = volatility(close, vol_days)\nentry_level_2 = param(\"Entry volatility level\", 0.25, 0.05, 0.6, 0.01)\nentry_cond_2 = entry_vol < entry_level_2\nentry_rule = entry_cond and entry_cond_2\nenter(entry_rule)\n\n# Position sizing\nallocate(\"slots\")\nrebalance(\"monthly\")"
+    "script": "# Entry rules\nret_days = param(\"Entry return days\", 126, 5, 252, 1)\nentry_ret = roc(close, ret_days)\nentry_level = param(\"Entry return level\", 0.05, -0.3, 0.5, 0.01)\nentry_cond = entry_ret > entry_level\nvol_days = param(\"Entry volatility days\", 60, 10, 200, 5)\nentry_vol = volatility(close, vol_days)\nentry_level_2 = param(\"Entry volatility level\", 0.25, 0.05, 0.6, 0.01)\nentry_cond_2 = entry_vol < entry_level_2\nenter(entry_cond and entry_cond_2)\n\n# Position sizing & rebalance\nrebalance(\"monthly\")"
   },
   {
     "id": "07-zscore-stops",
-    "script": "# Entry rules\nzsc_days = param(\"Entry z-score days\", 20, 2, 60, 1)\nentry_zsc = zscore(close, zsc_days)\nentry_level = param(\"Entry z-score level\", -2, -3, 3, 0.25)\nentry_cond = entry_zsc < entry_level\nentry_rule = entry_cond\nenter(entry_rule)\n\n# Exit rules\nzsc_days_2 = param(\"Exit z-score days\", 20, 2, 60, 1)\nexit_zsc = zscore(close, zsc_days_2)\nexit_level = param(\"Exit z-score level\", 0, -3, 3, 0.25)\nexit_cond = exit_zsc > exit_level\nexit_rule = exit_cond\nexit(exit_rule)\n\n# Position sizing\nallocate(\"slots\")\n\n# Risk protections\nstop_loss_pct = param(\"Stop loss\", 0.1, 0.02, 0.3, 0.01)\nstop_loss(stop_loss_pct)\ntake_profit_pct = param(\"Take profit\", 0.2, 0.05, 0.5, 0.01)\ntake_profit(take_profit_pct)"
+    "script": "# Entry rules\nzsc_days = param(\"Entry z-score days\", 20, 5, 120, 5)\nentry_zsc = zscore(close, zsc_days)\nentry_level = param(\"Entry z-score level\", -2, -3, 3, 0.25)\nenter(entry_zsc < entry_level)\n\n# Exit rules\nzsc_days_2 = param(\"Exit z-score days\", 20, 5, 120, 5)\nexit_zsc = zscore(close, zsc_days_2)\nexit_level = param(\"Exit z-score level\", 0, -3, 3, 0.25)\nexit(exit_zsc > exit_level)\n\n# Risk protections\nstop_loss_pct = param(\"Stop loss\", 0.1, 0.02, 0.3, 0.01)\nstop_loss(stop_loss_pct)\ntake_profit_pct = param(\"Take profit\", 0.2, 0.05, 0.5, 0.01)\ntake_profit(take_profit_pct)"
   },
   {
     "id": "08-drawdown-trail-maxhold",
-    "script": "# Entry rules\ndd_days = param(\"Entry drawdown days\", 63, 10, 300, 1)\nentry_dd = drawdown(close, dd_days)\nentry_level = param(\"Entry drawdown level\", -0.08, -0.5, 0, 0.01)\nentry_cond = entry_dd <= entry_level\nentry_rule = entry_cond\nenter(entry_rule)\n\n# Exit rules\ndd_days_2 = param(\"Exit drawdown days\", 63, 10, 300, 1)\nexit_dd = drawdown(close, dd_days_2)\nexit_level = param(\"Exit drawdown level\", -0.02, -0.5, 0, 0.01)\nexit_cond = exit_dd >= exit_level\nexit_rule = exit_cond\nexit(exit_rule)\n\n# Position sizing\nallocate(\"slots\")\n\n# Risk protections\ntrailing_stop_pct = param(\"Trailing stop\", 0.12, 0.02, 0.3, 0.01)\ntrailing_stop(trailing_stop_pct)\nmax_hold_days = param(\"Max hold days\", 30, 5, 120, 5)\nmax_hold(max_hold_days)"
+    "script": "# Entry rules\ndd_days = param(\"Entry drawdown days\", 63, 10, 252, 1)\nentry_dd = drawdown(close, dd_days)\nentry_level = param(\"Entry drawdown level\", -0.08, -0.5, 0, 0.01)\nenter(entry_dd <= entry_level)\n\n# Exit rules\ndd_days_2 = param(\"Exit drawdown days\", 63, 10, 252, 1)\nexit_dd = drawdown(close, dd_days_2)\nexit_level = param(\"Exit drawdown level\", -0.02, -0.5, 0, 0.01)\nexit(exit_dd >= exit_level)\n\n# Risk protections\ntrailing_stop_pct = param(\"Trailing stop\", 0.12, 0.02, 0.3, 0.01)\ntrailing_stop(trailing_stop_pct)\nmax_hold_days = param(\"Max hold days\", 30, 5, 120, 5)\nmax_hold(max_hold_days)"
   },
   {
     "id": "09-percentile-slope",
-    "script": "# Entry rules\npct_days = param(\"Entry percentile days\", 252, 10, 504, 1)\nentry_pct = percentile(close, pct_days)\nentry_level = param(\"Entry percentile level\", 0.7, 0, 1, 0.05)\nentry_cond = entry_pct >= entry_level\nslope_days = param(\"Entry trend slope days\", 90, 10, 300, 5)\nentry_slope = slope(close, slope_days)\nentry_level_2 = param(\"Entry trend slope level\", 0.05, -0.3, 0.5, 0.01)\nentry_cond_2 = entry_slope > entry_level_2\nentry_rule = entry_cond and entry_cond_2\nenter(entry_rule)\n\n# Position sizing\nallocate(\"slots\")"
+    "script": "# Entry rules\npct_days = param(\"Entry percentile days\", 252, 20, 300, 1)\nentry_pct = percentile(close, pct_days)\nentry_level = param(\"Entry percentile level\", 0.7, 0, 1, 0.05)\nentry_cond = entry_pct >= entry_level\nslope_days = param(\"Entry trend slope days\", 90, 10, 252, 5)\nentry_slope = slope(close, slope_days)\nentry_level_2 = param(\"Entry trend slope level\", 0.05, -0.3, 0.5, 0.01)\nentry_cond_2 = entry_slope > entry_level_2\nenter(entry_cond and entry_cond_2)"
   },
   {
     "id": "10-macd-cross-signal",
-    "script": "# Entry rules\nentry_macd = macd(close, 12, 26)\nmacd_sig_days = param(\"Entry MACD signal days\", 9, 1, 60, 1)\nentry_macd_sig = macd_signal(close, 12, 26, macd_sig_days)\nentry_cond = crosses_above(entry_macd, entry_macd_sig)\nentry_rule = entry_cond\nenter(entry_rule)\n\n# Exit rules\nexit_macd = macd(close, 12, 26)\nmacd_sig_days_2 = param(\"Exit MACD signal days\", 9, 1, 60, 1)\nexit_macd_sig = macd_signal(close, 12, 26, macd_sig_days_2)\nexit_cond = crosses_below(exit_macd, exit_macd_sig)\nexit_rule = exit_cond\nexit(exit_rule)\n\n# Position sizing\nallocate(\"slots\")"
+    "script": "# Entry rules\nentry_macd = macd(close, 12, 26)\nmacd_sig_days = param(\"Entry MACD signal days\", 9, 2, 30, 1)\nentry_macd_sig = macd_signal(close, 12, 26, macd_sig_days)\nenter(crosses_above(entry_macd, entry_macd_sig))\n\n# Exit rules\nexit_macd = macd(close, 12, 26)\nmacd_sig_days_2 = param(\"Exit MACD signal days\", 9, 2, 30, 1)\nexit_macd_sig = macd_signal(close, 12, 26, macd_sig_days_2)\nexit(crosses_below(exit_macd, exit_macd_sig))"
   },
   {
     "id": "11-bollinger-upper-lower",
-    "script": "# Entry rules\nbb_lo_days = param(\"Entry lower Bollinger band days\", 20, 2, 60, 1)\nbb_width = param(\"Entry band width\", 2, 0.5, 4, 0.25)\nbb_lo = bollinger(close, bb_lo_days, -bb_width)\nentry_cond = close < bb_lo\nentry_rule = entry_cond\nenter(entry_rule)\n\n# Exit rules\nbb_hi_days = param(\"Exit upper Bollinger band days\", 20, 2, 60, 1)\nbb_width_2 = param(\"Exit band width\", 2, 0.5, 4, 0.25)\nbb_hi = bollinger(close, bb_hi_days, bb_width_2)\nexit_cond = close > bb_hi\nexit_rule = exit_cond\nexit(exit_rule)\n\n# Position sizing\nallocate(\"slots\")"
+    "script": "# Entry rules\nbb_lo_days = param(\"Entry lower Bollinger band days\", 20, 5, 100, 5)\nbb_width = param(\"Entry band width\", 2, 0.5, 4, 0.25)\nbb_lo = bollinger(close, bb_lo_days, -bb_width)\nenter(close < bb_lo)\n\n# Exit rules\nbb_hi_days = param(\"Exit upper Bollinger band days\", 20, 5, 100, 5)\nbb_width_2 = param(\"Exit band width\", 2, 0.5, 4, 0.25)\nbb_hi = bollinger(close, bb_hi_days, bb_width_2)\nexit(close > bb_hi)"
   },
   {
     "id": "12-rank-roc-rules",
-    "script": "# Entry rules\nrk_days = param(\"Entry return rank days\", 126, 10, 300, 1)\nentry_rk = rank(roc(close, rk_days))\nentry_level = param(\"Entry return rank level\", 2, 1, 10, 1)\nentry_cond = entry_rk <= entry_level\nentry_rule = entry_cond\nenter(entry_rule)\n\n# Position sizing\nallocate(\"slots\")\nrebalance(\"monthly\")"
+    "script": "# Entry rules\nrk_days = param(\"Entry return rank days\", 126, 5, 252, 1)\nentry_rk = rank(roc(close, rk_days))\nentry_level = param(\"Entry return rank level\", 2, 1, 10, 1)\nenter(entry_rk <= entry_level)\n\n# Position sizing & rebalance\nrebalance(\"monthly\")"
   },
   {
     "id": "13-calendar-month-weekday",
-    "script": "# Entry rules\nentry_level = param(\"Entry month level\", 11, 1, 12, 1)\nentry_cond = month() >= entry_level\nentry_level_2 = param(\"Entry month level 2\", 4, 1, 12, 1)\nentry_cond_2 = month() <= entry_level_2\nentry_rule = entry_cond or entry_cond_2\nentry_level_3 = param(\"Entry weekday level\", 3, 0, 4, 1)\nentry_cond_3 = weekday() <= entry_level_3\nentry_rule_2 = entry_rule and entry_cond_3\nenter(entry_rule_2)\n\n# Position sizing\nallocate(\"slots\")"
+    "script": "# Entry rules\nentry_level = param(\"Entry month level\", 11, 1, 12, 1)\nentry_cond = month() >= entry_level\nentry_level_2 = param(\"Entry month level 2\", 4, 1, 12, 1)\nentry_cond_2 = month() <= entry_level_2\nentry_rule = entry_cond or entry_cond_2\nentry_level_3 = param(\"Entry weekday level\", 3, 0, 4, 1)\nentry_cond_3 = weekday() <= entry_level_3\nenter(entry_rule and entry_cond_3)"
   },
   {
     "id": "14-external-tickers",
-    "script": "# Entry rules\nseries_spy = series(\"SPY\")\nsma_days = param(\"Entry SPY SMA days\", 200, 10, 400, 5)\nentry_sma = sma(series_spy, sma_days)\nentry_cond = series_spy > entry_sma\nseries_fred_t10y2y = series(\"FRED:T10Y2Y\")\nentry_level = param(\"Entry price level\", 0, -10, 10, 0.5)\nentry_cond_2 = series_fred_t10y2y > entry_level\nentry_rule = entry_cond and entry_cond_2\nenter(entry_rule)\n\n# Position sizing\nallocate(\"slots\")"
+    "script": "# Entry rules\nseries_spy = series(\"SPY\")\nsma_days = param(\"Entry SPY SMA days\", 200, 5, 300, 5)\nentry_sma = sma(series_spy, sma_days)\nentry_cond = series_spy > entry_sma\nseries_fred_t10y2y = series(\"FRED:T10Y2Y\")\nentry_level = param(\"Entry price level\", 0, -10, 10, 0.1)\nentry_cond_2 = series_fred_t10y2y > entry_level\nenter(entry_cond and entry_cond_2)"
   },
   {
     "id": "15-three-level-nesting-negate",
-    "script": "# Entry rules\nsma_days = param(\"Entry SMA days\", 200, 10, 400, 5)\nentry_sma = sma(close, sma_days)\nentry_cond = close > entry_sma\nrsi_days = param(\"Entry RSI days\", 14, 1, 60, 1)\nentry_rsi = rsi(close, rsi_days)\nentry_level = param(\"Entry RSI level\", 45, 10, 90, 5)\nentry_cond_2 = entry_rsi < entry_level\nvol_days = param(\"Entry volatility days\", 20, 2, 60, 1)\nentry_vol = volatility(close, vol_days)\nentry_level_2 = param(\"Entry volatility level\", 0.4, 0.05, 0.6, 0.01)\nentry_cond_3 = entry_vol > entry_level_2\nentry_rule = not entry_cond_3\nentry_rule_2 = entry_cond_2 or entry_rule\nentry_rule_3 = entry_cond and entry_rule_2\nenter(entry_rule_3)\n\n# Position sizing\nallocate(\"slots\")"
+    "script": "# Entry rules\nsma_days = param(\"Entry SMA days\", 200, 5, 300, 5)\nentry_sma = sma(close, sma_days)\nentry_cond = close > entry_sma\nrsi_days = param(\"Entry RSI days\", 14, 2, 50, 1)\nentry_rsi = rsi(close, rsi_days)\nentry_level = param(\"Entry RSI level\", 45, 10, 90, 5)\nentry_cond_2 = entry_rsi < entry_level\nvol_days = param(\"Entry volatility days\", 20, 10, 200, 5)\nentry_vol = volatility(close, vol_days)\nentry_level_2 = param(\"Entry volatility level\", 0.4, 0.05, 0.6, 0.01)\nentry_cond_3 = entry_vol > entry_level_2\nentry_rule = not entry_cond_3\nentry_rule_2 = entry_cond_2 or entry_rule\nenter(entry_cond and entry_rule_2)"
   },
   {
     "id": "16-max-positions-plain",
-    "script": "# Entry rules\nsma_days = param(\"Entry SMA days\", 100, 10, 300, 5)\nentry_sma = sma(close, sma_days)\nentry_cond = close > entry_sma\nentry_rule = entry_cond\nenter(entry_rule)\n\n# Position sizing\nallocate(\"slots\")\nmax_pos = param(\"Max positions\", 3, 1, 15, 1)\nmax_positions(max_pos)"
+    "script": "# Entry rules\nsma_days = param(\"Entry SMA days\", 100, 5, 300, 5)\nentry_sma = sma(close, sma_days)\nenter(close > entry_sma)\n\n# Position sizing & rebalance\nmax_pos = param(\"Max positions\", 3, 1, 15, 1)\nmax_positions(max_pos)"
   },
   {
     "id": "17-max-positions-ranked",
-    "script": "# Entry rules\nsma_days = param(\"Entry SMA days\", 100, 10, 300, 5)\nentry_sma = sma(close, sma_days)\nentry_cond = close > entry_sma\nentry_rule = entry_cond\nenter(entry_rule)\n\n# Position sizing\nallocate(\"slots\")\nmax_pos = param(\"Max positions\", 2, 1, 15, 1)\nret_days = param(\"Rank by return days\", 63, 10, 300, 1)\nrank_by_ret = roc(close, ret_days)\nmax_positions(max_pos, rank_by_ret)"
+    "script": "# Entry rules\nsma_days = param(\"Entry SMA days\", 100, 5, 300, 5)\nentry_sma = sma(close, sma_days)\nenter(close > entry_sma)\n\n# Position sizing & rebalance\nmax_pos = param(\"Max positions\", 2, 1, 15, 1)\nret_days = param(\"Rank by return days\", 63, 5, 252, 1)\nrank_by_ret = roc(close, ret_days)\nmax_positions(max_pos, rank_by_ret)"
   },
   {
     "id": "18-long-and-short-rules",
-    "script": "# Entry rules\nsma_days = param(\"Entry SMA days\", 200, 10, 400, 5)\nentry_sma = sma(close, sma_days)\nentry_cond = close > entry_sma\nentry_rule = entry_cond\nenter(entry_rule)\n\n# Exit rules\nsma_days_2 = param(\"Exit SMA days\", 100, 10, 300, 5)\nexit_sma = sma(close, sma_days_2)\nexit_cond = close < exit_sma\nexit_rule = exit_cond\nexit(exit_rule)\n\n# Short rules (requires Short positions enabled)\nsma_days_3 = param(\"Short entry SMA days\", 200, 10, 400, 5)\nshort_in_sma = sma(close, sma_days_3)\nshort_in_cond = close < short_in_sma\nshort_in_rule = short_in_cond\nenter_short(short_in_rule)\nsma_days_4 = param(\"Short exit SMA days\", 100, 10, 300, 5)\nshort_out_sma = sma(close, sma_days_4)\nshort_out_cond = close > short_out_sma\nshort_out_rule = short_out_cond\nexit_short(short_out_rule)\n\n# Position sizing\nallocate(\"slots\")"
+    "script": "# Entry rules\nsma_days = param(\"Entry SMA days\", 200, 5, 300, 5)\nentry_sma = sma(close, sma_days)\nenter(close > entry_sma)\n\n# Exit rules\nsma_days_2 = param(\"Exit SMA days\", 100, 5, 300, 5)\nexit_sma = sma(close, sma_days_2)\nexit(close < exit_sma)\n\n# Short rules (requires Short positions enabled)\nsma_days_3 = param(\"Short entry SMA days\", 200, 5, 300, 5)\nshort_in_sma = sma(close, sma_days_3)\nenter_short(close < short_in_sma)\nsma_days_4 = param(\"Short exit SMA days\", 100, 5, 300, 5)\nshort_out_sma = sma(close, sma_days_4)\nexit_short(close > short_out_sma)"
   },
   {
     "id": "19-all-stops-and-drift",
-    "script": "# Entry rules\nsma_days = param(\"Entry SMA days\", 50, 10, 300, 5)\nentry_sma = sma(close, sma_days)\nentry_cond = close > entry_sma\nentry_rule = entry_cond\nenter(entry_rule)\n\n# Position sizing\nallocate(\"slots\")\nrebalance_drift = param(\"Rebalance drift\", 0.05, 0.01, 0.25, 0.01)\nrebalance(\"quarterly\", rebalance_drift)\n\n# Risk protections\nstop_loss_pct = param(\"Stop loss\", 0.08, 0.02, 0.3, 0.01)\nstop_loss(stop_loss_pct)\ntrailing_stop_pct = param(\"Trailing stop\", 0.1, 0.02, 0.3, 0.01)\ntrailing_stop(trailing_stop_pct)\ntake_profit_pct = param(\"Take profit\", 0.25, 0.05, 0.5, 0.01)\ntake_profit(take_profit_pct)\nmax_hold_days = param(\"Max hold days\", 60, 5, 120, 5)\nmax_hold(max_hold_days)"
+    "script": "# Entry rules\nsma_days = param(\"Entry SMA days\", 50, 5, 300, 5)\nentry_sma = sma(close, sma_days)\nenter(close > entry_sma)\n\n# Position sizing & rebalance\nrebalance_drift = param(\"Rebalance drift\", 0.05, 0.01, 0.25, 0.01)\nrebalance(\"quarterly\", rebalance_drift)\n\n# Risk protections\nstop_loss_pct = param(\"Stop loss\", 0.08, 0.02, 0.3, 0.01)\nstop_loss(stop_loss_pct)\ntrailing_stop_pct = param(\"Trailing stop\", 0.1, 0.02, 0.3, 0.01)\ntrailing_stop(trailing_stop_pct)\ntake_profit_pct = param(\"Take profit\", 0.25, 0.05, 0.5, 0.01)\ntake_profit(take_profit_pct)\nmax_hold_days = param(\"Max hold days\", 60, 5, 120, 5)\nmax_hold(max_hold_days)"
   },
   {
     "id": "20-rotation-highest-monthly",
-    "script": "# Rotation: hold the strongest or weakest assets\nret_days = param(\"Score return days\", 126, 10, 300, 1)\nrot_score_ret = roc(close, ret_days)\nkeep_assets = param(\"Assets to hold\", 2, 1, 10, 1)\npicked = top(rot_score_ret, keep_assets)\ntarget(normalize(where(picked, 1, 0)))\nrebalance(\"monthly\")"
+    "script": "# Rotation: hold the strongest or weakest assets\nret_days = param(\"Score return days\", 126, 5, 252, 1)\nrot_score_ret = roc(close, ret_days)\nkeep_assets = param(\"Assets to hold\", 2, 1, 10, 1)\npicked = top(rot_score_ret, keep_assets)\ntarget(normalize(where(picked, 1, 0)))"
   },
   {
     "id": "21-rotation-lowest-signal",
-    "script": "# Rotation: hold the strongest or weakest assets\nvol_days = param(\"Score volatility days\", 60, 10, 300, 5)\nrot_score_vol = volatility(close, vol_days)\nkeep_assets = param(\"Assets to hold\", 3, 1, 10, 1)\npicked = bottom(rot_score_vol, keep_assets)\ntarget(normalize(where(picked, 1, 0)))\nrebalance(\"signal\")"
+    "script": "# Rotation: hold the strongest or weakest assets\nvol_days = param(\"Score volatility days\", 60, 10, 200, 5)\nrot_score_vol = volatility(close, vol_days)\nkeep_assets = param(\"Assets to hold\", 3, 1, 10, 1)\npicked = bottom(rot_score_vol, keep_assets)\ntarget(normalize(where(picked, 1, 0)))\nrebalance(\"signal\")"
   },
   {
     "id": "22-rotation-dual-filter-drift",
-    "script": "# Rotation: hold the strongest or weakest assets\nret_days = param(\"Score return days\", 126, 10, 300, 1)\nrot_score_ret = roc(close, ret_days)\nkeep_assets = param(\"Assets to hold\", 2, 1, 10, 1)\npicked = top(rot_score_ret, keep_assets)\n\n# Eligibility filter\nret_days_2 = param(\"Filter return days\", 126, 10, 300, 1)\nfilt_ret = roc(close, ret_days_2)\nfilt_level = param(\"Filter return level\", 0, -0.3, 0.5, 0.01)\nfilt_cond = filt_ret > filt_level\nfilt_rule = filt_cond\ntarget(where(picked and filt_rule, 1, 0) / keep_assets)\nrebalance_drift = param(\"Rebalance drift\", 0.05, 0.01, 0.25, 0.01)\nrebalance(\"monthly\", rebalance_drift)"
+    "script": "# Rotation: hold the strongest or weakest assets\nret_days = param(\"Score return days\", 126, 5, 252, 1)\nrot_score_ret = roc(close, ret_days)\nkeep_assets = param(\"Assets to hold\", 2, 1, 10, 1)\npicked = top(rot_score_ret, keep_assets)\n\n# Eligibility filter\nret_days_2 = param(\"Filter return days\", 126, 5, 252, 1)\nfilt_ret = roc(close, ret_days_2)\nfilt_level = param(\"Filter return level\", 0, -0.3, 0.5, 0.01)\nfilt_rule = filt_ret > filt_level\ntarget(where(picked and filt_rule, 1, 0) / keep_assets)\nrebalance_drift = param(\"Rebalance drift\", 0.05, 0.01, 0.25, 0.01)\nrebalance(\"monthly\", rebalance_drift)"
   },
   {
     "id": "23-rotation-daily-stop",
-    "script": "# Rotation: hold the strongest or weakest assets\nslope_days = param(\"Score trend slope days\", 60, 10, 300, 5)\nrot_score_slope = slope(close, slope_days)\nkeep_assets = param(\"Assets to hold\", 1, 1, 10, 1)\npicked = top(rot_score_slope, keep_assets)\ntarget(normalize(where(picked, 1, 0)))\nrebalance(\"daily\")\n\n# Risk protections\nstop_loss_pct = param(\"Stop loss\", 0.12, 0.02, 0.3, 0.01)\nstop_loss(stop_loss_pct)"
+    "script": "# Rotation: hold the strongest or weakest assets\nslope_days = param(\"Score trend slope days\", 60, 10, 252, 5)\nrot_score_slope = slope(close, slope_days)\nkeep_assets = param(\"Assets to hold\", 1, 1, 10, 1)\npicked = top(rot_score_slope, keep_assets)\ntarget(normalize(where(picked, 1, 0)))\nrebalance(\"daily\")\n\n# Risk protections\nstop_loss_pct = param(\"Stop loss\", 0.12, 0.02, 0.3, 0.01)\nstop_loss(stop_loss_pct)"
   },
   {
     "id": "24-mix-equal-monthly",
-    "script": "# Fixed mix: hold every asset with chosen weights\ntarget(normalize(where(known(close), 1, 0)))\nrebalance(\"monthly\")"
+    "script": "# Fixed mix: hold every asset with chosen weights\ntarget(normalize(where(known(close), 1, 0)))"
   },
   {
     "id": "25-mix-equal-yearly-drift",
@@ -101,10 +101,10 @@
   },
   {
     "id": "26-mix-inverse-vol",
-    "script": "# Fixed mix: hold every asset with chosen weights\nvol_days = param(\"Volatility days\", 60, 10, 300, 5)\nvol = volatility(close, vol_days)\ninv_vol = where(vol > 0, 1 / vol, 0)\ntarget(normalize(inv_vol))\nrebalance(\"monthly\")"
+    "script": "# Fixed mix: hold every asset with chosen weights\nvol_days = param(\"Volatility days\", 60, 10, 200, 5)\nvol = volatility(close, vol_days)\ninv_vol = where(vol > 0, 1 / vol, 0)\ntarget(normalize(inv_vol))"
   },
   {
     "id": "27-mix-fixed-vol",
-    "script": "# Fixed mix: hold every asset with chosen weights\ntarget_vol = param(\"Target volatility\", 0.12, 0.04, 0.3, 0.01)\nvol_days = param(\"Volatility days\", 40, 10, 300, 5)\nvol = volatility(close, vol_days)\nscale = clip(where(vol > 0, target_vol / vol, 0), 0, 1)\ntarget(normalize(where(known(close), 1, 0)) * scale)\nrebalance(\"weekly\")\n\n# Risk protections\ntrailing_stop_pct = param(\"Trailing stop\", 0.15, 0.02, 0.3, 0.01)\ntrailing_stop(trailing_stop_pct)"
+    "script": "# Fixed mix: hold every asset with chosen weights\ntarget_vol = param(\"Target volatility\", 0.12, 0.04, 0.3, 0.01)\nvol_days = param(\"Volatility days\", 40, 10, 200, 5)\nvol = volatility(close, vol_days)\nscale = clip(where(vol > 0, target_vol / vol, 0), 0, 1)\ntarget(normalize(where(known(close), 1, 0)) * scale)\nrebalance(\"weekly\")\n\n# Risk protections\ntrailing_stop_pct = param(\"Trailing stop\", 0.15, 0.02, 0.3, 0.01)\ntrailing_stop(trailing_stop_pct)"
   }
 ]
