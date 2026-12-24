@@ -100,6 +100,14 @@ export default function MarketContributionCard({ result }: MarketContributionCar
                 role="img"
                 aria-label={`95% range around 0%: ${view.beyondThat.rangeText}`}
               >
+                <div className="bt-alpha-zero-row mono">
+                  <span
+                    className="bt-alpha-zero-label"
+                    style={{ left: `${view.alphaLayout.zeroPct}%` }}
+                  >
+                    0%
+                  </span>
+                </div>
                 <div className="bt-alpha-track">
                   <span
                     className="bt-alpha-zero"
@@ -120,10 +128,19 @@ export default function MarketContributionCard({ result }: MarketContributionCar
                     aria-hidden="true"
                   />
                 </div>
-                <div className="bt-alpha-labels mono">
-                  <span>{view.beyondThat.rangeText.split(' to ')[0]}</span>
-                  <span>0%</span>
-                  <span>{view.beyondThat.rangeText.split(' to ')[1]}</span>
+                <div className="bt-alpha-end-labels mono">
+                  <span
+                    className="bt-alpha-end-label"
+                    style={{ left: `${view.alphaLayout.lowLabelPct}%` }}
+                  >
+                    {view.beyondThat.rangeText.split(' to ')[0]}
+                  </span>
+                  <span
+                    className="bt-alpha-end-label"
+                    style={{ left: `${view.alphaLayout.highLabelPct}%` }}
+                  >
+                    {view.beyondThat.rangeText.split(' to ')[1]}
+                  </span>
                 </div>
               </div>
             ) : null}

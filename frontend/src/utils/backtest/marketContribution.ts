@@ -72,7 +72,7 @@ export function describeBeyondThat(
     } else if (!hasBeta) {
       reason = `Unavailable because there are not enough overlapping trading days with movement against ${target}.`
     } else {
-      reason = 'Unavailable on a short test (needs at least 6 months of daily returns).'
+      reason = 'Unavailable on a short test (needs at least 30 days of daily returns).'
     }
     return {
       valueText: DASH,
@@ -115,6 +115,8 @@ export interface AlphaIntervalLayout {
   lowPct: number
   highPct: number
   pointPct: number
+  lowLabelPct: number
+  highLabelPct: number
 }
 
 /** Map [alphaLow, alphaHigh], alpha, and 0 onto a 0–100 horizontal scale centered on 0. */
@@ -128,11 +130,27 @@ export function computeAlphaIntervalLayout(
   const toPct = (v: number) => Math.max(2, Math.min(98, 50 + (v / span) * 50))
   const rawLow = toPct(Math.min(alphaLow, alphaHigh))
   const rawHigh = toPct(Math.max(alphaLow, alphaHigh))
+  const highPct = Math.max(rawHigh, rawLow + 1)
+
+  // Keep end labels under their respective ends without overlapping at 390px.
+  const MIN_EDGE = 9
+  const MAX_EDGE = 91
+  const MIN_GAP = 24
+  let lowLabelPct = Math.max(MIN_EDGE, Math.min(MAX_EDGE, rawLow))
+  let highLabelPct = Math.max(MIN_EDGE, Math.min(MAX_EDGE, highPct))
+  if (highLabelPct - lowLabelPct < MIN_GAP) {
+    const mid = (lowLabelPct + highLabelPct) / 2
+    lowLabelPct = Math.max(MIN_EDGE, Math.min(MAX_EDGE - MIN_GAP, mid - MIN_GAP / 2))
+    highLabelPct = Math.min(MAX_EDGE, lowLabelPct + MIN_GAP)
+  }
+
   return {
     zeroPct: 50,
     lowPct: rawLow,
-    highPct: Math.max(rawHigh, rawLow + 1),
+    highPct,
     pointPct: toPct(alpha),
+    lowLabelPct,
+    highLabelPct,
   }
 }
 
@@ -169,7 +187,7 @@ export function describeSameRisk(
     } else if (hasAlpha) {
       reason = `Unavailable because scaling ${target} up to this strategy's volatility would have wiped out the leveraged mix.`
     } else {
-      reason = 'Unavailable on a short test (needs at least 6 months of daily returns).'
+      reason = 'Unavailable on a short test (needs at least 30 days of daily returns).'
     }
     return {
       sameRiskText: DASH,
@@ -276,7 +294,7 @@ export function describeCapture(
     return {
       upText,
       downText,
-      summary: `Unavailable (needs at least 6 months when ${target} rose and 6 when it fell, on a test of at least 6 months).`,
+      summary: `Unavailable (needs at least 6 rising months for up capture or 6 falling months for down capture, on a test of at least 30 days).`,
       isMissing: true,
     }
   }
@@ -294,7 +312,7 @@ export function describeCapture(
     return {
       upText,
       downText,
-      summary: `${describeUpClause(target, upCapture)}; fewer than 6 down months to measure down capture.`,
+      summary: `${describeUpClause(target, upCapture)}; fewer than 6 falling months to measure down capture.`,
       isMissing: false,
     }
   }
@@ -302,7 +320,7 @@ export function describeCapture(
   return {
     upText,
     downText,
-    summary: `${describeDownClause(target, downCapture!, true)}; fewer than 6 up months to measure up capture.`,
+    summary: `${describeDownClause(target, downCapture!, true)}; fewer than 6 rising months to measure up capture.`,
     isMissing: false,
   }
 }

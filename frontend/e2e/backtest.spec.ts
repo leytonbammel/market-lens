@@ -718,24 +718,69 @@ test.describe('Backtest view', () => {
 
     // Switches to Assets tab with Price and positions chart zoomed to SPY trade
     await expect(page.getByRole('tab', { name: /Assets/i })).toHaveAttribute('aria-selected', 'true')
-    await expect(page.getByRole('combobox', { name: 'Price and positions' })).toHaveValue('SPY')
+    const chartRegion = page.getByRole('region', { name: 'Price and positions chart' })
+    await expect(chartRegion.getByRole('combobox', { name: 'Price and positions' })).toHaveValue('SPY')
     await expect(page.locator('.bt-pp-plot .js-plotly-plot')).toBeVisible()
-    await expect(page.getByText(/Zoomed: long 2025-07-01/i)).toBeVisible()
-    await expect(page.getByLabel('Weight panel')).toBeChecked()
+    await expect(chartRegion.getByText(/Zoomed: long 2025-07-01/i)).toBeVisible()
+    await expect(chartRegion.getByLabel('Weight panel')).toBeChecked()
+    await expect(chartRegion.getByLabel('Log scale')).not.toBeChecked()
 
-    // Reset zoom clears the zoom banner
+    // Focus moved to the chart wrapper
+    await expect(chartRegion).toBeFocused()
+
+    // Assert every trade mark lies on the price line (same date, within 0.1%)
+    const markCheck = await page.evaluate(() => {
+      const gd = document.querySelector('.bt-pp-plot .js-plotly-plot') as
+        | (HTMLElement & {
+            data?: Array<{ name?: string; mode?: string; x?: string[]; y?: number[] }>
+          })
+        | null
+      const traces = gd?.data ?? []
+      const priceTrace = traces.find((t) => t.name === 'SPY' && t.mode === 'lines')
+      if (!priceTrace?.x || !priceTrace?.y) return { ok: false, checked: 0, reason: 'no price trace' }
+      const byDate = new Map<string, number>()
+      priceTrace.x.forEach((d, i) => byDate.set(d, priceTrace.y![i]))
+      const markTraces = traces.filter((t) => t.mode === 'markers')
+      let checked = 0
+      for (const mt of markTraces) {
+        for (let i = 0; i < (mt.x?.length ?? 0); i += 1) {
+          const d = mt.x![i]
+          const y = mt.y![i]
+          const lineY = byDate.get(d)
+          if (lineY === undefined || Math.abs(y - lineY) / Math.abs(lineY) > 0.001) {
+            return { ok: false, checked, reason: `mismatch on ${d}: mark=${y} line=${lineY}` }
+          }
+          checked += 1
+        }
+      }
+      return { ok: checked > 0, checked, reason: '' }
+    })
+    expect(markCheck.ok, markCheck.reason).toBe(true)
+    expect(markCheck.checked).toBe(2)
+
+    // Reset zoom clears the zoom banner; Back to trades returns focus to the SPY trade row
     await page.getByRole('button', { name: 'Reset zoom' }).click()
     await expect(page.getByText(/Zoomed:/i)).toHaveCount(0)
+    await page.getByRole('button', { name: 'Back to trades' }).click()
+    await expect(page.getByRole('tab', { name: /Trades/i })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('row', { name: /View SPY long trade/i })).toBeFocused()
 
-    // Return to Trades tab and open the GLD trade row by keyboard (Enter)
-    await page.getByRole('tab', { name: /Trades/i }).click()
+    // Open the GLD trade row by keyboard (Enter) -> focus moves to chart wrapper
     const gldTradeRow = page.getByRole('row', { name: /View GLD long trade/i })
     await gldTradeRow.focus()
     await page.keyboard.press('Enter')
-
     await expect(page.getByRole('tab', { name: /Assets/i })).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByRole('combobox', { name: 'Price and positions' })).toHaveValue('GLD')
     await expect(page.locator('.bt-pp-plot .js-plotly-plot')).toBeVisible()
     await expect(page.getByText(/Zoomed: long 2025-11-01 → Still open/i)).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Price and positions chart' })).toBeFocused()
+
+    // Back to trades returns focus to GLD row, then Space opens it too
+    await page.getByRole('button', { name: 'Back to trades' }).click()
+    await expect(page.getByRole('row', { name: /View GLD long trade/i })).toBeFocused()
+    await page.keyboard.press('Space')
+    await expect(page.getByRole('tab', { name: /Assets/i })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('combobox', { name: 'Price and positions' })).toHaveValue('GLD')
+    await expect(page.getByRole('region', { name: 'Price and positions chart' })).toBeFocused()
   })
 })

@@ -58,11 +58,16 @@ export default function BacktestDetailTabs({
     () => result.tickers[0] ?? result.assets[0]?.ticker ?? ''
   )
   const [zoomedTrade, setZoomedTrade] = useState<TradeRow | null>(null)
+  const [returnTradeKey, setReturnTradeKey] = useState<string | null>(null)
   const priceChartRef = useRef<HTMLDivElement>(null)
+  const tradesTableRef = useRef<HTMLTableElement>(null)
   const tokens = useChartTokens()
+
+  const getTradeKey = (t: TradeRow) => `${t.ticker}|${t.side}|${t.entry}|${t.exit ?? 'open'}|${t.days}`
 
   useEffect(() => {
     setZoomedTrade(null)
+    setReturnTradeKey(null)
     setSelectedAsset((prev) => {
       if (prev && result.tickers.includes(prev)) return prev
       return result.tickers[0] ?? result.assets[0]?.ticker ?? ''
@@ -72,9 +77,30 @@ export default function BacktestDetailTabs({
   const openTradeOnChart = (trade: TradeRow) => {
     setSelectedAsset(trade.ticker)
     setZoomedTrade(trade)
+    setReturnTradeKey(getTradeKey(trade))
     setActiveTab('assets')
     window.requestAnimationFrame(() => {
-      priceChartRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      const el = priceChartRef.current
+      if (!el) return
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      el.focus({ preventScroll: true })
+    })
+  }
+
+  const handleBackToTrades = () => {
+    const key = returnTradeKey
+    setActiveTab('trades')
+    window.requestAnimationFrame(() => {
+      if (!key) return
+      const rows = tradesTableRef.current?.querySelectorAll<HTMLTableRowElement>('tr[data-trade-key]')
+      if (!rows) return
+      for (const row of rows) {
+        if (row.dataset.tradeKey === key) {
+          row.focus()
+          row.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+          break
+        }
+      }
     })
   }
 
@@ -390,7 +416,7 @@ export default function BacktestDetailTabs({
           ) : (
             <>
               <div className="table-scroll" role="region" aria-label="Trades table" tabIndex={0}>
-                <table className="stats-table bt-trades-table">
+                <table ref={tradesTableRef} className="stats-table bt-trades-table">
                   <thead>
                     <tr>
                       <th scope="col">
@@ -474,9 +500,12 @@ export default function BacktestDetailTabs({
                     </tr>
                   </thead>
                   <tbody>
-                    {visibleTrades.map((t: TradeRow, idx: number) => (
+                    {visibleTrades.map((t: TradeRow, idx: number) => {
+                      const tradeKey = getTradeKey(t)
+                      return (
                       <tr
                         key={`${t.ticker}-${t.entry}-${idx}`}
+                        data-trade-key={tradeKey}
                         className="bt-trade-row is-clickable"
                         tabIndex={0}
                         aria-label={`View ${t.ticker} ${t.side} trade entered ${t.entry} on price chart`}
@@ -508,7 +537,8 @@ export default function BacktestDetailTabs({
                         </td>
                         <td className="bt-col-reason">{formatExitReason(t.exit_reason)}</td>
                       </tr>
-                    ))}
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -534,7 +564,13 @@ export default function BacktestDetailTabs({
 
       {effectiveTab === 'assets' ? (
         <div className="bt-tab-pane bt-assets-pane">
-          <div ref={priceChartRef}>
+          <div
+            ref={priceChartRef}
+            tabIndex={-1}
+            role="region"
+            aria-label="Price and positions chart"
+            className="bt-pp-focus-wrap"
+          >
             <PricePositionsChart
               result={result}
               baseCurrency={baseCurrency}
@@ -542,6 +578,7 @@ export default function BacktestDetailTabs({
               onSelectAsset={setSelectedAsset}
               zoomedTrade={zoomedTrade}
               onClearZoom={() => setZoomedTrade(null)}
+              onBackToTrades={returnTradeKey ? handleBackToTrades : null}
             />
           </div>
 

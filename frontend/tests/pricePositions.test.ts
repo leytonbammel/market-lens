@@ -3,10 +3,14 @@ import type { TradeRow } from '../src/api/backtestApi.ts'
 import {
   buildPositionMarksAndSpans,
   buildSpanPolygonCoords,
+  buildSpanStripCoords,
   computeLocalPriceRange,
   computeTradeZoomRange,
+  countSpansInWindow,
   describePricePositionsChart,
+  formatSignificantPrice,
   reconstructAssetPrices,
+  shouldDefaultLogScale,
 } from '../src/utils/backtest/pricePositions.ts'
 
 function makeTrade(overrides: Partial<TradeRow> = {}): TradeRow {
@@ -44,20 +48,60 @@ describe('pricePositions utilities', () => {
     expect(out.prices).toEqual([500, 525, 550])
   })
 
-  it('falls back to trade entry_price when statLast is null', () => {
+  it('prefers trade entry_price scale over statLast and preserves tiny prices without rounding to 0', () => {
     const out = reconstructAssetPrices(
       {
         kind: 'price',
         investable: true,
         dates: ['2025-02-03', '2025-02-04'],
-        index: [100, 102],
+        index: [100, 120],
         drawdown: [0, 0],
       },
-      null,
-      [makeTrade({ entry: '2025-02-03', entry_price: 400 })]
+      999,
+      [makeTrade({ entry: '2025-02-03', entry_price: 0.0000123 })]
     )
     expect(out.isRebased).toBe(false)
-    expect(out.prices).toEqual([400, 408])
+    expect(out.prices[0]).toBeCloseTo(0.0000123, 10)
+    expect(out.prices[1]).toBeCloseTo(0.00001476, 10)
+    expect(formatSignificantPrice(0.0000123)).toBe('0.0000123')
+  })
+
+  it('ends open trades at entry + days and uses bust wording after a wipe-out', () => {
+    const openTrade = makeTrade({
+      ticker: 'SPY',
+      side: 'long',
+      entry: '2025-02-01',
+      exit: null,
+      days: 15,
+      entry_price: 500,
+      exit_price: null,
+      exit_reason: null,
+    })
+
+    const res = buildPositionMarksAndSpans([openTrade], 'SPY', '2025-12-01', 'USD', null, true)
+    expect(res.longSpans[0].end).toBe('2025-02-16')
+    expect(res.longEntries.text[0]).toContain('Still open when the account was wiped out')
+    // Unconverted price has no currency prefix, while PnL still uses run baseCurrency (USD)
+    expect(res.longEntries.text[0]).toContain('Price: 500')
+    expect(res.longEntries.text[0]).not.toContain('Price: USD 500')
+    expect(res.longEntries.text[0]).toContain('USD 500')
+
+    const zoom = computeTradeZoomRange(openTrade, '2025-01-01', '2025-12-01')
+    expect(zoom.end < '2025-05-01').toBe(true)
+  })
+
+  it('defaults to log scale when max/min price exceeds 5x and builds span strips', () => {
+    expect(shouldDefaultLogScale([100, 200, 450])).toBe(false)
+    expect(shouldDefaultLogScale([100, 300, 501])).toBe(true)
+
+    const spans = [
+      { start: '2025-01-02', end: '2025-02-01', side: 'long' as const, isOpen: false },
+      { start: '2025-03-01', end: '2025-04-01', side: 'long' as const, isOpen: false },
+    ]
+    expect(countSpansInWindow(spans, '2025-02-15', '2025-05-01')).toBe(1)
+    const strip = buildSpanStripCoords(spans, 10)
+    expect(strip.x).toEqual(['2025-01-02', '2025-02-01', null, '2025-03-01', '2025-04-01', null])
+    expect(strip.y).toEqual([10, 10, null, 10, 10, null])
   })
 
   it('builds marks and spans for open, closed long, and short trades', () => {
@@ -87,6 +131,7 @@ describe('pricePositions utilities', () => {
         side: 'long',
         entry: '2025-06-02',
         exit: null,
+        days: 182,
         entry_price: 515,
         exit_price: null,
         return: 0.02,
@@ -118,7 +163,7 @@ describe('pricePositions utilities', () => {
 
     // Hover text includes date, price, worded reason, and result
     expect(res.longExits.text[0]).toContain('2025-03-10')
-    expect(res.longExits.text[0]).toContain('USD 525.00')
+    expect(res.longExits.text[0]).toContain('USD 525')
     expect(res.longExits.text[0]).toContain('Stop loss')
     expect(res.longExits.text[0]).toContain('+5.0%')
 

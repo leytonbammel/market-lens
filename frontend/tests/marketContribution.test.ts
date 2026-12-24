@@ -62,20 +62,25 @@ describe('marketContribution wording', () => {
     expect(noRf.summary).not.toMatch(FORBIDDEN)
 
     const shortTest = describeBeyondThat('Holding', null, null, null, null, true)
-    expect(shortTest.summary).toMatch(/short test/i)
+    expect(shortTest.summary).toMatch(/30 days/i)
     expect(shortTest.summary).not.toMatch(FORBIDDEN)
 
     const noBeta = describeBeyondThat('Holding', null, null, null, null, false)
     expect(noBeta.summary).toMatch(/not enough overlapping/i)
   })
 
-  it('computes normalized interval layout centered on 0%', () => {
+  it('computes normalized interval layout centered on 0% with separated end labels', () => {
     const layout = computeAlphaIntervalLayout(0.03, -0.02, 0.08)
     expect(layout.zeroPct).toBe(50)
     expect(layout.lowPct).toBeLessThan(50)
     expect(layout.highPct).toBeGreaterThan(50)
     expect(layout.pointPct).toBeGreaterThan(layout.lowPct)
     expect(layout.pointPct).toBeLessThan(layout.highPct)
+    expect(layout.highLabelPct - layout.lowLabelPct).toBeGreaterThanOrEqual(24)
+
+    // Narrow positive range still separates end labels cleanly
+    const narrow = computeAlphaIntervalLayout(0.04, 0.035, 0.045)
+    expect(narrow.highLabelPct - narrow.lowLabelPct).toBeGreaterThanOrEqual(23.9)
   })
 
   it('describes same-risk return for share below 1, share above 1 (with and without rf), and nulls', () => {
@@ -146,13 +151,15 @@ describe('marketContribution wording', () => {
 
     const partial = describeCapture('Holding', 0.8, null)
     expect(partial.isMissing).toBe(false)
-    expect(partial.summary).toContain('fewer than 6 down months')
+    expect(partial.summary).toContain('fewer than 6 falling months')
 
     const bothNull = describeCapture('Holding', null, null)
     expect(bothNull.isMissing).toBe(true)
     expect(bothNull.upText).toBe('–')
     expect(bothNull.downText).toBe('–')
-    expect(bothNull.summary).toContain('at least 6 months')
+    expect(bothNull.summary).toContain('6 rising months')
+    expect(bothNull.summary).toContain('6 falling months')
+    expect(bothNull.summary).toContain('30 days')
     expect(bothNull.summary).not.toMatch(FORBIDDEN)
   })
 

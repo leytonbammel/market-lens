@@ -32,6 +32,7 @@ const DATA_QUERY_KEYS = [
   ['rollingPair'],
   ['assetStats'],
   ['assetSeries'],
+  ['backtestAssetPrice'],
   ['assetCoverage'],
   ['assetCurrencies'],
   ['leadLag'],

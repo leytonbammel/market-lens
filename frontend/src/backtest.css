@@ -2621,8 +2621,26 @@
 .bt-alpha-interval {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 4px 0;
+  gap: 3px;
+  padding: 2px 0;
+}
+
+.bt-alpha-zero-row,
+.bt-alpha-end-labels {
+  position: relative;
+  height: 15px;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.bt-alpha-zero-label,
+.bt-alpha-end-label {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
 }
 
 .bt-alpha-track {
@@ -2637,8 +2655,8 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 1px;
-  background: var(--chart-axis);
+  width: 0;
+  border-left: 1px solid var(--chart-axis);
 }
 
 .bt-alpha-bar {
@@ -2672,14 +2690,6 @@
   border-radius: 50%;
   transform: translate(-50%, -50%);
   border: 1.5px solid var(--bg-surface);
-}
-
-.bt-alpha-labels {
-  display: flex;
-  justify-content: space-between;
-  font-size: 11px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
 }
 
 /* ── Clickable trades & Price and positions chart ────────────────────────── */
@@ -2718,6 +2728,15 @@
   border-bottom: 1px solid var(--border);
 }
 
+.bt-pp-focus-wrap {
+  border-radius: 6px;
+}
+
+.bt-pp-focus-wrap:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
 .bt-pp-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -2728,19 +2747,21 @@
 
 .bt-pp-controls {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: 8px 14px;
 }
 
 .bt-pp-label {
   font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
+  white-space: nowrap;
 }
 
 .bt-pp-select {
   min-width: 110px;
+  width: auto;
 }
 
 .bt-pp-toggle {
@@ -2750,6 +2771,7 @@
   font-size: 13px;
   color: var(--text-muted);
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .bt-pp-zoom-bar {
@@ -2797,6 +2819,10 @@
     grid-template-columns: 1fr;
   }
 
+  .bt-pp-controls {
+    flex-wrap: wrap;
+  }
+
   .bt-pp-select,
   .bt-pp-toggle {
     min-height: 44px;
@@ -2818,10 +2844,14 @@
   .bt-market-block {
     break-inside: avoid;
   }
+  .bt-alpha-zero,
   .bt-alpha-bar,
   .bt-alpha-dot {
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
+  }
+  .bt-alpha-zero {
+    border-left-color: #666666 !important;
   }
   .app-header,
   .view-tabs,

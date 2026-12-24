@@ -1,6 +1,5 @@
 import type { TradeRow } from '../../api/backtestApi.ts'
 import type { AssetSeriesItem } from '../../api/marketApi.ts'
-import { formatFixed } from '../numbers.ts'
 import { formatBacktestMoney, formatBacktestPct, formatExitReason } from './results.ts'
 
 export interface ReconstructedPriceSeries {
@@ -9,10 +8,56 @@ export interface ReconstructedPriceSeries {
   isRebased: boolean
 }
 
+const MS_PER_DAY = 86_400_000
+
+function parseIsoDate(iso: string): number {
+  const [y, m, d] = iso.split('-').map(Number)
+  return Date.UTC(y, (m || 1) - 1, d || 1)
+}
+
+function formatIsoDate(ms: number): string {
+  const dt = new Date(ms)
+  const y = dt.getUTCFullYear()
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0')
+  const d = String(dt.getUTCDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+/** Resolve the end date of a trade: exit date if closed, else entry + days (clamped to runEnd). */
+export function resolveTradeEndDate(
+  trade: Pick<TradeRow, 'entry' | 'exit' | 'days'>,
+  runEnd: string
+): string {
+  if (trade.exit !== null) return trade.exit
+  const endMs = parseIsoDate(trade.entry) + Math.max(0, trade.days) * MS_PER_DAY
+  const runEndMs = parseIsoDate(runEnd)
+  const clamped = Math.min(endMs, runEndMs)
+  const resolved = formatIsoDate(clamped)
+  return resolved >= trade.entry ? resolved : trade.entry
+}
+
+/**
+ * Format a price using significant digits (never fixed decimals that round small prices to 0).
+ */
+export function formatSignificantPrice(price: number): string {
+  if (!Number.isFinite(price)) return '–'
+  if (price === 0) return '0'
+  const abs = Math.abs(price)
+  if (abs >= 1000) return Number(price.toPrecision(6)).toString()
+  if (abs >= 1) return Number(price.toPrecision(5)).toString()
+  // Avoid scientific notation for small positive/negative coin prices (down to 1e-10)
+  if (abs >= 1e-10) {
+    const exp = Math.floor(Math.log10(abs))
+    const decimals = Math.max(0, 4 - 1 - exp)
+    return price.toFixed(Math.min(decimals, 12)).replace(/\.?0+$/, '')
+  }
+  return price.toPrecision(4)
+}
+
 /**
  * Recover raw prices (same currency and adjustment as backtest trade prices) from
- * `/api/assets/series` (rebased to 100) and `/api/assets/stats` (`last`), falling back
- * to a trade's entry_price if `statLast` is unavailable.
+ * `/api/assets/series` (rebased to 100). Takes the scale from a trade's `entry_price`
+ * first (exact), then falls back to `/api/assets/stats` `last`.
  */
 export function reconstructAssetPrices(
   series: AssetSeriesItem | null | undefined,
@@ -27,17 +72,8 @@ export function reconstructAssetPrices(
   }
 
   let scale: number | null = null
-  if (statLast !== null && statLast !== undefined && Number.isFinite(statLast) && statLast > 0) {
-    for (let i = series.index.length - 1; i >= 0; i -= 1) {
-      const idxVal = series.index[i]
-      if (idxVal !== null && Number.isFinite(idxVal) && idxVal > 0) {
-        scale = statLast / idxVal
-        break
-      }
-    }
-  }
 
-  if (scale === null && assetTrades.length > 0) {
+  if (assetTrades.length > 0) {
     const indexByDate = new Map<string, number>()
     for (let i = 0; i < series.dates.length; i += 1) {
       const idxVal = series.index[i]
@@ -54,14 +90,37 @@ export function reconstructAssetPrices(
     }
   }
 
+  if (scale === null && statLast !== null && statLast !== undefined && Number.isFinite(statLast) && statLast > 0) {
+    for (let i = series.index.length - 1; i >= 0; i -= 1) {
+      const idxVal = series.index[i]
+      if (idxVal !== null && Number.isFinite(idxVal) && idxVal > 0) {
+        scale = statLast / idxVal
+        break
+      }
+    }
+  }
+
   if (scale === null) {
     return { dates: series.dates, prices: series.index, isRebased: true }
   }
 
   const prices = series.index.map((v) =>
-    v !== null && Number.isFinite(v) ? Number((v * scale!).toFixed(4)) : null
+    v !== null && Number.isFinite(v) ? v * scale! : null
   )
   return { dates: series.dates, prices, isRebased: false }
+}
+
+/** True when all positive prices span more than a 5x ratio (log scale default). */
+export function shouldDefaultLogScale(prices: readonly (number | null)[]): boolean {
+  let lo = Infinity
+  let hi = -Infinity
+  for (const v of prices) {
+    if (v !== null && Number.isFinite(v) && v > 0) {
+      if (v < lo) lo = v
+      if (v > hi) hi = v
+    }
+  }
+  return Number.isFinite(lo) && Number.isFinite(hi) && lo > 0 && hi / lo > 5
 }
 
 export interface MarkTracePoints {
@@ -86,16 +145,15 @@ export interface PositionMarksAndSpans {
   shortSpans: PositionSpan[]
 }
 
-function formatPriceLabel(price: number | null, currency: string | null): string {
+function formatPriceLabel(price: number | null, priceCurrency: string | null): string {
   if (price === null || !Number.isFinite(price)) return '–'
-  const decimals = Math.abs(price) >= 100 ? 2 : 3
-  const num = formatFixed(price, decimals)
-  return currency ? `${currency} ${num}` : num
+  const num = formatSignificantPrice(price)
+  return priceCurrency ? `${priceCurrency} ${num}` : num
 }
 
-function buildResultLine(trade: TradeRow, currency: string | null): string {
+function buildResultLine(trade: TradeRow, pnlCurrency: string | null): string {
   const pct = formatBacktestPct(trade.return, 1, true)
-  const pnl = formatBacktestMoney(trade.pnl, currency)
+  const pnl = formatBacktestMoney(trade.pnl, pnlCurrency)
   const label = trade.exit === null ? 'Unrealized result' : 'Trade result'
   return `${label}: ${pct} (${pnl})`
 }
@@ -108,7 +166,9 @@ export function buildPositionMarksAndSpans(
   trades: readonly TradeRow[],
   ticker: string,
   runEnd: string,
-  baseCurrency: string | null = null
+  pnlCurrency: string | null = null,
+  priceCurrency: string | null = pnlCurrency,
+  bust = false
 ): PositionMarksAndSpans {
   const empty = (): MarkTracePoints => ({ x: [], y: [], text: [] })
   const longEntries = empty()
@@ -122,7 +182,7 @@ export function buildPositionMarksAndSpans(
     if (t.ticker !== ticker) continue
     const isLong = t.side === 'long'
     const isOpen = t.exit === null
-    const spanEnd = t.exit ?? runEnd
+    const spanEnd = resolveTradeEndDate(t, runEnd)
     const span: PositionSpan = {
       start: t.entry,
       end: spanEnd >= t.entry ? spanEnd : t.entry,
@@ -137,15 +197,17 @@ export function buildPositionMarksAndSpans(
 
     const entryReason = isLong ? 'Entered long position' : 'Entered short position'
     const exitNote = isOpen
-      ? 'Still open at end of test'
+      ? bust
+        ? 'Still open when the account was wiped out'
+        : 'Still open at end of test'
       : `Exited ${t.exit} (${formatExitReason(t.exit_reason)})`
     const entryHover = [
       `<b>${isLong ? 'Long entry' : 'Short entry'}</b>`,
       `Date: ${t.entry}`,
-      `Price: ${formatPriceLabel(t.entry_price, baseCurrency)}`,
+      `Price: ${formatPriceLabel(t.entry_price, priceCurrency)}`,
       `Reason: ${entryReason}`,
       exitNote,
-      buildResultLine(t, baseCurrency),
+      buildResultLine(t, pnlCurrency),
     ].join('<br>')
 
     const entryBucket = isLong ? longEntries : shortEntries
@@ -157,10 +219,10 @@ export function buildPositionMarksAndSpans(
       const exitHover = [
         `<b>${isLong ? 'Long exit' : 'Short exit'}</b>`,
         `Date: ${t.exit}`,
-        `Price: ${formatPriceLabel(t.exit_price, baseCurrency)}`,
+        `Price: ${formatPriceLabel(t.exit_price, priceCurrency)}`,
         `Reason: ${formatExitReason(t.exit_reason)}`,
         `Held ${t.days} ${t.days === 1 ? 'day' : 'days'} (entered ${t.entry})`,
-        buildResultLine(t, baseCurrency),
+        buildResultLine(t, pnlCurrency),
       ].join('<br>')
 
       const exitBucket = isLong ? longExits : shortExits
@@ -198,19 +260,37 @@ export function buildSpanPolygonCoords(
   return { x, y }
 }
 
-const MS_PER_DAY = 86_400_000
-
-function parseIsoDate(iso: string): number {
-  const [y, m, d] = iso.split('-').map(Number)
-  return Date.UTC(y, (m || 1) - 1, d || 1)
+/**
+ * Build a single-trace horizontal strip along `yLevel` for all spans (used to distinguish
+ * long vs short without relying on colour when borders are omitted on dense charts).
+ */
+export function buildSpanStripCoords(
+  spans: readonly PositionSpan[],
+  yLevel: number
+): { x: (string | null)[]; y: (number | null)[] } {
+  const x: (string | null)[] = []
+  const y: (number | null)[] = []
+  for (const s of spans) {
+    x.push(s.start, s.end, null)
+    y.push(yLevel, yLevel, null)
+  }
+  return { x, y }
 }
 
-function formatIsoDate(ms: number): string {
-  const dt = new Date(ms)
-  const y = dt.getUTCFullYear()
-  const m = String(dt.getUTCMonth() + 1).padStart(2, '0')
-  const d = String(dt.getUTCDate()).padStart(2, '0')
-  return `${y}-${m}-${d}`
+/** Count how many spans overlap [windowStart, windowEnd] (or total spans if unzoomed). */
+export function countSpansInWindow(
+  spans: readonly PositionSpan[],
+  windowStart?: string,
+  windowEnd?: string
+): number {
+  if (!windowStart && !windowEnd) return spans.length
+  let count = 0
+  for (const s of spans) {
+    if (windowEnd && s.start > windowEnd) continue
+    if (windowStart && s.end < windowStart) continue
+    count += 1
+  }
+  return count
 }
 
 /**
@@ -218,12 +298,12 @@ function formatIsoDate(ms: number): string {
  * (at least 14 days, up to 90 days), softly bounded to the run's dates.
  */
 export function computeTradeZoomRange(
-  trade: Pick<TradeRow, 'entry' | 'exit'>,
+  trade: Pick<TradeRow, 'entry' | 'exit' | 'days'>,
   runStart: string,
   runEnd: string
 ): { start: string; end: string } {
   const entryMs = parseIsoDate(trade.entry)
-  const exitMs = parseIsoDate(trade.exit ?? runEnd)
+  const exitMs = parseIsoDate(resolveTradeEndDate(trade, runEnd))
   const runStartMs = parseIsoDate(runStart)
   const runEndMs = parseIsoDate(runEnd)
 
@@ -250,7 +330,8 @@ export function computeLocalPriceRange(
   prices: readonly (number | null)[],
   windowStart?: string,
   windowEnd?: string,
-  focusedTrade?: Pick<TradeRow, 'entry_price' | 'exit_price'> | null
+  focusedTrade?: Pick<TradeRow, 'entry_price' | 'exit_price'> | null,
+  logScale = false
 ): [number, number] | null {
   let lo = Infinity
   let hi = -Infinity
@@ -259,25 +340,33 @@ export function computeLocalPriceRange(
     if (windowStart && d < windowStart) continue
     if (windowEnd && d > windowEnd) continue
     const v = prices[i]
-    if (v !== null && Number.isFinite(v)) {
+    if (v !== null && Number.isFinite(v) && (!logScale || v > 0)) {
       if (v < lo) lo = v
       if (v > hi) hi = v
     }
   }
   if (focusedTrade) {
-    if (Number.isFinite(focusedTrade.entry_price)) {
+    if (Number.isFinite(focusedTrade.entry_price) && (!logScale || focusedTrade.entry_price > 0)) {
       if (focusedTrade.entry_price < lo) lo = focusedTrade.entry_price
       if (focusedTrade.entry_price > hi) hi = focusedTrade.entry_price
     }
     if (
       focusedTrade.exit_price !== null &&
-      Number.isFinite(focusedTrade.exit_price)
+      Number.isFinite(focusedTrade.exit_price) &&
+      (!logScale || focusedTrade.exit_price > 0)
     ) {
       if (focusedTrade.exit_price < lo) lo = focusedTrade.exit_price
       if (focusedTrade.exit_price > hi) hi = focusedTrade.exit_price
     }
   }
   if (!Number.isFinite(lo) || !Number.isFinite(hi)) return null
+  if (logScale) {
+    const logLo = Math.log10(lo)
+    const logHi = Math.log10(hi)
+    const spread = logHi - logLo
+    const pad = spread > 0 ? spread * 0.08 : 0.05
+    return [Math.pow(10, logLo - pad), Math.pow(10, logHi + pad)]
+  }
   const spread = hi - lo
   const pad = spread > 0 ? spread * 0.08 : Math.max(Math.abs(lo) * 0.05, 1)
   return [lo - pad, hi + pad]
@@ -288,7 +377,8 @@ export function describePricePositionsChart(
   start: string,
   end: string,
   assetTrades: readonly TradeRow[],
-  zoomedTrade: TradeRow | null
+  zoomedTrade: TradeRow | null,
+  bust = false
 ): string {
   const longs = assetTrades.filter((t) => t.side === 'long').length
   const shorts = assetTrades.filter((t) => t.side === 'short').length
@@ -301,13 +391,19 @@ export function describePricePositionsChart(
     const counts: string[] = []
     if (longs > 0) counts.push(`${longs} long`)
     if (shorts > 0) counts.push(`${shorts} short`)
+    const openWords = bust ? 'still open when the account was wiped out' : 'still open'
     parts.push(
-      `${assetTrades.length} ${assetTrades.length === 1 ? 'trade' : 'trades'} (${counts.join(', ')}${openCount > 0 ? `, ${openCount} still open` : ''}).`
+      `${assetTrades.length} ${assetTrades.length === 1 ? 'trade' : 'trades'} (${counts.join(', ')}${openCount > 0 ? `, ${openCount} ${openWords}` : ''}).`
     )
   }
   if (zoomedTrade) {
+    const zoomEndWords = zoomedTrade.exit
+      ? ` and exited ${zoomedTrade.exit}`
+      : bust
+        ? ' (still open when the account was wiped out)'
+        : ' (still open)'
     parts.push(
-      `Zoomed to ${zoomedTrade.side} trade entered ${zoomedTrade.entry}${zoomedTrade.exit ? ` and exited ${zoomedTrade.exit}` : ' (still open)'}.`
+      `Zoomed to ${zoomedTrade.side} trade entered ${zoomedTrade.entry}${zoomEndWords}.`
     )
   }
   return parts.join(' ')

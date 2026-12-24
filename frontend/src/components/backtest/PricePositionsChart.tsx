@@ -1,14 +1,17 @@
-import React, { useId, useMemo, useState } from 'react'
+import React, { useEffect, useId, useMemo, useState } from 'react'
 import type { BacktestSuccessResponse, TradeRow } from '../../api/backtestApi.ts'
 import { useAssetPriceForRun } from '../../api/marketApi.ts'
 import { useChartTokens } from '../../hooks/useTheme.ts'
 import {
   buildPositionMarksAndSpans,
   buildSpanPolygonCoords,
+  buildSpanStripCoords,
   computeLocalPriceRange,
   computeTradeZoomRange,
+  countSpansInWindow,
   describePricePositionsChart,
   reconstructAssetPrices,
+  shouldDefaultLogScale,
 } from '../../utils/backtest/pricePositions.ts'
 import Plot from '../Plot.tsx'
 
@@ -19,7 +22,10 @@ export interface PricePositionsChartProps {
   onSelectAsset: (ticker: string) => void
   zoomedTrade: TradeRow | null
   onClearZoom: () => void
+  onBackToTrades?: (() => void) | null
 }
+
+const DENSE_SPAN_THRESHOLD = 15
 
 function hexToRgba(hex: string, alpha: number): string {
   const clean = hex.trim().replace('#', '')
@@ -48,11 +54,14 @@ export default function PricePositionsChart({
   onSelectAsset,
   zoomedTrade,
   onClearZoom,
+  onBackToTrades = null,
 }: PricePositionsChartProps) {
   const selectId = useId()
   const weightToggleId = useId()
+  const logToggleId = useId()
   const tokens = useChartTokens()
   const [showWeight, setShowWeight] = useState(true)
+  const [logScaleOverride, setLogScaleOverride] = useState<boolean | null>(null)
 
   const assetOptions = useMemo(() => {
     const set = new Set<string>(result.tickers)
@@ -63,6 +72,11 @@ export default function PricePositionsChart({
   const activeTicker = assetOptions.includes(selectedAsset)
     ? selectedAsset
     : (assetOptions[0] ?? '')
+
+  // Reset user log-scale override when switching asset or run
+  useEffect(() => {
+    setLogScaleOverride(null)
+  }, [activeTicker, result])
 
   const assetTrades = useMemo(
     () => result.trades.filter((t) => t.ticker === activeTicker),
@@ -86,7 +100,19 @@ export default function PricePositionsChart({
     [priceQuery.data, assetTrades]
   )
 
-  const displayCurrency = priceQuery.data?.currency ?? baseCurrency
+  const defaultLogScale = useMemo(
+    () => shouldDefaultLogScale(reconstructed.prices),
+    [reconstructed.prices]
+  )
+  const canUseLogScale = useMemo(
+    () => reconstructed.prices.some((v) => v !== null && Number.isFinite(v) && v > 0),
+    [reconstructed.prices]
+  )
+  const useLogScale = canUseLogScale && (logScaleOverride ?? defaultLogScale)
+
+  // Unconverted prices (e.g. indices/rates) have currency === null; never label them with baseCurrency.
+  // Trade PnL always uses the run's baseCurrency (matching the Trades table).
+  const priceCurrency = priceQuery.data?.currency ?? null
 
   const marksAndSpans = useMemo(
     () =>
@@ -94,9 +120,11 @@ export default function PricePositionsChart({
         result.trades,
         activeTicker,
         result.end,
-        displayCurrency
+        baseCurrency,
+        priceCurrency,
+        result.bust
       ),
-    [result.trades, activeTicker, result.end, displayCurrency]
+    [result.trades, activeTicker, result.end, baseCurrency, priceCurrency, result.bust]
   )
 
   const weightSeries = result.weights[activeTicker]
@@ -113,8 +141,16 @@ export default function PricePositionsChart({
   )
 
   const fullPriceRange = useMemo(
-    () => computeLocalPriceRange(reconstructed.dates, reconstructed.prices, undefined, undefined, activeZoom),
-    [reconstructed.dates, reconstructed.prices, activeZoom]
+    () =>
+      computeLocalPriceRange(
+        reconstructed.dates,
+        reconstructed.prices,
+        undefined,
+        undefined,
+        activeZoom,
+        useLogScale
+      ),
+    [reconstructed.dates, reconstructed.prices, activeZoom, useLogScale]
   )
 
   const visiblePriceRange = useMemo(
@@ -125,31 +161,66 @@ export default function PricePositionsChart({
             reconstructed.prices,
             zoomWindow.start,
             zoomWindow.end,
-            activeZoom
+            activeZoom,
+            useLogScale
           )
         : fullPriceRange,
-    [reconstructed.dates, reconstructed.prices, zoomWindow, activeZoom, fullPriceRange]
+    [reconstructed.dates, reconstructed.prices, zoomWindow, activeZoom, fullPriceRange, useLogScale]
   )
+
+  const spansInView = useMemo(
+    () =>
+      countSpansInWindow(marksAndSpans.longSpans, zoomWindow?.start, zoomWindow?.end) +
+      countSpansInWindow(marksAndSpans.shortSpans, zoomWindow?.start, zoomWindow?.end),
+    [marksAndSpans.longSpans, marksAndSpans.shortSpans, zoomWindow]
+  )
+  const isDenseSpans = spansInView > DENSE_SPAN_THRESHOLD
 
   const traces = useMemo(() => {
     const list: Record<string, unknown>[] = []
-    const spanBounds = fullPriceRange ?? [0, 1]
+    const spanBounds = fullPriceRange ?? (useLogScale ? [1, 10] : [0, 1])
+    const stripRange = visiblePriceRange ?? spanBounds
+
+    // Bottom indicator strip y-levels so long (solid) vs short (dotted) stay distinguishable without colour
+    const longStripY = useLogScale
+      ? Math.pow(10, Math.log10(stripRange[0]) + (Math.log10(stripRange[1]) - Math.log10(stripRange[0])) * 0.02)
+      : stripRange[0] + (stripRange[1] - stripRange[0]) * 0.02
+    const shortStripY = useLogScale
+      ? Math.pow(10, Math.log10(stripRange[0]) + (Math.log10(stripRange[1]) - Math.log10(stripRange[0])) * 0.045)
+      : stripRange[0] + (stripRange[1] - stripRange[0]) * 0.045
 
     if (marksAndSpans.longSpans.length > 0) {
       const coords = buildSpanPolygonCoords(marksAndSpans.longSpans, spanBounds[0], spanBounds[1])
       list.push({
         type: 'scatter',
         mode: 'lines',
-        name: 'Long held (solid border)',
+        name: isDenseSpans ? 'Long held (solid strip)' : 'Long held (solid border)',
         x: coords.x,
         y: coords.y,
         fill: 'toself',
-        fillcolor: hexToRgba(tokens.statusGood, tokens.theme === 'dark' ? 0.14 : 0.12),
-        line: { color: tokens.statusGood, width: 1.5, dash: 'solid' },
+        fillcolor: hexToRgba(tokens.statusGood, 0.12),
+        line: isDenseSpans
+          ? { color: 'transparent', width: 0 }
+          : { color: tokens.statusGood, width: 1.2, dash: 'solid' },
         hoverinfo: 'skip',
         xaxis: 'x',
         yaxis: 'y',
       })
+      if (isDenseSpans) {
+        const strip = buildSpanStripCoords(marksAndSpans.longSpans, longStripY)
+        list.push({
+          type: 'scatter',
+          mode: 'lines',
+          name: 'Long strip',
+          showlegend: false,
+          x: strip.x,
+          y: strip.y,
+          line: { color: tokens.statusGood, width: 3, dash: 'solid' },
+          hoverinfo: 'skip',
+          xaxis: 'x',
+          yaxis: 'y',
+        })
+      }
     }
 
     if (marksAndSpans.shortSpans.length > 0) {
@@ -157,16 +228,33 @@ export default function PricePositionsChart({
       list.push({
         type: 'scatter',
         mode: 'lines',
-        name: 'Short held (dashed border)',
+        name: isDenseSpans ? 'Short held (dotted strip)' : 'Short held (dashed border)',
         x: coords.x,
         y: coords.y,
         fill: 'toself',
-        fillcolor: hexToRgba(tokens.statusCritical, tokens.theme === 'dark' ? 0.14 : 0.12),
-        line: { color: tokens.statusCritical, width: 1.5, dash: 'dash' },
+        fillcolor: hexToRgba(tokens.statusCritical, 0.12),
+        line: isDenseSpans
+          ? { color: 'transparent', width: 0 }
+          : { color: tokens.statusCritical, width: 1.2, dash: 'dash' },
         hoverinfo: 'skip',
         xaxis: 'x',
         yaxis: 'y',
       })
+      if (isDenseSpans) {
+        const strip = buildSpanStripCoords(marksAndSpans.shortSpans, shortStripY)
+        list.push({
+          type: 'scatter',
+          mode: 'lines',
+          name: 'Short strip',
+          showlegend: false,
+          x: strip.x,
+          y: strip.y,
+          line: { color: tokens.statusCritical, width: 3, dash: 'dot' },
+          hoverinfo: 'skip',
+          xaxis: 'x',
+          yaxis: 'y',
+        })
+      }
     }
 
     list.push({
@@ -176,7 +264,7 @@ export default function PricePositionsChart({
       x: reconstructed.dates,
       y: reconstructed.prices,
       line: { color: tokens.series[0], width: 2 },
-      hovertemplate: `%{x}<br>${activeTicker}: %{y:.2f}<extra></extra>`,
+      hovertemplate: `%{x}<br>${activeTicker}: %{y:.5~g}<extra></extra>`,
       xaxis: 'x',
       yaxis: 'y',
     })
@@ -280,6 +368,9 @@ export default function PricePositionsChart({
     return list
   }, [
     fullPriceRange,
+    visiblePriceRange,
+    useLogScale,
+    isDenseSpans,
     marksAndSpans,
     tokens,
     activeTicker,
@@ -292,9 +383,14 @@ export default function PricePositionsChart({
   const layout = useMemo(() => {
     const yTitle = reconstructed.isRebased
       ? 'Price (rebased = 100)'
-      : displayCurrency
-        ? `Price (${displayCurrency})`
+      : priceCurrency
+        ? `Price (${priceCurrency})`
         : 'Price'
+
+    const yRange =
+      visiblePriceRange && useLogScale
+        ? [Math.log10(visiblePriceRange[0]), Math.log10(visiblePriceRange[1])]
+        : visiblePriceRange
 
     const baseLayout: Record<string, unknown> = {
       margin: { l: 56, r: 16, t: 16, b: 36 },
@@ -308,10 +404,11 @@ export default function PricePositionsChart({
       },
       yaxis: {
         title: { text: yTitle, font: { size: 11, color: tokens.textMuted } },
+        type: useLogScale ? 'log' : 'linear',
         domain: weightVisible ? [0.3, 1] : [0, 1],
         showgrid: true,
         zeroline: false,
-        ...(visiblePriceRange ? { range: visiblePriceRange } : {}),
+        ...(yRange ? { range: yRange } : {}),
       },
     }
 
@@ -328,7 +425,8 @@ export default function PricePositionsChart({
     return baseLayout
   }, [
     reconstructed.isRebased,
-    displayCurrency,
+    priceCurrency,
+    useLogScale,
     zoomWindow,
     tokens,
     weightVisible,
@@ -342,14 +440,20 @@ export default function PricePositionsChart({
         result.start,
         result.end,
         assetTrades,
-        activeZoom
+        activeZoom,
+        result.bust
       ),
-    [activeTicker, result.start, result.end, assetTrades, activeZoom]
+    [activeTicker, result.start, result.end, assetTrades, activeZoom, result.bust]
   )
 
   if (assetOptions.length === 0) {
     return null
   }
+
+  const zoomEndLabel = activeZoom
+    ? activeZoom.exit ??
+      (result.bust ? 'Still open when the account was wiped out' : 'Still open')
+    : ''
 
   return (
     <div className="bt-price-positions">
@@ -385,16 +489,37 @@ export default function PricePositionsChart({
               <span>Weight panel</span>
             </label>
           ) : null}
+
+          {canUseLogScale ? (
+            <label htmlFor={logToggleId} className="bt-pp-toggle">
+              <input
+                id={logToggleId}
+                type="checkbox"
+                checked={useLogScale}
+                onChange={(e) => setLogScaleOverride(e.target.checked)}
+              />
+              <span>Log scale</span>
+            </label>
+          ) : null}
         </div>
 
-        {activeZoom ? (
+        {activeZoom || onBackToTrades ? (
           <div className="bt-pp-zoom-bar" role="status">
-            <span className="bt-pp-zoom-text mono">
-              Zoomed: {activeZoom.side} {activeZoom.entry} → {activeZoom.exit ?? 'Still open'}
-            </span>
-            <button type="button" className="btn btn-sm" onClick={onClearZoom}>
-              Reset zoom
-            </button>
+            {activeZoom ? (
+              <>
+                <span className="bt-pp-zoom-text mono">
+                  Zoomed: {activeZoom.side} {activeZoom.entry} → {zoomEndLabel}
+                </span>
+                <button type="button" className="btn btn-sm" onClick={onClearZoom}>
+                  Reset zoom
+                </button>
+              </>
+            ) : null}
+            {onBackToTrades ? (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onBackToTrades}>
+                Back to trades
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -424,7 +549,7 @@ export default function PricePositionsChart({
             layout={layout}
             className={weightVisible ? 'bt-pp-plot is-tall' : 'bt-pp-plot'}
             ariaLabel={chartDescription}
-            revision={`${activeTicker}-${result.start}-${result.end}-${baseCurrency ?? 'native'}-${activeZoom?.entry ?? 'full'}-${weightVisible ? 'w' : 'nw'}`}
+            revision={`${activeTicker}-${result.start}-${result.end}-${baseCurrency ?? 'native'}-${activeZoom?.entry ?? 'full'}-${weightVisible ? 'w' : 'nw'}-${useLogScale ? 'log' : 'lin'}`}
           />
           <p className="bt-footnote">
             {chartDescription} Hover any mark for date, price, reason, and result; see the Trades

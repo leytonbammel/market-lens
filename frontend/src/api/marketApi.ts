@@ -760,7 +760,7 @@ export function useAssetPriceForRun(
       return {
         series,
         statLast: stat?.last ?? null,
-        currency: stat?.currency ?? base,
+        currency: stat?.currency ?? null,
       }
     },
     enabled: Boolean(ticker && start && end),
