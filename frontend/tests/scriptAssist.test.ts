@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { BACKTEST_REFERENCE } from '../src/utils/backtest/reference.ts'
 import {
   callAt,
+  stepsOverParen,
   suggestions,
   tokenize,
   wordStartBeforeCaret,
@@ -112,8 +113,9 @@ describe('suggestions', () => {
     expect(suggestions('sma', 2)).toEqual([]) // caret in middle of word
   })
 
-  it('returns nothing when the only match is exactly the word typed', () => {
-    expect(suggestions('zscore', 6)).toEqual([])
+  it('returns nothing when the only match is exactly the word typed, unless a function still needs its bracket', () => {
+    expect(suggestions('zscore', 6).map((i) => i.label)).toEqual(['zscore'])
+    expect(suggestions('zscore(close, 5)', 6)).toEqual([])
     expect(suggestions('True', 4)).toEqual([])
     expect(suggestions('False', 5)).toEqual([])
     // 'return' also prefixes 'returns', so it still offers both
@@ -249,5 +251,17 @@ describe('wordStartBeforeCaret', () => {
   it('returns start offset of identifier before caret', () => {
     expect(wordStartBeforeCaret('enter(sm', 8)).toBe(6)
     expect(wordStartBeforeCaret('sma(', 4)).toBe(4)
+  })
+})
+
+describe('stepsOverParen', () => {
+  const at = (marked: string) => stepsOverParen(marked.replace('|', ''), marked.indexOf('|'))
+  it('steps over a closing bracket only when the line is balanced', () => {
+    expect(at('sma(close|)')).toBe(true)
+    expect(at('enter(sma(close, 5|))\nexit(')).toBe(true)
+    expect(at('enter(sma(close|)')).toBe(false) // one is still missing
+    expect(at('sma(close|')).toBe(false)
+    expect(at('plot(close, "a|)")')).toBe(false)
+    expect(at('plot("(", close|)')).toBe(true)
   })
 })

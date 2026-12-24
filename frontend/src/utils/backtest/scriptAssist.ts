@@ -588,8 +588,13 @@ export function suggestions(
     ...containsBuiltin,
   ]
 
-  // None when the only match is exactly the word typed
-  if (word.length > 0 && combined.length === 1 && combined[0].label === word) {
+  // Nothing left to complete: the only match is the word typed, and it needs no bracket
+  if (
+    word.length > 0 &&
+    combined.length === 1 &&
+    combined[0].label === word &&
+    (!combined[0].isFunction || text[clamped] === '(')
+  ) {
     return []
   }
 
@@ -830,4 +835,20 @@ export function wordStartBeforeCaret(text: string, caret: number): number {
     start -= 1
   }
   return start
+}
+
+/** Whether a typed ")" should step over the one after the caret: it is there already and the line is balanced. */
+export function stepsOverParen(text: string, caret: number): boolean {
+  if (text[caret] !== ')' || isCaretInCommentOrString(text, caret)) return false
+  const from = text.lastIndexOf('\n', caret - 1) + 1
+  const to = text.indexOf('\n', caret)
+  let depth = 0
+  for (const tok of tokenize(text.slice(from, to === -1 ? text.length : to))) {
+    if (tok.kind !== 'other') continue
+    for (const ch of tok.text) {
+      if (ch === '(') depth += 1
+      else if (ch === ')') depth -= 1
+    }
+  }
+  return depth === 0
 }

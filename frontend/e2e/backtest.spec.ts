@@ -1428,6 +1428,16 @@ test.describe('Backtest view', () => {
     await page.keyboard.press('Control+z')
     await expect(editor).toHaveValue('sm')
 
+    // Typing straight on after accepting lands inside the brackets, and ")" steps over the one there
+    await editor.fill('')
+    await editor.click()
+    await page.keyboard.type('sm')
+    await page.keyboard.press('Tab')
+    await page.keyboard.type('close, 20) > rsi')
+    await page.keyboard.press('Tab')
+    await page.keyboard.type('close, 14)')
+    await expect(editor).toHaveValue('sma(close, 20) > rsi(close, 14)')
+
     // Enter with an untouched list makes a new line (does not accept)
     await editor.fill('')
     await editor.click()

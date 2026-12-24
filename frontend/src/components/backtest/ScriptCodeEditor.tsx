@@ -11,6 +11,7 @@ import React, {
 } from 'react'
 import {
   callAt,
+  stepsOverParen,
   suggestions,
   tokenize,
   wordStartBeforeCaret,
@@ -271,17 +272,13 @@ const ScriptCodeEditor = forwardRef<ScriptCodeEditorHandle, ScriptCodeEditorProp
           if (!didChangeInExecRef.current) {
             onChangeScript(el.value)
           }
-          window.requestAnimationFrame(() => {
-            if (document.activeElement === el && el.value.length >= finalCaret) {
-              el.setSelectionRange(finalCaret, finalCaret)
-            }
-          })
         } else {
           suppressAssistOnceRef.current = false
           const next = `${currentVal.slice(0, start)}${insertion}${currentVal.slice(end)}`
           onChangeScript(next)
           setCaret(finalCaret)
           window.requestAnimationFrame(() => {
+            if (el.value !== next) return // typed on since: the caret is already further along
             el.focus()
             el.setSelectionRange(finalCaret, finalCaret)
           })
@@ -420,6 +417,19 @@ const ScriptCodeEditor = forwardRef<ScriptCodeEditorHandle, ScriptCodeEditorProp
         setCaret(pos)
         openAssistAt(el.value, pos, 0)
         return
+      }
+
+      if (event.key === ')') {
+        const el = event.currentTarget
+        const pos = el.selectionStart
+        if (pos === el.selectionEnd && stepsOverParen(el.value, pos)) {
+          event.preventDefault()
+          escapeNextTabRef.current = false
+          closeAssist()
+          el.setSelectionRange(pos + 1, pos + 1)
+          setCaret(pos + 1)
+          return
+        }
       }
 
       if (assist.open) {
