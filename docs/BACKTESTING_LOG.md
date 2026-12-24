@@ -60,11 +60,17 @@ The test database, its containers and the API on 8100 were removed when the work
   fitted to the same prices.
 - Blocks can say "1.5 × average volume" and "on any of the last 5 bars"; Volume breakout is a blocks
   template now. 1,000 random strategies with both came back from script to blocks identical.
+- Full history (asked for by the user after the pause): a "Max" range that goes back as far as each
+  provider does (requests 1900-01-01). All 32 stored series were loaded again from their first day, whole,
+  because adjusted closes from two downloads do not fit together. A backup from before is in
+  `~/files/projects/market-lens-backups/`. A test whose assets start at different dates says so and
+  offers the date from which all have prices. Charts use a log scale when values grow more than tenfold.
 
 ## Ideas, by value
 - Open, high and low prices: intraday stops and fills at the open. Needs a database change.
 
 ## Known limits
+- FRED only gives the last three years of the ICE BofA series (`FRED:BAMLH0A0HYM2`).
 - A test that ends inside a halt of more than 10 days closes that asset as "no more prices".
 - The browser test "Enter adds the first match even before the results arrive" failed once in a full run
   (2026-12-24) and passed 40 of 40 alone; cause unknown.

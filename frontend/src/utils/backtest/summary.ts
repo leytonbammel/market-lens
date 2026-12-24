@@ -15,6 +15,20 @@ function pct(value: number | null | undefined, signed = true): string {
  * worst fall vs holding, out-of-sample holdout yearly return vs before & holding,
  * and low-trade-count caution (<30 closed).
  */
+const LATE_ASSET_DAYS = 31
+
+/** Assets whose prices begin well after the test does, earliest first. */
+export function findLateAssets(
+  result: Pick<BacktestSuccessResponse, 'start' | 'assets'>
+): { ticker: string; first: string }[] {
+  const start = Date.parse(result.start)
+  return result.assets
+    .flatMap(({ ticker, first }) =>
+      first && (Date.parse(first) - start) / 86_400_000 > LATE_ASSET_DAYS ? [{ ticker, first }] : []
+    )
+    .sort((a, b) => a.first.localeCompare(b.first))
+}
+
 export function buildBacktestVerdict(result: BacktestSuccessResponse): string {
   const parts: string[] = []
   const strat = result.metrics

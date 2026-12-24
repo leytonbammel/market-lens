@@ -1,3 +1,4 @@
+import { formatRequestedRange } from '../utils/dates.ts'
 import React, { useMemo, useState } from 'react'
 import { type AssetStatRow, useAssetStats } from '../api/marketApi.ts'
 import { useAwaitingTickers } from '../hooks/useAwaitingTickers.ts'
@@ -112,7 +113,7 @@ export default function AssetStatsTable() {
       title="Asset Summary Statistics"
       subtitle={
         sortedRows.length > 0
-          ? `${sortedRows.length} of ${selectedTickers.length} assets · ${dateRange.start} to ${dateRange.end}${sharpeBasis ? ` · ${sharpeBasis}` : ''}`
+          ? `${sortedRows.length} of ${selectedTickers.length} assets · ${formatRequestedRange(dateRange.start, dateRange.end)}${sharpeBasis ? ` · ${sharpeBasis}` : ''}`
           : undefined
       }
       actions={

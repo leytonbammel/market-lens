@@ -1,3 +1,4 @@
+import { shouldDefaultLogScale } from '../../utils/backtest/pricePositions.ts'
 import React, { useId, useMemo, useState } from 'react'
 import type { BacktestSuccessResponse } from '../../api/backtestApi.ts'
 import { useChartTokens } from '../../hooks/useTheme.ts'
@@ -32,7 +33,16 @@ export default function BacktestChart({
   baseCurrency,
 }: BacktestChartProps) {
   const [mode, setMode] = useState<BacktestChartMode>('value')
-  const [logScale, setLogScale] = useState(false)
+  const [logChoice, setLogChoice] = useState<boolean | null>(null)
+  // Over decades a normal scale flattens everything but the last years.
+  const logByDefault = useMemo(
+    () =>
+      [result.equity, ...result.comparisons.map((c) => c.values)].some((v) =>
+        shouldDefaultLogScale(v, 10)
+      ) && result.equity.every((v) => v === null || v > 0),
+    [result.equity, result.comparisons]
+  )
+  const logScale = logChoice ?? logByDefault
   const logId = useId()
   const tokens = useChartTokens()
 
@@ -377,7 +387,7 @@ export default function BacktestChart({
                 id={logId}
                 type="checkbox"
                 checked={logScale}
-                onChange={(e) => setLogScale(e.target.checked)}
+                onChange={(e) => setLogChoice(e.target.checked)}
               />
               <span>Log scale</span>
             </label>

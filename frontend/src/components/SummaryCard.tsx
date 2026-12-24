@@ -1,3 +1,4 @@
+import { formatRequestedRange } from '../utils/dates.ts'
 import React, { useMemo } from 'react'
 import {
   useAssetStats,
@@ -112,7 +113,7 @@ export default function SummaryCard() {
     <Card
       id="overview-summary"
       title="Summary"
-      subtitle={`${dateRange.start} to ${dateRange.end} · ${windowDays}-observation window · Click any pair to inspect`}
+      subtitle={`${formatRequestedRange(dateRange.start, dateRange.end)} · ${windowDays}-observation window · Click any pair to inspect`}
       status={status}
       loadingMessage="Summarizing basket activity…"
       emptyMessage="Not enough overlapping data in this range to generate a summary."

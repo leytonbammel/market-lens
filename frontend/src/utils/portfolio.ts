@@ -1,3 +1,4 @@
+import { formatRequestedRange } from './dates.ts'
 import type {
   CalendarReturns,
   PortfolioBenchmark,
@@ -729,7 +730,7 @@ export function buildPortfolioPrintSummary(args: {
   presetStatus: PresetSampleStatus | null
 }): PortfolioPrintSummary {
   const labels = getPortfolioPeriodLabels(args.frequency)
-  const requestedRange = `${args.requestedStart} to ${args.requestedEnd}`
+  const requestedRange = formatRequestedRange(args.requestedStart, args.requestedEnd)
   const actualPeriod =
     args.actualStart && args.actualEnd && args.observations > 0
       ? `${args.actualStart} to ${args.actualEnd} (${args.observations.toLocaleString('en-US')} ${labels.dates})`

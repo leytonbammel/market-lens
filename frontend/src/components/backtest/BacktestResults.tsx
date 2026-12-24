@@ -1,6 +1,9 @@
 import React, { useMemo, useState } from 'react'
 import type { BacktestSettings, BacktestSuccessResponse } from '../../api/backtestApi.ts'
 import { getSignedTone } from '../../utils/assetStats.ts'
+import { EARLIEST_DATE } from '../../utils/dates.ts'
+import { useMarketStore, useResolvedDateRange } from '../../store/useMarketStore.ts'
+import { findLateAssets } from '../../utils/backtest/summary.ts'
 import { describeBlocks } from '../../utils/backtest/blocks.ts'
 import {
   buildDailyValuesCsv,
@@ -67,6 +70,10 @@ export default function BacktestResults({
     setExpandedHints((prev) => ({ ...prev, [id]: !prev[id] }))
 
   const verdict = useMemo(() => buildBacktestVerdict(result), [result])
+  const dateRange = useResolvedDateRange()
+  const setCustomDateRange = useMarketStore((s) => s.setCustomDateRange)
+  const lateAssets = useMemo(() => findLateAssets(result), [result])
+  const allFrom = lateAssets[lateAssets.length - 1]?.first
   const hold = useMemo(
     () => result.comparisons.find((c) => c.id === 'hold')?.metrics ?? null,
     [result.comparisons]
@@ -229,8 +236,31 @@ export default function BacktestResults({
           <span className="status-dot status-dot--warning" aria-hidden="true" />
           <span>
             {result.late_reason === 'prices'
-              ? `Started later than requested (${result.start} instead of ${result.requested_start}) because no prices were available before that date.`
+              ? result.requested_start <= EARLIEST_DATE
+                ? `Starts on ${result.start}, as early as the prices allow, including any warm-up the indicators need.`
+                : `Started later than requested (${result.start} instead of ${result.requested_start}) because the prices of these assets start later.`
               : `Started later than requested (${result.start} instead of ${result.requested_start}) because the indicators needed earlier history to warm up.`}
+          </span>
+        </div>
+      ) : null}
+
+      {allFrom ? (
+        <div className="bt-notice bt-notice--info" role="status">
+          <span className="status-dot status-dot--warning" aria-hidden="true" />
+          <span>
+            Some assets join later, when their prices begin:{' '}
+            {lateAssets.map((a) => `${a.ticker} ${a.first}`).join(', ')}. Until then Holding is split
+            between the others, while a strategy can keep the missing shares in cash, so the two may
+            not compare fairly.{' '}
+            {dateRange.start < allFrom && allFrom < dateRange.end ? (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setCustomDateRange({ start: allFrom, end: dateRange.end })}
+              >
+                Start at {allFrom}
+              </button>
+            ) : null}
           </span>
         </div>
       ) : null}

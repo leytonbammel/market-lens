@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest'
+import type { AssetContribution } from '../src/api/backtestApi.ts'
+import { findLateAssets } from '../src/utils/backtest/summary.ts'
 import {
   formatRangeToggleLabel,
+  formatRequestedRange,
   inferPresetFromRange,
   isCommitableDateRange,
   isValidIsoDate,
   resolveDateRange,
   resolvePresetRange,
 } from '../src/utils/dates.ts'
+import { parseUrlState } from '../src/utils/urlState.ts'
 
 describe('dates utilities', () => {
   it('validates ISO calendar dates strictly', () => {
@@ -53,6 +57,16 @@ describe('dates utilities', () => {
     })
   })
 
+  it('goes back to the earliest accepted date for Max, and says so in words', () => {
+    const range = resolvePresetRange('MAX', '2026-12-23')
+    expect(range).toEqual({ start: '1900-01-01', end: '2026-12-23' })
+    expect(inferPresetFromRange(range.start, range.end, '2026-12-23')).toBe('MAX')
+    expect(formatRangeToggleLabel('MAX', range, 60)).toBe('Max · 60d')
+    expect(formatRequestedRange(range.start, range.end)).toBe('all available data to 2026-12-23')
+    expect(formatRequestedRange('2020-01-01', '2026-12-23')).toBe('2020-01-01 to 2026-12-23')
+    expect(parseUrlState('?range=max', '2026-12-23').datePreset).toBe('MAX')
+  })
+
   it('keeps relative presets moving with today instead of stale dates', () => {
     const staleCustom = { start: '2020-01-01', end: '2021-01-01' }
     expect(resolveDateRange('1Y', staleCustom, '2026-05-10')).toEqual({
@@ -80,5 +94,16 @@ describe('dates utilities', () => {
     expect(
       formatRangeToggleLabel('custom', { start: '2024-01-15', end: '2025-06-30' }, 180)
     ).toBe('2024-01-15–2025-06-30 · 180d')
+  })
+})
+
+describe('findLateAssets', () => {
+  it('lists assets whose prices begin well after the test, earliest first', () => {
+    const asset = (ticker: string, first: string | null) => ({ ticker, first }) as AssetContribution
+    const assets = [asset('GLD', '2004-11-18'), asset('XOM', '1962-01-02'), asset('SPY', '1993-01-29'), asset('NEW', null), asset('KO', '1962-10-30')]
+    expect(findLateAssets({ start: '1962-10-15', assets })).toEqual([
+      { ticker: 'SPY', first: '1993-01-29' },
+      { ticker: 'GLD', first: '2004-11-18' },
+    ])
   })
 })

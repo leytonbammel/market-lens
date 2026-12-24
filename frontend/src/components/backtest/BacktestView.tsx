@@ -1,3 +1,4 @@
+import { formatRequestedRange } from '../../utils/dates.ts'
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import '../../backtest.css'
 import { postBacktestBlocks, useScriptCheck, type BacktestRequest } from '../../api/backtestApi.ts'
@@ -734,7 +735,7 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
                 </strong>{' '}
                 above, over the range above (
                 <span className="mono">
-                  {dateRange.start} to {dateRange.end}
+                  {formatRequestedRange(dateRange.start, dateRange.end)}
                 </span>
                 ){baseCurrency ? ` · base ${baseCurrency}` : ''}
                 {riskFree === 'tbill' ? ' · T-bill cash yield' : ''}.

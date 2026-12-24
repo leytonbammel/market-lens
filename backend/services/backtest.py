@@ -960,7 +960,7 @@ def report(
         if len(levels) and levels.notna().all() and (levels > 0).all():
             comparisons.append(compared("benchmark", name, levels))
         else:
-            warnings.append(f"{name} has no usable prices for the whole test, so it is not shown.")
+            warnings.append(f"{name} does not have prices for the whole test, so its comparison line is left out.")
     split = _split(line, lines["hold"], settings, risk_free)
     per_asset = []
     for j, ticker in enumerate(market.tickers):

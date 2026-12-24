@@ -72,7 +72,7 @@ import {
 } from '../utils/ingestion.ts'
 import { getStressBenchmarkOptions, getStressBenchmarkProblem } from '../utils/stress.ts'
 import { formatPrintCurrency } from '../utils/currency.ts'
-import { todayIso } from '../utils/dates.ts'
+import { EARLIEST_DATE, formatRequestedRange, todayIso } from '../utils/dates.ts'
 import { formatSharpeLabel } from '../utils/riskFree.ts'
 import { getPortfolioSections } from '../utils/sections.ts'
 import { buildPortfolioChartAlt, buildRiskContributionAlt } from '../utils/chartAlt.ts'
@@ -731,7 +731,7 @@ export default function PortfolioView({
   const valueSubtitle =
     hasSeries && actualStart && actualEnd && data
       ? `Actual period: ${actualStart} to ${actualEnd} (${data.dates.length} ${periodLabels.dates})`
-      : `Requested: ${dateRange.start} to ${dateRange.end}`
+      : `Requested: ${formatRequestedRange(dateRange.start, dateRange.end)}`
 
   const showHoldout = Boolean(
     activePreset && presetSampleStatus !== 'other_range' && activePreset.holdout
@@ -1091,7 +1091,12 @@ export default function PortfolioView({
                   <span className="notice-banner-tag">History Cut</span>
                   <span className="notice-banner-text">
                     Actual start is <span className="mono">{actualStart}</span> (requested{' '}
-                    <span className="mono">{dateRange.start}</span>) — limited by{' '}
+                    {dateRange.start <= EARLIEST_DATE ? (
+                      'all available data'
+                    ) : (
+                      <span className="mono">{dateRange.start}</span>
+                    )}
+                    ) — limited by{' '}
                     <span className="mono">{data.limited_by}</span>, whose data starts latest.
                   </span>
                 </div>

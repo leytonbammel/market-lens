@@ -111,8 +111,8 @@ export function reconstructAssetPrices(
   return { dates: series.dates, prices, isRebased: false }
 }
 
-/** True when all positive prices span more than a 5x ratio (log scale default). */
-export function shouldDefaultLogScale(prices: readonly (number | null)[]): boolean {
+/** True when all positive prices span more than the ratio (log scale default). */
+export function shouldDefaultLogScale(prices: readonly (number | null)[], ratio = 5): boolean {
   let lo = Infinity
   let hi = -Infinity
   for (const v of prices) {
@@ -121,7 +121,7 @@ export function shouldDefaultLogScale(prices: readonly (number | null)[]): boole
       if (v > hi) hi = v
     }
   }
-  return Number.isFinite(lo) && Number.isFinite(hi) && lo > 0 && hi / lo > 5
+  return Number.isFinite(lo) && Number.isFinite(hi) && lo > 0 && hi / lo > ratio
 }
 
 export interface MarkTracePoints {
