@@ -1,8 +1,8 @@
 # Progress
 
 ## Status
-Branch `improvements` (local, never pushed, not merged). Tasks 1-27 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23 at 83198ac: 569 backend tests, 220 frontend tests, 23 Playwright E2E tests, build, production stack.
+Branch `improvements` (local, never pushed, not merged). Tasks 1-28 of `docs/ROADMAP.md` are done.
+Verified 2026-12-23 after Task 28: 626 backend tests, 230 frontend tests, 26 Playwright E2E tests, build, live development stack. The production stack was last checked at 83198ac.
 Upgrade from `main` last checked at `1e01459` (before FRED search and ingest locks).
 
 - [x] Task 1 statistics
@@ -54,10 +54,15 @@ Judgment calls (cost if wrong):
 - FRED prices are daily quotes only: monthly averages (`WTISPLC`) and all indexes, `FRED:SP500` included, cannot be held (use `^GSPC` or `SPY`).
 - "X per Y" FRED units count as prices only for listed currencies (an unlisted one is treated as an index).
 - A non-price FRED series with any value <= 0 uses first differences (and shows as a rate).
+- Index points (`^N225`) and exchange rates are never converted to the base currency, only named in the notice (a portfolio that holds them still mixes; use an ETF).
+- One-day exchange-rate outliers over 5% are treated as bad quotes (a real one-day spike that reverses would be ignored).
 - The preset holdout is one 70/30 split plus up to five walk-forward tests (either mix can still win by chance).
 
 ## Open items
 - Printed report: the Calendar Returns heading can land on the page before its table (`styles.css`, `#portfolio-calendar.card`).
+- The currency of an imported CSV series is not asked for, so it is not converted, and a basket of CSV series and one currency shows no notice.
+- The currency choice appears only when currencies mix or one is chosen; a basket in one currency can be converted with `cur=EUR` in the link.
+- Converted daily figures mix closing times (Tokyo closes hours before the daily exchange rate), which affects same-day correlations and lead/lag most.
 - FRED title matches rank below market results in search (position 8 for "unemployment rate").
 - Scanner returns the top 25 rows (`significant_total` counts all).
 - A FRED series whose metadata request keeps failing gets no `fetch_log` row: each load fetches it again, and the daily refresh skips it until it has been classified.
@@ -76,7 +81,7 @@ Judgment calls (cost if wrong):
 - Preset messages (what the weights were fitted to) are not kept over a reload; the weights are.
 
 ## Report for the user
-- What changed: all of Tasks 1-27 below (statistics fixes, speed, new views, portfolio tools, FRED search, CSV import, production setup). Details in `docs/NOTES.md`; judgment calls under Decisions.
+- What changed: all of Tasks 1-28 below (statistics fixes, speed, new views, portfolio tools, FRED search, CSV import, production setup). Details in `docs/NOTES.md`; judgment calls under Decisions.
 - The branch `improvements` is not pushed and not merged.
 - To upgrade a running install: `docker compose up -d --build -V`.
 - Ports now bind to 127.0.0.1. For LAN access set `BIND_ADDRESS` and `ALLOWED_HOSTS`.
@@ -84,7 +89,7 @@ Judgment calls (cost if wrong):
 - Test leftovers safe to remove by hand: `mlverify_pgdata` volume, `mlverify`/`mlfresh`/`mlprod` images, some unlabelled dangling volumes (check before removing; do not `docker volume prune` blindly).
 
 ## Next steps
-Wave 10 in `docs/ROADMAP.md` (mixed currencies, faster search, risk-free rate, small items, accessibility). Re-run the production check after it.
+Wave 10 in `docs/ROADMAP.md` (faster search, risk-free rate, small items, accessibility). Re-run the production check after it.
 
 - [x] Task 13 fresh-data skip
 - [x] Task 14 rate-kind CSV imports
@@ -103,7 +108,7 @@ Wave 10 in `docs/ROADMAP.md` (mixed currencies, faster search, risk-free rate, s
 - [x] Task 26 ingest dedupe
 - [x] Task 27 calendar show-all, printable report, search review fixes
 - [x] Review fixes for Tasks 25-27: takeover of ended jobs' locks, walk-forward test counts and frequency, printed report
-- [ ] Task 28 mixed currencies
+- [x] Task 28 mixed currencies
 - [ ] Task 29 search speed and ranking
 - [ ] Task 30 risk-free rate
 - [ ] Task 31 small items
