@@ -1283,7 +1283,7 @@ test.describe('Backtest view', () => {
     await expect(section.getByRole('list', { name: 'Robustness checklist' })).not.toContainText('Not run')
   })
 
-  test('Task 9: shows How often each rule was true in Statistics tab for a rules strategy without horizontal scroll at 390px', async ({
+  test('shows how often each rule was true in the Statistics tab only, also at 390px', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 })
@@ -1293,9 +1293,12 @@ test.describe('Backtest view', () => {
     await page.getByRole('button', { name: 'Run backtest' }).first().click()
     await expect(page.getByRole('heading', { name: 'Summary' })).toBeVisible()
 
+    const heading = page.getByRole('heading', { name: 'How often each rule was true' })
+    await page.getByRole('tab', { name: /^Assets/ }).click()
+    await expect(heading).toHaveCount(0)
     await page.getByRole('tab', { name: 'Statistics' }).click()
     const rulesSection = page.getByRole('region', { name: 'How often each rule was true' })
-    await expect(page.getByRole('heading', { name: 'How often each rule was true' })).toBeVisible()
+    await expect(heading).toBeVisible()
     await expect(rulesSection.getByRole('columnheader', { name: 'Rule or condition' })).toBeVisible()
     await expect(rulesSection.getByRole('columnheader', { name: 'Share of days true' })).toBeVisible()
     await expect(rulesSection.getByRole('rowheader', { name: 'Enter: all of these' })).toBeVisible()

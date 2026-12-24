@@ -656,7 +656,6 @@ export default function BacktestDetailTabs({
               </tbody>
             </table>
           </div>
-          <RulesPanel rules={result.rules} />
         </div>
       ) : null}
 
