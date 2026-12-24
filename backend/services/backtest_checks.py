@@ -131,17 +131,19 @@ def sweep(
     clock, tree, risk_free = _Clock(), parse(script), stats.RiskFree(bills)
     combos = [dict(zip(grid, values)) for values in itertools.product(*grid.values())]
     # Only the bounds are kept: the rules of 144 combinations would fill the memory.
-    bounds, errors = [], []
+    bounds, errors, mistake = [], [], None
     for combo in combos:
         clock.check()
         try:
             prepared, reason = prepare(market, tree, {**params, **combo}, start, end)
         except ScriptError as exc:  # such as a fast average of 0 days
-            prepared, reason = None, exc.message
+            prepared, reason, mistake = None, exc.message, mistake or exc
         bounds.append((prepared.first, prepared.last) if prepared else None)
         errors.append(reason)
     usable = [b for b in bounds if b]
     if not usable:
+        if mistake:
+            raise mistake
         return {"reason": errors[0] or "warm_up"}
     # The same days for all, or the longest warm-up would be compared with a different market.
     first, last = max(b[0] for b in usable), usable[0][1]

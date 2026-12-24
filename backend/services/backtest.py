@@ -677,7 +677,7 @@ def measure(
     days = (last - first).days
     total = values[-1] / values[0]
     annual = (
-        -1.0 if total <= 0 and days >= stats.MIN_ANNUALISE_DAYS
+        -1.0 if total <= 0  # however short: nothing is left to compound
         else stats._annualised(total, days) if total > 0 else None
     )
     longest, worst = _longest_fall(values, growth.index)
@@ -971,12 +971,21 @@ def report(
     returns = line.pct_change().dropna().to_numpy()
     rows = market.index.get_indexer(index)
     dates = stats._dates(index)
+
+    def is_late(day: pd.Timestamp) -> bool:
+        return (day.date() - requested[0]).days > stats.LIMITED_BY_MIN_DAYS
+
+    late_reason = None
+    if is_late(index[0]):
+        opened = market.index[_bounds(market, *requested)[0]]
+        late_reason = "prices" if is_late(opened) else "warm_up"
     return {
         "reason": None,
         "start": dates[0],
         "end": dates[-1],
         "requested_start": requested[0].isoformat(),
-        "late_start": (index[0].date() - requested[0]).days > stats.LIMITED_BY_MIN_DAYS,
+        "late_start": late_reason is not None,
+        "late_reason": late_reason,
         "bust": sim.bust,
         "tickers": market.tickers,
         "excluded": market.excluded,

@@ -305,6 +305,27 @@ def test_results_by_market_condition():
     json.dumps(backtest_insight.conditions(line, flat), allow_nan=False)
 
 
+def test_a_quick_wipe_out_is_a_full_loss_a_year():
+    line = pd.Series([100.0, 50, 0, 0], DAYS[:4])
+    assert backtest.measure(line, stats.RiskFree(None))["ann_return"] == -1
+
+
+def test_why_a_test_starts_late():
+    frame = pd.DataFrame({"A": walk(DAYS, 1)})
+    assert report(frame, "target(1)")["late_reason"] is None
+    late = report(frame, "enter(close > sma(close, 60))")
+    assert late["late_start"] and late["late_reason"] == "warm_up"
+    frame.iloc[:100] = np.nan
+    assert report(frame, "target(1)")["late_reason"] == "prices"
+
+
+def test_a_sweep_without_a_single_valid_combination_explains_why():
+    market = backtest.build_market(pd.DataFrame({"A": walk(DAYS, 1)}), ["A"], [], {})
+    with pytest.raises(backtest_checks.ScriptError):
+        backtest_checks.sweep(market, 'n = param("N", 5)\ntarget(sma(close, n))', {},
+                              {"N": [0, -5]}, FREE, DAYS[0].date(), DAYS[-1].date(), None)
+
+
 SCRIPTS = [
     "enter(close > sma(close, 20))",
     "enter(crosses_above(sma(close, 5), sma(close, 20)))\nexit(rsi(close, 5) > 70)\nallocate('held')",
