@@ -473,6 +473,143 @@ test.describe('MarketLens smoke suite', () => {
     await expect(page.locator('.ticker-chip[title*="Unemployment Rate"]')).toBeVisible()
   })
 
+  test.describe('while FRED is slow', () => {
+    const asset = (ticker: string, name = ticker) => ({ ticker, name, type: 'x' })
+
+    /** Answers the search without FRED at once, the complete one when the result is called. */
+    async function mockSlowFred(page: Page, quick: object[], complete: object[]) {
+      let release = () => {}
+      const released = new Promise<void>((resolve) => (release = resolve))
+      await mockAllApiRoutes(page)
+      await page.route('**/api/assets/search?*', async (route) => {
+        const isQuick = new URL(route.request().url()).searchParams.get('fred') === 'false'
+        if (!isQuick) await released
+        await route.fulfill({ json: isQuick ? quick : complete })
+      })
+      await page.goto('/')
+      await expect(page.getByRole('combobox', { name: /Search ticker/i })).toBeVisible()
+      return release
+    }
+    const unrate = asset('FRED:UNRATE', 'Unemployment Rate')
+
+    test('tickers show at once and late results leave the highlighted row in place', async ({
+      page,
+    }) => {
+      const [a, b, c] = ['AAA', 'BBB', 'CCC'].map((t) => asset(t))
+      const release = await mockSlowFred(page, [a, b, c], [a, unrate, b, c])
+      const search = page.getByRole('combobox', { name: /Search ticker/i })
+      await search.fill('unemployment rate')
+      const options = page.getByRole('listbox', { name: 'Asset search results' }).getByRole('option')
+      await expect(options).toHaveText([/^AAA/, /^BBB/, /^CCC/])
+      await expect(page.getByText('Searching FRED…')).toBeVisible()
+      await expect(options.nth(0)).toHaveAttribute('aria-selected', 'true')
+      await search.press('ArrowDown')
+      const before = await options.nth(1).boundingBox()
+      release()
+      await expect(options).toHaveText([/^AAA/, /^BBB/, /^FRED:UNRATE/, /^CCC/])
+      await expect(page.getByText('Searching FRED…')).toHaveCount(0)
+      await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true')
+      expect(await options.nth(1).boundingBox()).toEqual(before)
+      await search.press('Enter')
+      await expect(page).toHaveURL(/[?&]t=BBB&/)
+    })
+
+    test('a queued Enter waits for FRED when the query may be a FRED id', async ({ page }) => {
+      const unh = asset('UNH', 'UnitedHealth')
+      const release = await mockSlowFred(page, [unh], [unrate, unh])
+      const search = page.getByRole('combobox', { name: /Search ticker/i })
+      await search.fill('unrate')
+      await search.press('Enter')
+      const option = page.getByRole('option', { name: /UNH/ })
+      await expect(option).toHaveAttribute('aria-selected', 'false')
+      await search.press('Enter') // still nothing to add
+      release()
+      const first = page.getByRole('option').first()
+      await expect(first).toContainText('FRED:UNRATE')
+      await expect(first).toHaveAttribute('aria-selected', 'true')
+      await expect(page).not.toHaveURL(/[?&]t=/)
+      await search.press('Enter')
+      await expect(page).toHaveURL(/[?&]t=FRED(:|%3A)UNRATE/)
+    })
+
+    test('a queued fred: id is added when FRED answers', async ({ page }) => {
+      const release = await mockSlowFred(page, [], [unrate])
+      const search = page.getByRole('combobox', { name: /Search ticker/i })
+      await search.fill('fred:unrate')
+      await search.press('Enter')
+      await expect(page.getByText('Searching…')).toBeVisible()
+      release()
+      await expect(page).toHaveURL(/[?&]t=FRED(:|%3A)UNRATE/)
+    })
+
+    test('a queued Enter does not wait for FRED when nothing can come first', async ({ page }) => {
+      await mockSlowFred(page, [asset('ZZZ'), asset('SPY')], [])
+      const search = page.getByRole('combobox', { name: /Search ticker/i })
+      await search.fill('spy')
+      await search.press('Enter')
+      await expect(page).toHaveURL(/[?&]t=SPY&/)
+      await search.fill('s&p 500')
+      await search.press('Enter')
+      await expect(page).toHaveURL(/[?&]t=SPY(,|%2C)ZZZ&/)
+    })
+
+    test('the arrow keys replace a queued Enter', async ({ page }) => {
+      const [a, b] = ['AAPL', 'APLE'].map((t) => asset(t))
+      const release = await mockSlowFred(page, [a, b], [a, b, unrate])
+      const search = page.getByRole('combobox', { name: /Search ticker/i })
+      await search.fill('apple')
+      await search.press('Enter')
+      await expect(page.getByRole('option')).toHaveCount(2)
+      await search.press('ArrowDown')
+      await search.press('ArrowDown')
+      release()
+      await expect(page.getByRole('option')).toHaveCount(3)
+      await expect(page).not.toHaveURL(/[?&]t=/)
+      await search.press('Enter')
+      await expect(page).toHaveURL(/[?&]t=APLE&/)
+    })
+
+    test('the command palette keeps its highlighted row too', async ({ page }) => {
+      const [a, b] = [asset('AAA', 'Rate A'), asset('BBB', 'Rate B')]
+      const release = await mockSlowFred(page, [a, b], [a, unrate, b])
+      await page.keyboard.press('Control+k')
+      const input = page.getByRole('combobox', { name: /Type a command/ })
+      const options = page.getByRole('listbox', { name: /palette results/ }).getByRole('option')
+      const highlighted = options.and(page.locator('[aria-selected="true"]'))
+      await input.fill('unemployment rate')
+      await expect(options).toHaveCount(2)
+      await expect(highlighted).toContainText('Add AAA')
+      release()
+      await expect(options).toHaveText([/^Add AAA/, /^Add FRED:UNRATE/, /^Add BBB/])
+      await expect(highlighted).toContainText('Add AAA')
+
+      // A loose match is no default while a FRED id could still come first.
+      await input.fill('unrate')
+      await expect(options.first()).toContainText('FRED:UNRATE')
+      await expect(highlighted).toContainText('FRED:UNRATE')
+      await input.press('Enter')
+      await expect(page).toHaveURL(/[?&]t=FRED(:|%3A)UNRATE/)
+    })
+
+    test('the command palette waits for FRED before a loose match is the default', async ({
+      page,
+    }) => {
+      const unh = asset('UNH', 'UnitedHealth')
+      const release = await mockSlowFred(page, [unh], [unrate, unh])
+      await page.keyboard.press('Control+k')
+      const input = page.getByRole('combobox', { name: /Type a command/ })
+      await input.fill('unrate')
+      const options = page.getByRole('listbox', { name: /palette results/ }).getByRole('option')
+      await expect(options).toHaveText([/^Add UNH/])
+      await expect(options.first()).toHaveAttribute('aria-selected', 'false')
+      await input.press('Enter')
+      release()
+      await expect(options).toHaveText([/^Add FRED:UNRATE/, /^Add UNH/])
+      await expect(options.first()).toHaveAttribute('aria-selected', 'true')
+      await expect(page).not.toHaveURL(/[?&]t=/)
+    })
+  })
+
   test('a name that could not be looked up is asked for again', async ({ page }) => {
     await mockAllApiRoutes(page)
     let down = true

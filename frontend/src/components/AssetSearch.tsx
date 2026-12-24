@@ -1,12 +1,15 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { hostHintFrom } from '../utils/apiErrors.ts'
 import { AssetResult, useAssetSearch, useUploadedSeries } from '../api/marketApi.ts'
+import { useStableList } from '../hooks/useStableList.ts'
 import { useMarketStore } from '../store/useMarketStore.ts'
 import { findUploads, type UploadedSeries } from '../utils/csvImport.ts'
 import { CSV_SERIES_NAME, FRED_SERIES, MAX_TICKERS } from '../utils/presets.ts'
 import {
   canAutoAdd,
   getHighlightedOptionIndex,
+  isFirstOptionFinal,
+  keepShown,
   MAX_SEARCH_LENGTH,
   promoteExactMatch,
 } from '../utils/search.ts'
@@ -28,6 +31,9 @@ const FRED_RESULTS: AssetResult[] = FRED_SERIES.map((item) => ({
 
 const NO_UPLOADS: UploadedSeries[] = []
 
+const keepOptions = (shown: AssetResult[], next: AssetResult[], keepIndex: number) =>
+  keepShown(shown, next, keepIndex, (option) => option.ticker)
+
 export interface AssetSearchProps {
   inputRef?: React.RefObject<HTMLInputElement>
 }
@@ -41,7 +47,13 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
 
   const trimmedQuery = query.trim()
   const debouncedQuery = useDebounce(trimmedQuery, 250)
-  const { data: remoteResults = [], isFetching, isError, error } = useAssetSearch(debouncedQuery)
+  const {
+    results: remoteResults,
+    isQuickReady,
+    isComplete,
+    isError,
+    error,
+  } = useAssetSearch(debouncedQuery)
   const { data: uploads = NO_UPLOADS } = useUploadedSeries()
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
   const addTicker = useMarketStore((s) => s.addTicker)
@@ -53,12 +65,12 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
 
   const listboxId = useId()
   const isAtLimit = selectedTickers.length >= MAX_TICKERS
-  const isRemoteSettled =
-    trimmedQuery.length > 0 && debouncedQuery === trimmedQuery && !isFetching
-  const isWaitingForRemote =
-    trimmedQuery.length > 0 && (debouncedQuery !== trimmedQuery || isFetching)
+  const isCurrentQuery = trimmedQuery.length > 0 && debouncedQuery === trimmedQuery
+  const isRemoteSettled = isCurrentQuery && isComplete
+  const isWaitingForRemote = trimmedQuery.length > 0 && !isRemoteSettled
+  const hasRemoteResults = isRemoteSettled || (isCurrentQuery && isQuickReady)
 
-  const options = useMemo<AssetResult[]>(() => {
+  const rankedOptions = useMemo<AssetResult[]>(() => {
     const matchingUploads = findUploads(uploads, trimmedQuery).map((item) => ({
       ticker: item.ticker,
       name: `${CSV_SERIES_NAME}, ${item.first} to ${item.last}`,
@@ -77,7 +89,7 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
 
     const merged: AssetResult[] = []
     const seen = new Set<string>()
-    const settledRemote = isRemoteSettled ? remoteResults : []
+    const settledRemote = hasRemoteResults ? remoteResults : []
 
     for (const item of [...matchingUploads, ...settledRemote, ...matchingFred]) {
       if (!seen.has(item.ticker)) {
@@ -86,7 +98,14 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
       }
     }
     return promoteExactMatch(merged, trimmedQuery)
-  }, [trimmedQuery, isRemoteSettled, remoteResults, uploads])
+  }, [trimmedQuery, hasRemoteResults, remoteResults, uploads])
+
+  // Until then Enter waits, and nothing is highlighted unless the user picks it.
+  const isFirstSettled =
+    isRemoteSettled || (hasRemoteResults && isFirstOptionFinal(rankedOptions[0], trimmedQuery))
+  // The last row that late results must leave where it is.
+  const keepIndexRef = useRef(-1)
+  const options = useStableList(trimmedQuery, rankedOptions, keepIndexRef, keepOptions)
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -104,8 +123,11 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
     activeIndex,
     options.length,
     trimmedQuery.length > 0,
-    isRemoteSettled
+    isFirstSettled && queuedQuery === null
   )
+  useLayoutEffect(() => {
+    keepIndexRef.current = open ? highlightedIndex : -1
+  })
 
   // Clamp activeIndex when options change
   useEffect(() => {
@@ -131,12 +153,20 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
   }
 
   useEffect(() => {
-    if (queuedQuery === null || !isRemoteSettled) return
+    if (queuedQuery === null || !isFirstSettled) return
     setQueuedQuery(null)
     if (queuedQuery !== trimmedQuery || isAtLimit) return
-    if (canAutoAdd(options[0], trimmedQuery, remoteResults, isError)) selectAsset(options[0])
+    // By rank, not as shown: a FRED id that was typed may be listed below a kept row.
+    const first = rankedOptions[0]
+    if (canAutoAdd(first, trimmedQuery, remoteResults, isError)) selectAsset(first)
     // selectAsset is new on every render and only sets state.
-  }, [queuedQuery, isRemoteSettled, trimmedQuery, options, isAtLimit, remoteResults, isError])
+  }, [queuedQuery, isFirstSettled, trimmedQuery, rankedOptions, isAtLimit, remoteResults, isError])
+
+  // Choosing a row by hand replaces an Enter that is still waiting.
+  const highlight = (index: number) => {
+    setQueuedQuery(null)
+    setActiveIndex(index)
+  }
 
   const handleContainerBlur = (event: React.FocusEvent<HTMLDivElement>) => {
     const nextFocused = event.relatedTarget as Node | null
@@ -158,9 +188,9 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
       event.preventDefault()
       if (!open) {
         setOpen(true)
-        setActiveIndex(options.length > 0 ? 0 : -1)
+        highlight(options.length > 0 ? 0 : -1)
       } else if (options.length > 0) {
-        setActiveIndex((highlightedIndex + 1) % options.length)
+        highlight((highlightedIndex + 1) % options.length)
       }
       return
     }
@@ -169,16 +199,16 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
       event.preventDefault()
       if (!open) {
         setOpen(true)
-        setActiveIndex(options.length > 0 ? options.length - 1 : -1)
+        highlight(options.length > 0 ? options.length - 1 : -1)
       } else if (options.length > 0) {
-        setActiveIndex(highlightedIndex <= 0 ? options.length - 1 : highlightedIndex - 1)
+        highlight(highlightedIndex <= 0 ? options.length - 1 : highlightedIndex - 1)
       }
       return
     }
 
     if (event.key === 'Enter') {
       if (!open) return
-      if (isWaitingForRemote && activeIndex < 0) {
+      if (trimmedQuery && !isFirstSettled && activeIndex < 0) {
         event.preventDefault()
         setQueuedQuery(trimmedQuery)
         return
@@ -258,12 +288,6 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
                 : 'FRED Macro Series'}
           </div>
 
-          {isWaitingForRemote && (
-            <div className="search-hint" role="status">
-              Searching…
-            </div>
-          )}
-
           {isRemoteSettled && isError && options.length === 0 && (
             <div className="search-hint" role="alert">
               {hostHintFrom(error) ??
@@ -298,7 +322,10 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
                 role="option"
                 aria-selected={isActive}
                 onMouseDown={(e) => e.preventDefault()}
-                onMouseEnter={() => setActiveIndex(index)}
+                // Not onMouseEnter: rows that arrive under a resting pointer are no choice.
+                onMouseMove={() => {
+                  if (activeIndex !== index) highlight(index)
+                }}
                 onClick={() => selectAsset(asset)}
                 className={optionClasses}
               >
@@ -312,6 +339,13 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
               </button>
             )
           })}
+
+          {/* Below the rows, so that they stay in place when it goes. */}
+          {isWaitingForRemote && (
+            <div className="search-hint" role="status">
+              {hasRemoteResults ? 'Searching FRED…' : 'Searching…'}
+            </div>
+          )}
         </div>
       )}
     </div>

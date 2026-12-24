@@ -1,17 +1,20 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { hostHintFrom } from '../utils/apiErrors.ts'
 import { useAssetSearch, useUploadedSeries } from '../api/marketApi.ts'
+import { useStableList } from '../hooks/useStableList.ts'
 import { useWatchlistsStore } from '../hooks/useWatchlists.ts'
 import { useMarketStore } from '../store/useMarketStore.ts'
 import {
   buildStaticPaletteItems,
   filterPaletteItems,
   groupPaletteItems,
+  groupPaletteRuns,
+  keepPaletteItems,
   mergeRemoteAssetItems,
   PaletteItem,
 } from '../utils/palette.ts'
 import { MAX_TICKERS, THEMED_PRESETS } from '../utils/presets.ts'
-import { MAX_SEARCH_LENGTH } from '../utils/search.ts'
+import { isFirstOptionFinal, MAX_SEARCH_LENGTH } from '../utils/search.ts'
 import type { DashboardView } from '../utils/views.ts'
 import { watchlistToPresetAssets } from '../utils/watchlists.ts'
 
@@ -56,7 +59,8 @@ export default function CommandPalette({
   const { data: uploads } = useUploadedSeries()
 
   const [query, setQuery] = useState('')
-  const [activeIndex, setActiveIndex] = useState(0)
+  // The row chosen with the arrow keys or the mouse; null leaves the choice to the results.
+  const [chosenIndex, setChosenIndex] = useState<number | null>(null)
 
   const dialogRef = useRef<HTMLDialogElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -69,11 +73,16 @@ export default function CommandPalette({
 
   const trimmedQuery = query.trim()
   const debouncedQuery = useDebounce(trimmedQuery, 200)
-  const { data: remoteResults = [], isFetching, error } = useAssetSearch(open ? debouncedQuery : '')
+  const {
+    results: remoteResults,
+    isQuickDone,
+    isComplete,
+    error,
+  } = useAssetSearch(open ? debouncedQuery : '')
 
   const isAtLimit = selectedTickers.length >= MAX_TICKERS
   const isWaitingForRemote =
-    open && trimmedQuery.length > 0 && (debouncedQuery !== trimmedQuery || isFetching)
+    open && trimmedQuery.length > 0 && (debouncedQuery !== trimmedQuery || !isComplete)
 
   const staticItems = useMemo(
     () =>
@@ -106,17 +115,35 @@ export default function CommandPalette({
     [allItems, query]
   )
 
-  const sections = useMemo(
-    () => groupPaletteItems(filteredItems, query),
+  // In rendered section order, so arrow keys match visual order
+  const rankedItems = useMemo(
+    () => groupPaletteItems(filteredItems, query).flatMap((section) => section.items),
     [filteredItems, query]
   )
+  // The last row that late results must leave where it is.
+  const keepIndexRef = useRef(-1)
+  const orderedItems = useStableList(trimmedQuery, rankedItems, keepIndexRef, keepPaletteItems)
+  const sections = useMemo(() => groupPaletteRuns(orderedItems), [orderedItems])
 
-  // Flatten items in rendered section order so arrow keys match visual order
-  const orderedItems = useMemo(
-    () => sections.flatMap((section) => section.items),
-    [sections]
-  )
-  const topItemId = orderedItems[0]?.id ?? null
+  // A search result that a FRED id typed in full may still outrank is no default for Enter.
+  const topItem = orderedItems[0]
+  const isTopSettled =
+    !isWaitingForRemote ||
+    topItem?.payload.kind !== 'asset' ||
+    staticItems.some((item) => item.id === topItem.id) ||
+    isFirstOptionFinal(topItem.payload, trimmedQuery)
+  const activeIndex =
+    chosenIndex !== null && chosenIndex < orderedItems.length
+      ? chosenIndex
+      : orderedItems.length > 0 && isTopSettled
+        ? 0
+        : -1
+
+  // Yahoo's results may still change the default row; FRED's, which can take seconds, may not.
+  const isDefaultFixed = trimmedQuery.length > 0 && debouncedQuery === trimmedQuery && isQuickDone
+  useLayoutEffect(() => {
+    keepIndexRef.current = open && (chosenIndex !== null || isDefaultFixed) ? activeIndex : -1
+  })
 
   // Open / close native dialog and manage focus
   useEffect(() => {
@@ -128,7 +155,7 @@ export default function CommandPalette({
       skipFocusRestoreRef.current = false
       reloadWatchlists()
       setQuery('')
-      setActiveIndex(0)
+      setChosenIndex(null)
       if (!dialog.open) {
         dialog.showModal()
       }
@@ -143,11 +170,6 @@ export default function CommandPalette({
       }
     }
   }, [open, reloadWatchlists])
-
-  // Default-select the top-scored item when query or top match changes (e.g. remote search settles)
-  useEffect(() => {
-    setActiveIndex(orderedItems.length > 0 ? 0 : -1)
-  }, [query, topItemId, orderedItems.length])
 
   // Keep active option visible in the scroll area
   useEffect(() => {
@@ -225,14 +247,14 @@ export default function CommandPalette({
     if (event.key === 'ArrowDown') {
       event.preventDefault()
       if (orderedItems.length === 0) return
-      setActiveIndex((prev) => (prev + 1) % orderedItems.length)
+      setChosenIndex((activeIndex + 1) % orderedItems.length)
       return
     }
 
     if (event.key === 'ArrowUp') {
       event.preventDefault()
       if (orderedItems.length === 0) return
-      setActiveIndex((prev) => (prev <= 0 ? orderedItems.length - 1 : prev - 1))
+      setChosenIndex(activeIndex <= 0 ? orderedItems.length - 1 : activeIndex - 1)
       return
     }
 
@@ -293,7 +315,7 @@ export default function CommandPalette({
             value={query}
             onChange={(e) => {
               setQuery(e.target.value)
-              setActiveIndex(0)
+              setChosenIndex(null)
             }}
             onKeyDown={handleInputKeyDown}
           />
@@ -313,12 +335,6 @@ export default function CommandPalette({
           aria-label="Command palette results"
           className="palette-list"
         >
-          {isWaitingForRemote ? (
-            <div className="palette-status" role="status">
-              Searching tickers…
-            </div>
-          ) : null}
-
           {orderedItems.length === 0 ? (
             <div className="palette-empty">
               {isWaitingForRemote
@@ -327,7 +343,7 @@ export default function CommandPalette({
             </div>
           ) : (
             sections.map((section) => (
-              <div key={section.group} className="palette-group" role="group" aria-label={section.label}>
+              <div key={`${section.group}:${section.items[0].id}`} className="palette-group" role="group" aria-label={section.label}>
                 <div className="palette-group-label" aria-hidden="true">
                   {section.label}
                 </div>
@@ -358,7 +374,10 @@ export default function CommandPalette({
                       disabled={item.disabled}
                       className={optionClasses}
                       onMouseDown={(e) => e.preventDefault()}
-                      onMouseEnter={() => setActiveIndex(itemIndex)}
+                      // Not onMouseEnter: rows that arrive under a resting pointer are no choice.
+                      onMouseMove={() => {
+                        if (chosenIndex !== itemIndex) setChosenIndex(itemIndex)
+                      }}
                       onClick={() => executeItem(item)}
                     >
                       <span className="palette-option-main">
@@ -398,6 +417,13 @@ export default function CommandPalette({
               </div>
             ))
           )}
+
+          {/* Below the rows, so that they stay in place when it goes. */}
+          {isWaitingForRemote ? (
+            <div className="palette-status" role="status">
+              Searching tickers…
+            </div>
+          ) : null}
         </div>
 
         <div className="palette-footer" aria-hidden="true">

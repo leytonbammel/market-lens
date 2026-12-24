@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { canAutoAdd, getHighlightedOptionIndex, promoteExactMatch } from '../src/utils/search.ts'
+import {
+  canAutoAdd,
+  getHighlightedOptionIndex,
+  isFirstOptionFinal,
+  keepShown,
+  promoteExactMatch,
+} from '../src/utils/search.ts'
 
 describe('getHighlightedOptionIndex', () => {
   it('returns -1 while typing before remote results settle so local FRED match is not selected on Enter', () => {
@@ -64,5 +70,43 @@ describe('canAutoAdd', () => {
     expect(canAutoAdd(unrate, 'fred:unrate', [unrate], false)).toBe(true)
     expect(canAutoAdd(spy, 'spy', [spy], true)).toBe(false)
     expect(canAutoAdd(undefined, 'spy', [], false)).toBe(false)
+  })
+})
+
+describe('isFirstOptionFinal', () => {
+  const [unh, spy] = ['UNH', 'SPY'].map((ticker) => ({ ticker }))
+
+  it('waits for FRED while the query may be a FRED id, which would come first', () => {
+    expect(isFirstOptionFinal(unh, 'unrate')).toBe(false)
+    expect(isFirstOptionFinal({ ticker: 'FRED:CPIAUCSL' }, 'fred:cpi')).toBe(false)
+    expect(isFirstOptionFinal(undefined, 's&p 500')).toBe(false)
+  })
+
+  it('does not wait for a ticker typed in full, or for a query that is no id', () => {
+    expect(isFirstOptionFinal(spy, ' spy ')).toBe(true)
+    expect(isFirstOptionFinal(spy, 's&p 500')).toBe(true)
+    expect(isFirstOptionFinal({ ticker: 'BRK-B' }, 'brk.b')).toBe(true)
+    expect(isFirstOptionFinal({ ticker: 'F.TO' }, 'f')).toBe(true) // too short for FRED
+  })
+})
+
+describe('keepShown', () => {
+  const list = (...ids: string[]) => ids.map((id) => ({ id }))
+  const ids = (items: { id: string }[]) => items.map((item) => item.id).join('')
+  const idOf = (item: { id: string }) => item.id
+
+  it('leaves every row up to the highlighted one in place', () => {
+    const shown = list('a', 'b', 'c', 'd')
+    const next = list('X', 'b', 'Y', 'a', 'c', 'd')
+    expect(ids(keepShown(shown, next, 1, idOf))).toBe('abXYcd')
+    expect(ids(keepShown(shown, next, 0, idOf))).toBe('aXbYcd')
+    expect(ids(keepShown(shown, next, -1, idOf))).toBe('XbYacd')
+    // Even one that the new results do not have.
+    expect(ids(keepShown(shown, list('X', 'c'), 1, idOf))).toBe('abXc')
+  })
+
+  it('shows the new version of a kept row', () => {
+    const [kept] = keepShown([{ id: 'a', name: 'old' }], [{ id: 'a', name: 'new' }], 0, idOf)
+    expect(kept.name).toBe('new')
   })
 })

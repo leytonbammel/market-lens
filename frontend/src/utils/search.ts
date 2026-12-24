@@ -43,3 +43,34 @@ export function promoteExactMatch<T extends { ticker: string }>(options: T[], qu
   if (index <= 0) return options
   return [options[index], ...options.slice(0, index), ...options.slice(index + 1)]
 }
+
+/**
+ * Whether the first option, found before FRED answered, stays the first one. A FRED id typed
+ * in full comes before every loose match, so a query that may be an id has to wait for FRED.
+ */
+export function isFirstOptionFinal(
+  option: { ticker: string } | undefined,
+  query: string
+): boolean {
+  if (!option) return false
+  return isExactMatch(option.ticker, query) || !/^(fred:\s*)?\w{2,}$/i.test(query.trim())
+}
+
+/**
+ * The `next` results, but with every row up to the highlighted one where it was, so that late
+ * results never move the highlight or change what Enter adds.
+ */
+export function keepShown<T>(
+  shown: readonly T[],
+  next: readonly T[],
+  highlightedIndex: number,
+  idOf: (item: T) => string
+): T[] {
+  const nextById = new Map(next.map((item) => [idOf(item), item]))
+  const kept = shown.slice(0, highlightedIndex + 1)
+  const keptIds = new Set(kept.map(idOf))
+  return [
+    ...kept.map((item) => nextById.get(idOf(item)) ?? item),
+    ...next.filter((item) => !keptIds.has(idOf(item))),
+  ]
+}

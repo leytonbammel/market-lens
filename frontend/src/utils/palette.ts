@@ -1,5 +1,6 @@
 import type { UploadedSeries } from './csvImport.ts'
 import { CSV_SERIES_NAME, FRED_SERIES, MAX_TICKERS, PresetAsset, THEMED_PRESETS } from './presets.ts'
+import { keepShown } from './search.ts'
 import type { DashboardView } from './views.ts'
 import { VIEW_TABS } from './views.ts'
 import type { SavedWatchlist } from './watchlists.ts'
@@ -26,7 +27,7 @@ export interface PaletteItem {
   badge?: string
   disabled?: boolean
   showWhenEmpty?: boolean
-  /** A FRED search result whose id was not typed: listed after every other match. */
+  /** A weak FRED search result whose id was not typed: listed after every other match. */
   looseMatch?: boolean
   payload: PalettePayload
 }
@@ -280,7 +281,14 @@ export function mergeRemoteAssetItems(
         .filter(Boolean)
     : []
 
-  for (const asset of remoteAssets) {
+  const isFredTicker = (ticker: string) => ticker.trim().toUpperCase().startsWith('FRED:')
+  // The server lists a FRED series above a ticker only for a strong match.
+  const lastTickerIndex = remoteAssets.reduce(
+    (last, asset, index) => (isFredTicker(asset.ticker) ? last : index),
+    -1
+  )
+
+  for (const [index, asset] of remoteAssets.entries()) {
     const cleanTicker = asset.ticker.trim()
     if (!cleanTicker) continue
     const key = cleanTicker.toUpperCase()
@@ -305,7 +313,8 @@ export function mergeRemoteAssetItems(
       badge: isAdded ? 'Added' : asset.type ? asset.type.toUpperCase() : undefined,
       disabled: !isAdded && isAtLimit,
       showWhenEmpty: false,
-      looseMatch: key.startsWith('FRED:') && key !== `FRED:${typedSeriesId}`,
+      looseMatch:
+        isFredTicker(key) && key !== `FRED:${typedSeriesId}` && index > lastTickerIndex,
       payload: { kind: 'asset', ticker: cleanTicker, name: asset.name },
     })
   }
@@ -440,6 +449,35 @@ export function groupPaletteItems(
         items: groupItems,
       })
     }
+  }
+  return sections
+}
+
+/** `keepShown` for the palette: rows that join the highlighted one's group go right below it. */
+export function keepPaletteItems(
+  shown: readonly PaletteItem[],
+  next: readonly PaletteItem[],
+  highlightedIndex: number
+): PaletteItem[] {
+  const items = keepShown(shown, next, highlightedIndex, (item) => item.id)
+  if (highlightedIndex < 0 || highlightedIndex >= items.length) return items
+  const kept = items.slice(0, highlightedIndex + 1)
+  const rest = items.slice(highlightedIndex + 1)
+  const { group } = kept[highlightedIndex]
+  return [
+    ...kept,
+    ...rest.filter((item) => item.group === group),
+    ...rest.filter((item) => item.group !== group),
+  ]
+}
+
+/** Sections of neighbouring items, in the given order: a group can come up twice. */
+export function groupPaletteRuns(items: readonly PaletteItem[]): PaletteSection[] {
+  const sections: PaletteSection[] = []
+  for (const item of items) {
+    const last = sections[sections.length - 1]
+    if (last?.group === item.group) last.items.push(item)
+    else sections.push({ group: item.group, label: PALETTE_GROUP_LABELS[item.group], items: [item] })
   }
   return sections
 }

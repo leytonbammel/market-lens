@@ -446,14 +446,46 @@ export function assetSearchQuery(query: string) {
   }
 }
 
-export function useAssetSearch(query: string) {
+const NO_RESULTS: AssetResult[] = []
+
+export interface AssetSearchState {
+  /** The complete results, or until they arrive those found without FRED. */
+  results: AssetResult[]
+  /** The results without FRED's have arrived. Never true for a `fred:` query. */
+  isQuickReady: boolean
+  /** No more results are expected from the search without FRED: it answered, failed or was skipped. */
+  isQuickDone: boolean
+  isComplete: boolean
+  isError: boolean
+  error: unknown
+}
+
+/** Asks twice at once, because FRED can take seconds: without FRED, and for everything. */
+export function useAssetSearch(query: string): AssetSearchState {
   const trimmed = query.trim()
-  return useQuery<AssetResult[]>({
-    ...assetSearchQuery(trimmed),
-    // Names of imported series stay local: search queries are passed on to Yahoo and FRED.
-    enabled: trimmed.length >= 1 && !trimmed.toLowerCase().startsWith('csv:'),
-    retry: 1,
+  const lower = trimmed.toLowerCase()
+  // Names of imported series stay local: search queries are passed on to Yahoo and FRED.
+  const enabled = trimmed.length >= 1 && !lower.startsWith('csv:')
+  const complete = useQuery<AssetResult[]>({ ...assetSearchQuery(trimmed), enabled, retry: 1 })
+  const quick = useQuery<AssetResult[]>({
+    queryKey: ['assetSearch', trimmed, 'quick'],
+    queryFn: ({ signal }) =>
+      fetchJson<AssetResult[]>(
+        `${BASE}/assets/search?q=${encodeURIComponent(trimmed)}&fred=false`,
+        { signal }
+      ),
+    staleTime: 86_400_000,
+    enabled: enabled && !lower.startsWith('fred:'),
+    retry: false,
   })
+  return {
+    results: complete.data ?? quick.data ?? NO_RESULTS,
+    isQuickReady: quick.isSuccess && !quick.isFetching,
+    isQuickDone: !quick.isFetching,
+    isComplete: !complete.isFetching,
+    isError: complete.isError,
+    error: complete.error,
+  }
 }
 
 export const UPLOADS_QUERY_KEY = ['uploadedSeries'] as const

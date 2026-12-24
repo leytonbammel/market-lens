@@ -3,6 +3,8 @@ import {
   buildStaticPaletteItems,
   filterPaletteItems,
   groupPaletteItems,
+  groupPaletteRuns,
+  keepPaletteItems,
   mergeRemoteAssetItems,
   scorePaletteItem,
 } from '../src/utils/palette.ts'
@@ -137,6 +139,34 @@ describe('command palette utilities', () => {
     // Fuzzy server hit GOOGL still passes filter for 'google'
     const googleHits = filterPaletteItems(merged, 'google')
     expect(googleHits.some((i) => i.id === 'asset:GOOGL')).toBe(true)
+  })
+
+  it('keeps FRED series that the server ranks above a ticker among the tickers', () => {
+    const remote = [
+      { ticker: 'USAR', name: 'USA Rare Earth' },
+      { ticker: 'FRED:UNRATE', name: 'Unemployment Rate' },
+      { ticker: 'ESR=F', name: 'Euro Short-Term' },
+      { ticker: 'FRED:NROU', name: 'Noncyclical Rate of Unemployment' },
+    ]
+    const query = 'unemployment rate'
+    const ids = filterPaletteItems(
+      mergeRemoteAssetItems(baseItems, remote, [], false, query),
+      query
+    ).map((i) => i.id)
+    expect(ids.indexOf('asset:FRED:UNRATE')).toBeLessThan(2)
+    expect(ids[ids.length - 1]).toBe('asset:FRED:NROU')
+  })
+
+  it('keeps shown rows in place and lists later ones of the same group right below', () => {
+    const item = (id: string) => baseItems.find((i) => i.id === id)!
+    const [view, spy, gld, help] = [
+      'view:pair', 'asset:SPY', 'asset:GLD', 'action:open-shortcuts',
+    ].map(item)
+    const kept = keepPaletteItems([view, spy, help], [gld, spy, help, view], 1)
+    expect(kept.map((i) => i.id)).toEqual([view, spy, gld, help].map((i) => i.id))
+    expect(groupPaletteRuns([spy, view, gld]).map((s) => s.items[0].id)).toEqual(
+      [spy, view, gld].map((i) => i.id)
+    )
   })
 
   it('ranks FRED search results below tickers unless the series id was typed', () => {
