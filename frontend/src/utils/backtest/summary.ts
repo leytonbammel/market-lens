@@ -11,8 +11,9 @@ function pct(value: number | null | undefined, signed = true): string {
 
 /**
  * One-paragraph plain-language verdict in neutral past tense.
- * Covers return vs holding all assets, worst fall vs holding,
- * out-of-sample holdout consistency, and low-trade-count caution (<30 closed).
+ * Covers return vs holding all assets (and Sharpe divergence when opposite),
+ * worst fall vs holding, out-of-sample holdout yearly return vs before & holding,
+ * and low-trade-count caution (<30 closed).
  */
 export function buildBacktestVerdict(result: BacktestSuccessResponse): string {
   const parts: string[] = []
@@ -34,6 +35,23 @@ export function buildBacktestVerdict(result: BacktestSuccessResponse): string {
     parts.push(
       `From ${result.start} to ${result.end}, the strategy returned ${pct(strat.total_return)}, ${comparison}.`
     )
+
+    if (
+      strat.sharpe !== null &&
+      hold.sharpe !== null &&
+      Math.abs(diff) >= 0.005 &&
+      Math.abs(strat.sharpe - hold.sharpe) >= 0.05
+    ) {
+      if (diff < 0 && strat.sharpe > hold.sharpe) {
+        parts.push(
+          `Even with the lower return, its return per unit of risk (Sharpe ${formatFixed(strat.sharpe, 2)}) was higher than holding (${formatFixed(hold.sharpe, 2)}).`
+        )
+      } else if (diff > 0 && strat.sharpe < hold.sharpe) {
+        parts.push(
+          `Despite the higher return, its return per unit of risk (Sharpe ${formatFixed(strat.sharpe, 2)}) was lower than holding (${formatFixed(hold.sharpe, 2)}).`
+        )
+      }
+    }
   } else {
     parts.push(
       `From ${result.start} to ${result.end}, the strategy returned ${pct(strat.total_return)}.`
@@ -60,33 +78,27 @@ export function buildBacktestVerdict(result: BacktestSuccessResponse): string {
   const before = result.split?.strategy.before ?? null
   const after = result.split?.strategy.after ?? null
   const holdAfter = result.split?.hold.after ?? null
-  if (result.split && before?.ann_return !== null && after?.ann_return !== null && before && after) {
-    const heldUpReturn =
-      holdAfter?.total_return !== null && holdAfter !== null && after.total_return !== null
-        ? after.total_return >= holdAfter.total_return
-        : after.ann_return > 0
-    const sharpeHeldUp =
-      before.sharpe !== null && after.sharpe !== null
-        ? after.sharpe >= before.sharpe * 0.5 && after.sharpe > 0
-        : heldUpReturn
-    if (heldUpReturn && sharpeHeldUp) {
-      parts.push(
-        `In the out-of-sample period after ${result.split.date}, results held up (${pct(after.total_return)} total return).`
-      )
-    } else if (after.total_return !== null && after.total_return < 0) {
-      parts.push(
-        `In the out-of-sample period after ${result.split.date}, performance weakened to ${pct(after.total_return)}.`
-      )
-    } else {
-      parts.push(
-        `In the out-of-sample period after ${result.split.date}, results softened compared with the earlier stretch (${pct(after.total_return)} total return).`
-      )
-    }
+  if (
+    result.split &&
+    before?.ann_return !== null &&
+    after?.ann_return !== null &&
+    before &&
+    after
+  ) {
+    const holdText =
+      holdAfter?.ann_return !== null && holdAfter !== null
+        ? `; holding returned ${pct(holdAfter.ann_return)} a year`
+        : ''
+    parts.push(
+      `After ${result.split.date} it returned ${pct(after.ann_return)} a year, against ${pct(before.ann_return)} before${holdText}.`
+    )
   }
 
   const closed = result.trade_summary.closed
   if (closed === 0) {
-    parts.push('No closed trades were recorded over this window, so there is little trade evidence to judge.')
+    parts.push(
+      'No closed trades were recorded over this window, so there is little trade evidence to judge.'
+    )
   } else if (closed < LOW_TRADE_THRESHOLD) {
     parts.push(
       `Only ${closed} closed ${closed === 1 ? 'trade' : 'trades'} occurred (fewer than ${LOW_TRADE_THRESHOLD}), which is too small a sample to draw firm conclusions.`

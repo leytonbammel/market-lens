@@ -131,7 +131,9 @@ export interface TradeRow {
   pnl: number
   return: number
   costs: number
-  exit_reason: string
+  worst: number | null
+  best: number | null
+  exit_reason: string | null
 }
 
 export interface AssetContribution {
@@ -222,7 +224,7 @@ export interface BacktestSuccessResponse {
   calendar: {
     monthly: CalendarReturnItem[]
     yearly: CalendarReturnItem[]
-  }
+  } | null
   resampled: ResampledSummary | null
   risk_free: RiskFreeRate | null
   plots: PlotGroup[]
@@ -343,39 +345,34 @@ export function postBacktestStress(
   return postJson<StressResponse>('/backtest/stress', request, signal)
 }
 
-function stableParamsKey(params: Record<string, number>): string {
-  const entries = Object.entries(params)
-    .filter(([, value]) => typeof value === 'number' && Number.isFinite(value))
-    .sort(([a], [b]) => a.localeCompare(b))
-  return JSON.stringify(entries)
-}
-
-export function useScriptCheck(script: string, params: Record<string, number>) {
-  const paramsKey = stableParamsKey(params)
-  const [debounced, setDebounced] = useState({ script, params, paramsKey })
+export function useScriptCheck(script: string) {
+  const [debouncedScript, setDebouncedScript] = useState(script)
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      setDebounced({ script, params, paramsKey })
+      setDebouncedScript(script)
     }, CHECK_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
-  }, [script, params, paramsKey])
+  }, [script])
 
-  const isPendingDebounce = debounced.script !== script || debounced.paramsKey !== paramsKey
+  const isPendingDebounce = debouncedScript !== script
 
   const query = useQuery<CheckResponse>({
-    queryKey: ['backtestCheck', debounced.script, debounced.paramsKey],
-    queryFn: ({ signal }) =>
-      postBacktestCheck({ script: debounced.script, params: debounced.params }, signal),
-    enabled: debounced.script.trim().length > 0,
+    queryKey: ['backtestCheck', debouncedScript],
+    queryFn: ({ signal }) => postBacktestCheck({ script: debouncedScript, params: {} }, signal),
+    enabled: debouncedScript.trim().length > 0,
     placeholderData: keepPreviousData,
     networkMode: 'always',
     staleTime: 30_000,
   })
 
+  const isCurrentScriptChecked =
+    !isPendingDebounce && !query.isPlaceholderData && !query.isFetching && query.data !== undefined
+
   return {
     ...query,
     isPendingDebounce,
+    isCurrentScriptChecked,
   }
 }
 

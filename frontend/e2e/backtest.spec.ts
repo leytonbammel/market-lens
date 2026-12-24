@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 import { mockAllApiRoutes } from './mockApi.ts'
 
 test.describe('Backtest view', () => {
-  test('opens view, picks a template, runs, and displays result tiles and details', async ({
+  test('opens view, picks a template, runs, and displays result tiles, open trades, and details', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
@@ -31,12 +31,42 @@ test.describe('Backtest view', () => {
     // Verify chart rendered
     await expect(page.locator('.bt-main-plot .js-plotly-plot')).toBeVisible()
 
-    // Verify detail tabs switch cleanly
-    await page.getByRole('tab', { name: 'Months' }).click()
+    // Default detail tab is Months with Holding column
     await expect(page.getByRole('region', { name: 'Monthly returns heat table' })).toBeVisible()
+    await expect(page.getByRole('columnheader', { name: 'Holding' })).toBeVisible()
 
+    // Trades tab renders open trades ("Still open"), worded exit reasons, and worst/best moves
+    await page.getByRole('tab', { name: /Trades/i }).click()
+    await expect(page.getByRole('region', { name: 'Trades table' })).toBeVisible()
+    await expect(page.getByText('Still open').first()).toBeVisible()
+    await expect(page.getByRole('cell', { name: 'Exit rule' })).toBeVisible()
+    await expect(page.getByText('-2.1% / +7.5%')).toBeVisible()
+
+    // Statistics tab includes hold before/after
+    await page.getByRole('tab', { name: 'Statistics' }).click()
+    await expect(page.getByRole('columnheader', { name: /Hold after/i })).toBeVisible()
+
+    // Plots tab
     await page.getByRole('tab', { name: /Plots/i }).click()
     await expect(page.getByRole('heading', { name: 'Moving average' })).toBeVisible()
+  })
+
+  test('handles bust run with null calendar and null resampled without crashing', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=SPY,GLD&view=backtest')
+    await expect(page.getByRole('heading', { name: 'Backtest Strategy' })).toBeVisible()
+
+    const editor = page.getByLabel('Strategy script')
+    await editor.fill('# MOCK_BUST\nenter(close > 0)')
+    await page.getByRole('button', { name: 'Run backtest' }).click()
+
+    await expect(page.getByText(/Account equity reached zero/i)).toBeVisible()
+    await expect(
+      page.getByText(/Monthly breakdown is unavailable because equity reached zero/i)
+    ).toBeVisible()
   })
 
   test('shows live script error with line number and disables run', async ({ page }) => {

@@ -212,6 +212,8 @@
 }
 
 .bt-ref-list {
+  list-style: none;
+  margin: 0;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: var(--space-2);
@@ -220,7 +222,13 @@
   padding: 2px;
 }
 
+.bt-ref-li {
+  display: flex;
+  min-width: 0;
+}
+
 .bt-ref-item {
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -466,8 +474,14 @@
 
 .bt-metric-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--space-3);
+}
+
+@media (max-width: 960px) {
+  .bt-metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .bt-metric-tile {
@@ -587,9 +601,22 @@
   border-left: 1px solid var(--border);
 }
 
-.bt-partial-mark {
-  color: var(--text-muted);
-  margin-left: 1px;
+.bt-partial {
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
+
+.bt-trades-table .bt-col-costs {
+  padding-right: 18px;
+}
+
+.bt-trades-table .bt-col-reason {
+  padding-left: 16px;
+  white-space: nowrap;
+}
+
+.bt-excursion {
+  white-space: nowrap;
 }
 
 .bt-footnote {

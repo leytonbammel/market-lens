@@ -103,7 +103,7 @@ export default function BacktestResults({
     {
       id: 'costs',
       label: 'Costs paid',
-      hint: 'Fees, slippage, and borrow charges',
+      hint: 'Trading fees and slippage',
       value: formatBacktestMoney(m.costs, baseCurrency),
       holdText:
         m.costs_share !== null

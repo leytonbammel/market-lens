@@ -107,13 +107,13 @@ plot(low_band, "Exit low")`,
     group: 'Rotation',
     summary: 'Hold the top N assets by trailing return, rebalanced monthly.',
     explain:
-      'Ranks all selected assets by their past return and concentrates equity in the strongest performers each month.',
+      'Ranks all selected assets by their past return and updates target weights in the strongest performers on the first trading day of each month.',
     script: `# Rank assets across the basket by trailing rate of change (roc).
+# target() with rebalance("monthly") updates holdings once a month.
 lookback = param("Lookback days", 126, 21, 252, 21)
 picks = param("Top assets", 2, 1, 10, 1)
 score = roc(close, lookback)
-enter(top(score, picks))
-allocate("held")
+target(normalize(where(top(score, picks), 1, 0)))
 rebalance("monthly")`,
   },
   {
@@ -122,13 +122,12 @@ rebalance("monthly")`,
     group: 'Rotation',
     summary: 'Hold the top N assets only when their trailing return is also positive.',
     explain:
-      'Combines relative strength across assets with an absolute trend check so the strategy moves to cash in broad downturns.',
-    script: `# Relative momentum (top N) plus absolute momentum (return > 0).
+      'Combines relative strength across assets with an absolute trend check each month, leaving unused slots in cash during broad downturns.',
+    script: `# Relative momentum (top N) plus absolute momentum (return > 0), updated monthly.
 lookback = param("Lookback days", 126, 21, 252, 21)
 picks = param("Top assets", 2, 1, 10, 1)
 ret = roc(close, lookback)
-enter(top(ret, picks) and (ret > 0))
-allocate("slots")
+target(where(top(ret, picks) and (ret > 0), 1, 0) / picks)
 rebalance("monthly")`,
   },
   {
@@ -216,15 +215,16 @@ plot(spread, "10Y-2Y spread")`,
     group: 'Long / Short',
     summary: 'Hold top momentum assets long and bottom momentum assets short, monthly.',
     explain:
-      'Pairs long positions in recent leaders with short positions in recent laggards. Requires short positions enabled.',
+      'Pairs long positions in recent leaders with short positions in recent laggards each month. Requires short positions enabled.',
     settings: { allow_short: true },
     script: `# Requires "Short positions" enabled in Assumptions.
+# Negative target weights open short positions, updated monthly.
 lookback = param("Lookback days", 126, 21, 252, 21)
 picks = param("Assets per side", 1, 1, 5, 1)
 ret = roc(close, lookback)
-enter(top(ret, picks))
-enter_short(bottom(ret, picks))
-allocate("held")
+long_w = where(top(ret, picks), 0.5 / picks, 0)
+short_w = where(bottom(ret, picks), -0.5 / picks, 0)
+target(long_w + short_w)
 rebalance("monthly")`,
   },
 ] as const

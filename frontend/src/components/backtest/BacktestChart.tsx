@@ -1,7 +1,7 @@
 import React, { useId, useMemo, useState } from 'react'
 import type { BacktestSuccessResponse } from '../../api/backtestApi.ts'
 import { useChartTokens } from '../../hooks/useTheme.ts'
-import { computeDrawdownSeries } from '../../utils/backtest/results.ts'
+import { computeDrawdownSeries, formatExitReason } from '../../utils/backtest/results.ts'
 import Card from '../Card.tsx'
 import Plot from '../Plot.tsx'
 
@@ -53,7 +53,7 @@ export default function BacktestChart({
           name,
           x: result.dates,
           y: result.equity,
-          line: { color: palette[0], width: 2 },
+          line: { color: tokens.accent, width: 2 },
           hovertemplate: `%{x}<br>${name}: %{y:,.2f}<extra></extra>`,
         },
       ]
@@ -65,10 +65,10 @@ export default function BacktestChart({
           name: comp.label,
           x: result.dates,
           y: comp.values,
+          opacity: 0.72,
           line: {
             color: palette[(idx + 1) % palette.length],
-            width: 2,
-            dash: comp.id === 'hold' ? 'dash' : 'dot',
+            width: 1.4,
           },
           hovertemplate: `%{x}<br>${comp.label}: %{y:,.2f}<extra></extra>`,
         })
@@ -94,7 +94,9 @@ export default function BacktestChart({
             if (xy !== undefined) {
               exitX.push(trade.exit)
               exitY.push(xy)
-              exitText.push(`Exit ${trade.side} ${trade.ticker} (${trade.exit_reason})`)
+              exitText.push(
+                `Exit ${trade.side} ${trade.ticker} (${formatExitReason(trade.exit_reason)})`
+              )
             }
           }
         }
@@ -139,9 +141,10 @@ export default function BacktestChart({
           name,
           x: result.dates,
           y: stratDd,
-          line: { color: palette[0], width: 2 },
+          line: { color: tokens.accent, width: 2 },
           fill: 'tozeroy',
-          fillcolor: tokens.theme === 'dark' ? 'rgba(51, 140, 237, 0.14)' : 'rgba(37, 125, 224, 0.12)',
+          fillcolor:
+            tokens.theme === 'dark' ? 'rgba(51, 140, 237, 0.14)' : 'rgba(37, 125, 224, 0.12)',
           hovertemplate: `%{x}<br>${name}: %{y:.1f}%<extra></extra>`,
         },
       ]
@@ -153,10 +156,10 @@ export default function BacktestChart({
           name: comp.label,
           x: result.dates,
           y: dd,
+          opacity: 0.72,
           line: {
             color: palette[(idx + 1) % palette.length],
-            width: 2,
-            dash: comp.id === 'hold' ? 'dash' : 'dot',
+            width: 1.4,
           },
           hovertemplate: `%{x}<br>${comp.label}: %{y:.1f}%<extra></extra>`,
         })
@@ -172,9 +175,10 @@ export default function BacktestChart({
           name: 'Gross exposure',
           x: result.dates,
           y: result.gross.map((v) => v * 100),
-          line: { color: palette[0], width: 2 },
+          line: { color: tokens.accent, width: 2 },
           fill: 'tozeroy',
-          fillcolor: tokens.theme === 'dark' ? 'rgba(51, 140, 237, 0.16)' : 'rgba(37, 125, 224, 0.14)',
+          fillcolor:
+            tokens.theme === 'dark' ? 'rgba(51, 140, 237, 0.16)' : 'rgba(37, 125, 224, 0.14)',
           hovertemplate: '%{x}<br>Exposure: %{y:.1f}%<extra></extra>',
         },
       ]
@@ -235,11 +239,10 @@ export default function BacktestChart({
       })
     }
 
+    const valueUnit = baseCurrency ?? '$'
     const yAxisTitle =
       mode === 'value'
-        ? baseCurrency
-          ? `Account value (${baseCurrency})`
-          : 'Account value'
+        ? `Value (${valueUnit})`
         : mode === 'drawdown'
           ? 'Fall from peak (%)'
           : mode === 'exposure'

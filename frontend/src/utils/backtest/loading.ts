@@ -2,6 +2,7 @@ import type { BacktestNeeds } from '../../store/useBacktestStore.ts'
 import type { DateRange } from '../dates.ts'
 import { isJobTerminal, type TickerIngestionStatus } from '../ingestion.ts'
 import { isCsvTicker } from '../presets.ts'
+import { getRiskFreeTickerToLoad, type RiskFreeChoice } from '../riskFree.ts'
 import type { DashboardView } from '../views.ts'
 
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/
@@ -25,7 +26,7 @@ export interface BacktestLoadPlan {
   range: DateRange
   /** Extra tickers (script series + benchmark) not already in selectedTickers. */
   extras: string[]
-  /** All tickers required to run the backtest (selected + script series + benchmark). */
+  /** All tickers required to run the backtest (selected + script series + benchmark + risk-free). */
   neededTickers: string[]
 }
 
@@ -34,7 +35,8 @@ export function getBacktestLoadPlan(
   selectedTickers: readonly string[],
   dateRange: DateRange,
   needs: BacktestNeeds,
-  benchmark: string | null
+  benchmark: string | null,
+  riskFree: RiskFreeChoice | null = null
 ): BacktestLoadPlan {
   if (activeView !== 'backtest') {
     return {
@@ -54,7 +56,11 @@ export function getBacktestLoadPlan(
   }
 
   const extras = Array.from(extraSet)
-  const neededTickers = [...selectedTickers, ...extras]
+  const rfTicker = getRiskFreeTickerToLoad(riskFree, [...selectedTickers])
+  const neededSet = new Set<string>([...selectedTickers, ...extras])
+  if (rfTicker) neededSet.add(rfTicker)
+
+  const neededTickers = Array.from(neededSet)
   const lookback = Math.max(0, Math.floor(needs.lookbackDays || 0))
   const range: DateRange =
     lookback > 0
@@ -74,4 +80,19 @@ export function getLoadingTickers(
     const entry = statuses[ticker]
     return Boolean(entry && !isJobTerminal(entry.state))
   })
+}
+
+/** Fingerprint of completed data loads so newly arrived prices mark an earlier result stale. */
+export function buildLoadedDataFingerprint(
+  neededTickers: readonly string[],
+  statuses: Readonly<Record<string, TickerIngestionStatus>>
+): string {
+  return [...neededTickers]
+    .sort()
+    .map((ticker) => {
+      const entry = statuses[ticker]
+      if (!entry) return `${ticker}:none`
+      return `${ticker}:${entry.state}:${entry.startedAt}`
+    })
+    .join('|')
 }

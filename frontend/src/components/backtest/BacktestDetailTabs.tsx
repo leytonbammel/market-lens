@@ -1,21 +1,27 @@
 import React, { useMemo, useState } from 'react'
-import type { BacktestSuccessResponse, BasePerformanceMetrics, TradeRow } from '../../api/backtestApi.ts'
+import type {
+  BacktestSuccessResponse,
+  BasePerformanceMetrics,
+  TradeRow,
+} from '../../api/backtestApi.ts'
 import { useChartTokens } from '../../hooks/useTheme.ts'
 import { getSignedTone } from '../../utils/assetStats.ts'
 import {
   buildMonthlyMatrix,
   buildTradesCsv,
+  computeHoldYearlyReturns,
   DASH,
   formatBacktestMoney,
   formatBacktestNumber,
   formatBacktestPct,
+  formatExitReason,
   MONTH_LABELS,
 } from '../../utils/backtest/results.ts'
 import { triggerCsvDownload } from '../../utils/csv.ts'
 import Card from '../Card.tsx'
 import Plot from '../Plot.tsx'
 
-type DetailTab = 'trades' | 'months' | 'assets' | 'stats' | 'plots'
+type DetailTab = 'months' | 'trades' | 'assets' | 'stats' | 'plots'
 type TradeSortKey = 'entry' | 'exit' | 'ticker' | 'side' | 'days' | 'return' | 'pnl' | 'costs'
 
 export interface BacktestDetailTabsProps {
@@ -23,7 +29,7 @@ export interface BacktestDetailTabsProps {
   baseCurrency: string | null
 }
 
-const INITIAL_TRADE_ROWS = 100
+const INITIAL_TRADE_ROWS = 25
 
 function toneClass(val: number | null | undefined): string {
   return `is-num mono tone-${getSignedTone(val)}`
@@ -43,13 +49,13 @@ export default function BacktestDetailTabs({
   baseCurrency,
 }: BacktestDetailTabsProps) {
   const hasPlots = result.plots.length > 0
-  const [activeTab, setActiveTab] = useState<DetailTab>('trades')
+  const [activeTab, setActiveTab] = useState<DetailTab>('months')
   const [sortKey, setSortKey] = useState<TradeSortKey>('entry')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
   const [showAllTrades, setShowAllTrades] = useState(false)
   const tokens = useChartTokens()
 
-  const effectiveTab: DetailTab = activeTab === 'plots' && !hasPlots ? 'trades' : activeTab
+  const effectiveTab: DetailTab = activeTab === 'plots' && !hasPlots ? 'months' : activeTab
 
   const sortedTrades = useMemo(() => {
     const copy = [...result.trades]
@@ -71,9 +77,24 @@ export default function BacktestDetailTabs({
     ? sortedTrades
     : sortedTrades.slice(0, INITIAL_TRADE_ROWS)
 
+  const holdSeries = useMemo(
+    () => result.comparisons.find((c) => c.id === 'hold') ?? null,
+    [result.comparisons]
+  )
+
+  const holdYearlyByYear = useMemo(
+    () => (holdSeries ? computeHoldYearlyReturns(result.dates, holdSeries.values) : {}),
+    [holdSeries, result.dates]
+  )
+
   const monthRows = useMemo(
-    () => buildMonthlyMatrix(result.calendar.monthly, result.calendar.yearly),
-    [result.calendar.monthly, result.calendar.yearly]
+    () =>
+      buildMonthlyMatrix(
+        result.calendar?.monthly ?? [],
+        result.calendar?.yearly ?? [],
+        holdYearlyByYear
+      ),
+    [result.calendar, holdYearlyByYear]
   )
 
   const toggleSort = (key: TradeSortKey) => {
@@ -91,23 +112,42 @@ export default function BacktestDetailTabs({
   }
 
   const tabs: Array<{ id: DetailTab; label: string }> = [
-    { id: 'trades', label: `Trades (${result.trades.length})` },
     { id: 'months', label: 'Months' },
+    { id: 'trades', label: `Trades (${result.trades.length})` },
     { id: 'assets', label: `Assets (${result.assets.length})` },
     { id: 'stats', label: 'Statistics' },
     ...(hasPlots ? [{ id: 'plots' as const, label: `Plots (${result.plots.length})` }] : []),
   ]
 
-  const statColumns: Array<{ key: string; label: string; metrics: BasePerformanceMetrics | null }> = [
-    { key: 'strategy', label: 'Strategy', metrics: result.metrics },
-    ...result.comparisons.map((c) => ({ key: c.id, label: c.label, metrics: c.metrics })),
-    ...(result.split
-      ? [
-          { key: 'before', label: `Before ${result.split.date}`, metrics: result.split.strategy.before },
-          { key: 'after', label: `After ${result.split.date}`, metrics: result.split.strategy.after },
-        ]
-      : []),
-  ]
+  const statColumns: Array<{ key: string; label: string; metrics: BasePerformanceMetrics | null }> =
+    [
+      { key: 'strategy', label: 'Strategy', metrics: result.metrics },
+      ...result.comparisons.map((c) => ({ key: c.id, label: c.label, metrics: c.metrics })),
+      ...(result.split
+        ? [
+            {
+              key: 'before',
+              label: `Strategy before ${result.split.date}`,
+              metrics: result.split.strategy.before,
+            },
+            {
+              key: 'after',
+              label: `Strategy after ${result.split.date}`,
+              metrics: result.split.strategy.after,
+            },
+            {
+              key: 'hold-before',
+              label: `Hold before ${result.split.date}`,
+              metrics: result.split.hold.before,
+            },
+            {
+              key: 'hold-after',
+              label: `Hold after ${result.split.date}`,
+              metrics: result.split.hold.after,
+            },
+          ]
+        : []),
+    ]
 
   const statRows: Array<{
     label: string
@@ -152,7 +192,10 @@ export default function BacktestDetailTabs({
     {
       label: 'Longest fall (days)',
       hint: 'Longest calendar stretch below a prior peak',
-      render: (m) => (m?.longest_fall_days !== null && m?.longest_fall_days !== undefined ? `${m.longest_fall_days}d` : DASH),
+      render: (m) =>
+        m?.longest_fall_days !== null && m?.longest_fall_days !== undefined
+          ? `${m.longest_fall_days}d`
+          : DASH,
     },
     {
       label: 'Best day',
@@ -189,6 +232,117 @@ export default function BacktestDetailTabs({
         </div>
       }
     >
+      {effectiveTab === 'months' ? (
+        <div className="bt-tab-pane">
+          {monthRows.length === 0 ? (
+            <p className="bt-empty-inline">
+              {result.bust
+                ? 'Monthly breakdown is unavailable because equity reached zero.'
+                : 'Range is too short for monthly returns.'}
+            </p>
+          ) : (
+            <>
+              <div
+                className="table-scroll"
+                role="region"
+                aria-label="Monthly returns heat table"
+                tabIndex={0}
+              >
+                <table className="stats-table bt-months-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Year</th>
+                      {MONTH_LABELS.map((m) => (
+                        <th key={m} scope="col" className="is-num">
+                          {m}
+                        </th>
+                      ))}
+                      <th scope="col" className="is-num">
+                        Year
+                      </th>
+                      {holdSeries ? (
+                        <th scope="col" className="is-num">
+                          Holding
+                        </th>
+                      ) : null}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {monthRows.map((row) => (
+                      <tr key={row.year}>
+                        <th scope="row" className="mono">
+                          {row.year}
+                        </th>
+                        {row.months.map((cell, mIdx) => (
+                          <td
+                            key={mIdx}
+                            className="is-num mono bt-heat-cell"
+                            style={
+                              cell ? { backgroundColor: monthHeatBg(cell.return) } : undefined
+                            }
+                            title={
+                              cell
+                                ? `${cell.start} to ${cell.end}${cell.partial ? ' (partial month)' : ''}`
+                                : undefined
+                            }
+                          >
+                            {cell ? (
+                              <span className={cell.partial ? 'bt-partial' : undefined}>
+                                {formatBacktestPct(cell.return, 1, true)}
+                              </span>
+                            ) : (
+                              DASH
+                            )}
+                          </td>
+                        ))}
+                        <td
+                          className="is-num mono bt-heat-cell bt-year-total"
+                          style={
+                            row.yearly
+                              ? { backgroundColor: monthHeatBg(row.yearly.return) }
+                              : undefined
+                          }
+                          title={
+                            row.yearly
+                              ? `${row.yearly.start} to ${row.yearly.end}${row.yearly.partial ? ' (partial year)' : ''}`
+                              : undefined
+                          }
+                        >
+                          {row.yearly ? (
+                            <span className={row.yearly.partial ? 'bt-partial' : undefined}>
+                              {formatBacktestPct(row.yearly.return, 1, true)}
+                            </span>
+                          ) : (
+                            DASH
+                          )}
+                        </td>
+                        {holdSeries ? (
+                          <td
+                            className={toneClass(row.holdYearly)}
+                            title={
+                              row.yearly?.partial
+                                ? `Equal-weight hold over ${row.yearly.start} to ${row.yearly.end} (partial year)`
+                                : `Equal-weight hold in ${row.year}`
+                            }
+                          >
+                            <span className={row.yearly?.partial ? 'bt-partial' : undefined}>
+                              {formatBacktestPct(row.holdYearly, 1, true)}
+                            </span>
+                          </td>
+                        ) : null}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="bt-footnote">
+                Dotted underline marks a partial month or year (test started or ended mid-period).
+              </p>
+            </>
+          )}
+        </div>
+      ) : null}
+
       {effectiveTab === 'trades' ? (
         <div className="bt-tab-pane">
           <div className="bt-tab-toolbar">
@@ -210,50 +364,87 @@ export default function BacktestDetailTabs({
           ) : (
             <>
               <div className="table-scroll" role="region" aria-label="Trades table" tabIndex={0}>
-                <table className="stats-table">
+                <table className="stats-table bt-trades-table">
                   <thead>
                     <tr>
                       <th scope="col">
-                        <button type="button" className="bt-sort-btn" onClick={() => toggleSort('ticker')}>
+                        <button
+                          type="button"
+                          className="bt-sort-btn"
+                          onClick={() => toggleSort('ticker')}
+                        >
                           Asset{sortIndicator('ticker')}
                         </button>
                       </th>
                       <th scope="col">
-                        <button type="button" className="bt-sort-btn" onClick={() => toggleSort('side')}>
+                        <button
+                          type="button"
+                          className="bt-sort-btn"
+                          onClick={() => toggleSort('side')}
+                        >
                           Side{sortIndicator('side')}
                         </button>
                       </th>
                       <th scope="col">
-                        <button type="button" className="bt-sort-btn" onClick={() => toggleSort('entry')}>
+                        <button
+                          type="button"
+                          className="bt-sort-btn"
+                          onClick={() => toggleSort('entry')}
+                        >
                           Entered{sortIndicator('entry')}
                         </button>
                       </th>
                       <th scope="col">
-                        <button type="button" className="bt-sort-btn" onClick={() => toggleSort('exit')}>
+                        <button
+                          type="button"
+                          className="bt-sort-btn"
+                          onClick={() => toggleSort('exit')}
+                        >
                           Exited{sortIndicator('exit')}
                         </button>
                       </th>
                       <th scope="col" className="is-num">
-                        <button type="button" className="bt-sort-btn" onClick={() => toggleSort('days')}>
+                        <button
+                          type="button"
+                          className="bt-sort-btn"
+                          onClick={() => toggleSort('days')}
+                        >
                           Days{sortIndicator('days')}
                         </button>
                       </th>
                       <th scope="col" className="is-num">
-                        <button type="button" className="bt-sort-btn" onClick={() => toggleSort('return')}>
+                        <button
+                          type="button"
+                          className="bt-sort-btn"
+                          onClick={() => toggleSort('return')}
+                        >
                           Return{sortIndicator('return')}
                         </button>
                       </th>
                       <th scope="col" className="is-num">
-                        <button type="button" className="bt-sort-btn" onClick={() => toggleSort('pnl')}>
+                        Worst / best move
+                      </th>
+                      <th scope="col" className="is-num">
+                        <button
+                          type="button"
+                          className="bt-sort-btn"
+                          onClick={() => toggleSort('pnl')}
+                        >
                           Gain / Loss{sortIndicator('pnl')}
                         </button>
                       </th>
-                      <th scope="col" className="is-num">
-                        <button type="button" className="bt-sort-btn" onClick={() => toggleSort('costs')}>
+                      <th scope="col" className="is-num bt-col-costs">
+                        <button
+                          type="button"
+                          className="bt-sort-btn"
+                          onClick={() => toggleSort('costs')}
+                        >
                           Costs{sortIndicator('costs')}
                         </button>
                       </th>
-                      <th scope="col">Exit reason</th>
+                      <th scope="col" className="bt-col-reason">
+                        Exit reason
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -262,16 +453,22 @@ export default function BacktestDetailTabs({
                         <td className="mono">{t.ticker}</td>
                         <td>{t.side}</td>
                         <td className="mono">{t.entry}</td>
-                        <td className="mono">{t.exit ?? 'Open'}</td>
+                        <td className="mono">{t.exit ?? 'Still open'}</td>
                         <td className="is-num mono">{t.days}</td>
                         <td className={toneClass(t.return)}>
                           {formatBacktestPct(t.return, 1, true)}
                         </td>
+                        <td className="is-num mono bt-excursion">
+                          {formatBacktestPct(t.worst, 1, true)} /{' '}
+                          {formatBacktestPct(t.best, 1, true)}
+                        </td>
                         <td className={toneClass(t.pnl)}>
                           {formatBacktestMoney(t.pnl, baseCurrency)}
                         </td>
-                        <td className="is-num mono">{formatBacktestMoney(t.costs, baseCurrency)}</td>
-                        <td>{t.exit_reason.replace(/_/g, ' ')}</td>
+                        <td className="is-num mono bt-col-costs">
+                          {formatBacktestMoney(t.costs, baseCurrency)}
+                        </td>
+                        <td className="bt-col-reason">{formatExitReason(t.exit_reason)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -294,86 +491,14 @@ export default function BacktestDetailTabs({
         </div>
       ) : null}
 
-      {effectiveTab === 'months' ? (
-        <div className="bt-tab-pane">
-          {monthRows.length === 0 ? (
-            <p className="bt-empty-inline">Range is too short for monthly returns.</p>
-          ) : (
-            <>
-              <div className="table-scroll" role="region" aria-label="Monthly returns heat table" tabIndex={0}>
-                <table className="stats-table bt-months-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Year</th>
-                      {MONTH_LABELS.map((m) => (
-                        <th key={m} scope="col" className="is-num">
-                          {m}
-                        </th>
-                      ))}
-                      <th scope="col" className="is-num">
-                        Year total
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {monthRows.map((row) => (
-                      <tr key={row.year}>
-                        <th scope="row" className="mono">
-                          {row.year}
-                        </th>
-                        {row.months.map((cell, mIdx) => (
-                          <td
-                            key={mIdx}
-                            className="is-num mono bt-heat-cell"
-                            style={cell ? { backgroundColor: monthHeatBg(cell.return) } : undefined}
-                            title={
-                              cell
-                                ? `${cell.start} to ${cell.end}${cell.partial ? ' (partial month)' : ''}`
-                                : undefined
-                            }
-                          >
-                            {cell ? (
-                              <>
-                                {formatBacktestPct(cell.return, 1, true)}
-                                {cell.partial ? <span className="bt-partial-mark">*</span> : null}
-                              </>
-                            ) : (
-                              DASH
-                            )}
-                          </td>
-                        ))}
-                        <td
-                          className="is-num mono bt-heat-cell bt-year-total"
-                          style={row.yearly ? { backgroundColor: monthHeatBg(row.yearly.return) } : undefined}
-                          title={
-                            row.yearly
-                              ? `${row.yearly.start} to ${row.yearly.end}${row.yearly.partial ? ' (partial year)' : ''}`
-                              : undefined
-                          }
-                        >
-                          {row.yearly ? (
-                            <>
-                              {formatBacktestPct(row.yearly.return, 1, true)}
-                              {row.yearly.partial ? <span className="bt-partial-mark">*</span> : null}
-                            </>
-                          ) : (
-                            DASH
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <p className="bt-footnote">* Partial period (test started or ended mid-period).</p>
-            </>
-          )}
-        </div>
-      ) : null}
-
       {effectiveTab === 'assets' ? (
         <div className="bt-tab-pane">
-          <div className="table-scroll" role="region" aria-label="Per-asset contribution table" tabIndex={0}>
+          <div
+            className="table-scroll"
+            role="region"
+            aria-label="Per-asset contribution table"
+            tabIndex={0}
+          >
             <table className="stats-table">
               <thead>
                 <tr>
@@ -420,7 +545,12 @@ export default function BacktestDetailTabs({
 
       {effectiveTab === 'stats' ? (
         <div className="bt-tab-pane">
-          <div className="table-scroll" role="region" aria-label="Full statistics comparison table" tabIndex={0}>
+          <div
+            className="table-scroll"
+            role="region"
+            aria-label="Full statistics comparison table"
+            tabIndex={0}
+          >
             <table className="stats-table">
               <thead>
                 <tr>

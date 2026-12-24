@@ -516,12 +516,14 @@ export async function mockAllApiRoutes(page: Page) {
 
     if (path === '/backtest' && route.request().method() === 'POST') {
       const body = route.request().postDataJSON() as {
+        script?: string
         tickers?: string[]
         start?: string
         end?: string
         benchmark?: string | null
       } | null
       const tickers = (body?.tickers ?? ['SPY', 'GLD']).filter(isInvestableTicker)
+      const isBust = Boolean(body?.script?.includes('MOCK_BUST'))
       const weights: Record<string, number[]> = {}
       const w = tickers.length > 0 ? 1 / tickers.length : 0
       tickers.forEach((t) => {
@@ -533,7 +535,7 @@ export async function mockAllApiRoutes(page: Page) {
         end: SAMPLE_DATES[SAMPLE_DATES.length - 1],
         requested_start: body?.start ?? SAMPLE_DATES[0],
         late_start: false,
-        bust: false,
+        bust: isBust,
         tickers,
         excluded: [],
         params: [
@@ -547,25 +549,27 @@ export async function mockAllApiRoutes(page: Page) {
             value: 200,
           },
         ],
-        warnings: [],
+        warnings: isBust ? ['The account was wiped out on 2025-11-01. The test stops there.'] : [],
         dates: SAMPLE_DATES,
-        equity: [10000, 10250, 10420, 10310, 10740, 11180],
+        equity: isBust
+          ? [10000, 6000, 3000, 1000, 0, 0]
+          : [10000, 10250, 10420, 10310, 10740, 11180],
         gross: [0.5, 1.0, 1.0, 0.5, 1.0, 1.0],
         weights,
         metrics: {
           start: SAMPLE_DATES[0],
           end: SAMPLE_DATES[SAMPLE_DATES.length - 1],
-          total_return: 0.118,
-          ann_return: 0.285,
+          total_return: isBust ? -1 : 0.118,
+          ann_return: isBust ? -1 : 0.285,
           ann_vol: 0.105,
-          sharpe: 1.85,
-          sortino: 2.4,
-          calmar: 3.1,
-          max_drawdown: -0.028,
+          sharpe: isBust ? null : 1.85,
+          sortino: isBust ? null : 2.4,
+          calmar: isBust ? null : 3.1,
+          max_drawdown: isBust ? -1 : -0.028,
           longest_fall_days: 32,
           best_day: 0.022,
-          worst_day: -0.014,
-          final_value: 11180,
+          worst_day: isBust ? -0.5 : -0.014,
+          final_value: isBust ? 0 : 11180,
           exposure: 0.83,
           time_in_market: 0.9,
           turnover: 2.1,
@@ -594,7 +598,24 @@ export async function mockAllApiRoutes(page: Page) {
             pnl: 620,
             return: 0.06,
             costs: 8.2,
+            worst: -0.021,
+            best: 0.075,
             exit_reason: 'rule',
+          },
+          {
+            ticker: tickers[1] ?? tickers[0] ?? 'GLD',
+            side: 'long',
+            entry: SAMPLE_DATES[4],
+            exit: null,
+            entry_price: 200,
+            exit_price: null,
+            days: 30,
+            pnl: 140,
+            return: 0.028,
+            costs: 3.1,
+            worst: -0.012,
+            best: 0.035,
+            exit_reason: null,
           },
         ],
         assets: tickers.map((t) => ({
@@ -693,7 +714,9 @@ export async function mockAllApiRoutes(page: Page) {
             },
           },
         },
-        calendar: sampleCalendarReturns([0.025, 0.0166, -0.0106, 0.0417, 0.041]),
+        calendar: isBust
+          ? null
+          : sampleCalendarReturns([0.025, 0.0166, -0.0106, 0.0417, 0.041]),
         resampled: null,
         risk_free: null,
         plots: [

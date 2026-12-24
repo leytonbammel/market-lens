@@ -5,6 +5,7 @@ import {
   type BacktestSuccessResponse,
 } from '../src/api/backtestApi.ts'
 import {
+  buildLoadedDataFingerprint,
   getBacktestLoadPlan,
   getLoadingTickers,
   subtractCalendarDays,
@@ -15,11 +16,15 @@ import {
   buildRequestFingerprint,
   buildTradesCsv,
   computeDrawdownSeries,
+  computeHoldYearlyReturns,
   describeBacktestProblem,
   formatAssumptionsSummary,
   formatBacktestMoney,
   formatBacktestNumber,
   formatBacktestPct,
+  formatExclusionReason,
+  formatExitReason,
+  resolveScriptParams,
 } from '../src/utils/backtest/results.ts'
 import {
   parsePersistedBacktestState,
@@ -119,18 +124,27 @@ describe('backtest data loading plan', () => {
     expect(plan.extras).toEqual([])
   })
 
-  it('extends range by lookbackDays and includes script series + benchmark on backtest view', () => {
+  it('extends range by lookbackDays and includes script series + benchmark + risk-free on backtest view', () => {
     const range = { start: '2024-07-01', end: '2025-07-01' }
     const plan = getBacktestLoadPlan(
       'backtest',
       ['SPY', 'GLD'],
       range,
       { series: ['FRED:T10Y2Y', 'SPY'], lookbackDays: 100 },
-      'TLT'
+      'TLT',
+      'tbill'
     )
     expect(plan.range).toEqual({ start: '2024-03-23', end: '2025-07-01' })
     expect(plan.extras).toEqual(['FRED:T10Y2Y', 'TLT'])
-    expect(plan.neededTickers).toEqual(['SPY', 'GLD', 'FRED:T10Y2Y', 'TLT'])
+    expect(plan.neededTickers).toEqual(['SPY', 'GLD', 'FRED:T10Y2Y', 'TLT', 'FRED:DTB3'])
+
+    const fp1 = buildLoadedDataFingerprint(['SPY'], {
+      SPY: { state: 'ok', detail: null, jobId: null, startedAt: 100 },
+    })
+    const fp2 = buildLoadedDataFingerprint(['SPY'], {
+      SPY: { state: 'ok', detail: null, jobId: null, startedAt: 200 },
+    })
+    expect(fp1).not.toBe(fp2)
   })
 
   it('detects tickers still loading', () => {
@@ -201,7 +215,24 @@ describe('backtest verdict & formatting utilities', () => {
         pnl: 250,
         return: 0.05,
         costs: 5,
+        worst: -0.025,
+        best: 0.072,
         exit_reason: 'rule',
+      },
+      {
+        ticker: 'GLD',
+        side: 'long',
+        entry: '2024-11-01',
+        exit: null,
+        entry_price: 200,
+        exit_price: null,
+        days: 60,
+        pnl: 40,
+        return: 0.01,
+        costs: 2,
+        worst: -0.01,
+        best: 0.02,
+        exit_reason: null,
       },
     ],
     assets: [],
@@ -305,14 +336,32 @@ describe('backtest verdict & formatting utilities', () => {
     plots: [],
   }
 
-  it('builds a neutral plain-language verdict including low-trade-count note', () => {
+  it('builds a neutral plain-language verdict comparing yearly before/after and Sharpe divergence', () => {
     const verdict = buildBacktestVerdict(sampleResult)
     expect(verdict).toContain('ahead of holding all assets equally')
     expect(verdict).toContain('smaller than holding')
-    expect(verdict).toContain('held up')
+    expect(verdict).toContain('After 2024-02-01 it returned +11.2% a year, against +7.5% before; holding returned +8.0% a year.')
     expect(verdict).toContain('Only 12 closed trades')
     expect(verdict.toLowerCase()).not.toContain('buy')
     expect(verdict.toLowerCase()).not.toContain('sell')
+
+    // Lower return but higher Sharpe than holding
+    const lowerRetHigherSharpe: BacktestSuccessResponse = {
+      ...sampleResult,
+      metrics: { ...sampleResult.metrics, total_return: 0.12, sharpe: 1.2 },
+    }
+    expect(buildBacktestVerdict(lowerRetHigherSharpe)).toContain(
+      'Even with the lower return, its return per unit of risk (Sharpe 1.20) was higher than holding (0.38).'
+    )
+
+    // Higher return but lower Sharpe than holding
+    const higherRetLowerSharpe: BacktestSuccessResponse = {
+      ...sampleResult,
+      metrics: { ...sampleResult.metrics, total_return: 0.3, sharpe: 0.2 },
+    }
+    expect(buildBacktestVerdict(higherRetLowerSharpe)).toContain(
+      'Despite the higher return, its return per unit of risk (Sharpe 0.20) was lower than holding (0.38).'
+    )
   })
 
   it('never formats null/NaN as NaN or undefined', () => {
@@ -323,18 +372,46 @@ describe('backtest verdict & formatting utilities', () => {
     expect(formatBacktestPct(0.1234, 1, true)).toBe('+12.3%')
   })
 
-  it('computes drawdown series, monthly matrix, CSV, and problem explanations', () => {
-    expect(computeDrawdownSeries([100, 120, 90, 120])).toEqual([0, 0, -0.25, 0])
-    const matrix = buildMonthlyMatrix(sampleResult.calendar.monthly, sampleResult.calendar.yearly)
+  it('computes drawdown including wipe-out, exit/exclusion reasons, hold yearly returns, and param clamping', () => {
+    expect(computeDrawdownSeries([100, 120, 90, 0])).toEqual([0, 0, -0.25, -1])
+
+    expect(formatExitReason(null)).toBe('Still open')
+    expect(formatExitReason('rule')).toBe('Exit rule')
+    expect(formatExitReason('target')).toBe('Target weight')
+    expect(formatExitReason('data_ended')).toBe('No more prices')
+    expect(formatExclusionReason('not_investable')).toContain('usable in rules with series()')
+    expect(formatExclusionReason('non_positive_price')).toContain('zero or negative')
+
+    const holdYearly = computeHoldYearlyReturns(
+      ['2023-06-01', '2023-12-29', '2024-06-01', '2024-12-31'],
+      [100, 110, 115, 121]
+    )
+    expect(holdYearly['2023']).toBeCloseTo(0.1, 6)
+    expect(holdYearly['2024']).toBeCloseTo(0.1, 6)
+
+    const matrix = buildMonthlyMatrix(
+      sampleResult.calendar!.monthly,
+      sampleResult.calendar!.yearly,
+      { '2024': 0.05 }
+    )
     expect(matrix).toHaveLength(1)
     expect(matrix[0].year).toBe('2024')
     expect(matrix[0].months[0]?.return).toBe(0.02)
     expect(matrix[0].months[1]?.partial).toBe(true)
     expect(matrix[0].yearly?.return).toBe(0.0098)
+    expect(matrix[0].holdYearly).toBe(0.05)
 
     const csv = buildTradesCsv(sampleResult.trades)
-    expect(csv).toContain('Ticker,Side,Entry Date')
-    expect(csv).toContain('SPY,long,2022-01-04')
+    expect(csv).toContain('Worst Move,Best Move')
+    expect(csv).toContain('Exit rule')
+    expect(csv).toContain('Still open')
+
+    const reconciled = resolveScriptParams(
+      [{ name: 'Days', default: 50, min: 10, max: 200, step: 5, whole: true, value: 50 }],
+      { Days: 500, RemovedParam: 12 }
+    )
+    expect(reconciled.adjusted).toBe(true)
+    expect(reconciled.resolved).toEqual({ Days: 200 })
 
     const prob = describeBacktestProblem({
       reason: 'warm_up',

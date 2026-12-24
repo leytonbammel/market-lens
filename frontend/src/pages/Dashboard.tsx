@@ -79,24 +79,21 @@ export default function Dashboard() {
         selectedTickers,
         dateRange,
         backtestNeeds,
-        backtestBenchmark
+        backtestBenchmark,
+        riskFree
       ),
-    [activeView, selectedTickers, dateRange, backtestNeeds, backtestBenchmark]
+    [activeView, selectedTickers, dateRange, backtestNeeds, backtestBenchmark, riskFree]
   )
-  const outsideBacktestBenchmark =
-    activeView === 'backtest' && backtestBenchmark && !selectedTickers.includes(backtestBenchmark)
-      ? backtestBenchmark
-      : null
-  // Benchmarks count too: a yen basket against SPY mixes currencies.
+  // Benchmarks and backtest script series count too: a yen basket against SPY mixes currencies.
   const compared = useMemo(
     () => [
       ...new Set(
-        [...selectedTickers, outsideStress, outsidePortfolio, outsideBacktestBenchmark].filter(
+        [...selectedTickers, outsideStress, outsidePortfolio, ...backtestLoad.extras].filter(
           (t): t is string => Boolean(t)
         )
       ),
     ],
-    [selectedTickers, outsideStress, outsidePortfolio, outsideBacktestBenchmark]
+    [selectedTickers, outsideStress, outsidePortfolio, backtestLoad.extras]
   )
   const {
     data: currencies,

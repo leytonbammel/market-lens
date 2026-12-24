@@ -1,16 +1,17 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo } from 'react'
 import '../../backtest.css'
-import {
-  useBacktestRun,
-  useScriptCheck,
-  type BacktestRequest,
-} from '../../api/backtestApi.ts'
+import { useScriptCheck, type BacktestRequest } from '../../api/backtestApi.ts'
+import { useBacktestRunStore } from '../../store/useBacktestRunStore.ts'
 import { useBacktestStore } from '../../store/useBacktestStore.ts'
 import { useMarketStore, useResolvedDateRange } from '../../store/useMarketStore.ts'
-import { getLoadingTickers } from '../../utils/backtest/loading.ts'
+import {
+  buildLoadedDataFingerprint,
+  getLoadingTickers,
+} from '../../utils/backtest/loading.ts'
 import {
   buildRequestFingerprint,
   describeBacktestProblem,
+  resolveScriptParams,
 } from '../../utils/backtest/results.ts'
 import {
   getTemplateById,
@@ -38,6 +39,7 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
   const strategy = useBacktestStore((s) => s.strategy)
   const settings = useBacktestStore((s) => s.settings)
   const benchmark = useBacktestStore((s) => s.benchmark)
+  const needs = useBacktestStore((s) => s.needs)
   const setScript = useBacktestStore((s) => s.setScript)
   const setStrategyName = useBacktestStore((s) => s.setStrategyName)
   const setParam = useBacktestStore((s) => s.setParam)
@@ -48,33 +50,43 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
   const setBenchmark = useBacktestStore((s) => s.setBenchmark)
   const setNeeds = useBacktestStore((s) => s.setNeeds)
 
-  const checkQuery = useScriptCheck(strategy.script, strategy.params)
+  const runData = useBacktestRunStore((s) => s.data)
+  const runError = useBacktestRunStore((s) => s.error)
+  const isRunning = useBacktestRunStore((s) => s.isRunning)
+  const queued = useBacktestRunStore((s) => s.queued)
+  const lastFingerprint = useBacktestRunStore((s) => s.lastFingerprint)
+  const lastDataFingerprint = useBacktestRunStore((s) => s.lastDataFingerprint)
+  const snapshot = useBacktestRunStore((s) => s.snapshot)
+  const runBacktest = useBacktestRunStore((s) => s.run)
+  const cancelRun = useBacktestRunStore((s) => s.cancel)
+  const setQueued = useBacktestRunStore((s) => s.setQueued)
+
+  const checkQuery = useScriptCheck(strategy.script)
   const checkResult = checkQuery.data
-  const { run, cancel, data: runData, error: runError, isRunning } = useBacktestRun()
-  const [lastFingerprint, setLastFingerprint] = useState<string | null>(null)
+  const isCurrentScriptChecked = checkQuery.isCurrentScriptChecked
 
   useEffect(() => {
-    if (checkResult && checkResult.ok) {
+    if (isCurrentScriptChecked && checkResult && checkResult.ok) {
       setNeeds({
         series: checkResult.series,
         lookbackDays: checkResult.lookback_days,
       })
     }
-  }, [checkResult, setNeeds])
+  }, [isCurrentScriptChecked, checkResult, setNeeds])
 
   const loadingTickers = useMemo(
     () => getLoadingTickers(neededTickers, statuses),
     [neededTickers, statuses]
   )
 
-  const resolvedParams = useMemo(() => {
-    if (!checkResult?.ok) return strategy.params
-    const validNames = new Set(checkResult.params.map((p) => p.name))
-    const next: Record<string, number> = {}
-    for (const [key, val] of Object.entries(strategy.params)) {
-      if (validNames.has(key) && Number.isFinite(val)) next[key] = val
-    }
-    return next
+  const currentDataFingerprint = useMemo(
+    () => buildLoadedDataFingerprint(neededTickers, statuses),
+    [neededTickers, statuses]
+  )
+
+  const { resolved: resolvedParams, adjusted: hadAdjustedParams } = useMemo(() => {
+    if (!checkResult?.ok) return { resolved: {}, adjusted: false }
+    return resolveScriptParams(checkResult.params, strategy.params)
   }, [checkResult, strategy.params])
 
   const currentRequest: BacktestRequest = useMemo(
@@ -107,48 +119,83 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
     [currentRequest]
   )
 
-  const hasScriptError = Boolean(checkResult && !checkResult.ok)
+  const needsSynced = useMemo(() => {
+    if (!isCurrentScriptChecked || !checkResult?.ok) return false
+    if (needs.lookbackDays !== checkResult.lookback_days) return false
+    if (needs.series.length !== checkResult.series.length) return false
+    return checkResult.series.every(
+      (ticker, idx) => needs.series[idx] === ticker && neededTickers.includes(ticker)
+    )
+  }, [isCurrentScriptChecked, checkResult, needs, neededTickers])
+
+  const hasScriptError = Boolean(isCurrentScriptChecked && checkResult && !checkResult.ok)
   const isScriptEmpty = strategy.script.trim().length === 0
 
-  const disabledReason = useMemo(() => {
+  const hardDisabledReason = useMemo(() => {
     if (selectedTickers.length === 0) return 'Select at least one asset above to run a backtest.'
-    if (loadingTickers.length > 0) {
-      return `Waiting for price history: ${loadingTickers.join(', ')}.`
-    }
     if (isScriptEmpty) return 'Write a strategy script or pick a template.'
     if (hasScriptError) return 'Fix the script error before running.'
     return null
-  }, [selectedTickers.length, loadingTickers, isScriptEmpty, hasScriptError])
+  }, [selectedTickers.length, isScriptEmpty, hasScriptError])
 
-  const handleRun = useCallback(
-    async (overrideRequest?: BacktestRequest) => {
-      const req = overrideRequest ?? currentRequest
-      const fp = buildRequestFingerprint(req)
-      const res = await run(req)
-      if (res) {
-        setLastFingerprint(fp)
-      }
-    },
-    [currentRequest, run]
-  )
+  const waitingReason = useMemo(() => {
+    if (hardDisabledReason) return hardDisabledReason
+    if (loadingTickers.length > 0) {
+      return `Waiting for price history: ${loadingTickers.join(', ')}.`
+    }
+    return null
+  }, [hardDisabledReason, loadingTickers])
+
+  const executeNow = useCallback(() => {
+    void runBacktest(
+      currentRequest,
+      {
+        strategyName: strategy.name,
+        baseCurrency,
+        settings,
+      },
+      currentDataFingerprint
+    )
+  }, [runBacktest, currentRequest, strategy.name, baseCurrency, settings, currentDataFingerprint])
+
+  // Fulfill a queued run once the current script check passes and all required prices have loaded.
+  useEffect(() => {
+    if (!queued) return
+    if (selectedTickers.length === 0 || isScriptEmpty) {
+      setQueued(false)
+      return
+    }
+    if (hasScriptError) {
+      setQueued(false)
+      return
+    }
+    if (needsSynced && loadingTickers.length === 0) {
+      executeNow()
+    }
+  }, [
+    queued,
+    selectedTickers.length,
+    isScriptEmpty,
+    hasScriptError,
+    needsSynced,
+    loadingTickers.length,
+    executeNow,
+    setQueued,
+  ])
+
+  const handleRequestRun = useCallback(() => {
+    if (hardDisabledReason !== null) return
+    if (needsSynced && loadingTickers.length === 0) {
+      executeNow()
+    } else {
+      setQueued(true)
+    }
+  }, [hardDisabledReason, needsSynced, loadingTickers.length, executeNow, setQueued])
 
   const handleQuickTemplateRun = (template: BacktestTemplate) => {
+    if (selectedTickers.length === 0) return
     applyTemplate(template)
-    const nextSettings = template.settings ? { ...settings, ...template.settings } : settings
-    const req: BacktestRequest = {
-      script: template.script,
-      params: {},
-      tickers: selectedTickers,
-      start: dateRange.start,
-      end: dateRange.end,
-      settings: nextSettings,
-      benchmark,
-      base: baseCurrency,
-      rf: riskFree,
-    }
-    if (loadingTickers.length === 0 && selectedTickers.length > 0) {
-      void handleRun(req)
-    }
+    setQueued(true)
   }
 
   const suggestedTemplates = useMemo(
@@ -159,12 +206,24 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
     []
   )
 
-  const isStale = Boolean(
-    runData && runData.reason === null && lastFingerprint && lastFingerprint !== currentFingerprint
+  const inputsChanged = Boolean(lastFingerprint && lastFingerprint !== currentFingerprint)
+  const dataChanged = Boolean(
+    lastDataFingerprint && lastDataFingerprint !== currentDataFingerprint
   )
+  const isStale = Boolean(runData && runData.reason === null && (inputsChanged || dataChanged))
 
+  const showProblem = Boolean(
+    runData && runData.reason !== null && !inputsChanged && !dataChanged
+  )
   const problemInfo =
-    runData && runData.reason !== null ? describeBacktestProblem(runData) : null
+    showProblem && runData && runData.reason !== null ? describeBacktestProblem(runData) : null
+
+  const busy = isRunning || queued
+  const busyLabel = isRunning
+    ? 'Running…'
+    : !isCurrentScriptChecked || !needsSynced
+      ? 'Checking script…'
+      : 'Loading prices…'
 
   return (
     <div className="workspace-stack bt-view">
@@ -186,22 +245,22 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
         }
         actions={
           <div className="bt-run-actions">
-            {isRunning ? (
-              <button type="button" className="btn btn-sm" onClick={cancel}>
+            {busy ? (
+              <button type="button" className="btn btn-sm" onClick={cancelRun}>
                 Cancel
               </button>
             ) : null}
             <button
               type="button"
               className="btn btn-primary"
-              disabled={isRunning || disabledReason !== null}
-              title={disabledReason ?? 'Run backtest (Ctrl/Cmd+Enter)'}
-              onClick={() => void handleRun()}
+              disabled={busy || hardDisabledReason !== null}
+              title={hardDisabledReason ?? 'Run backtest (Ctrl/Cmd+Enter)'}
+              onClick={handleRequestRun}
             >
-              {isRunning ? (
+              {busy ? (
                 <>
                   <span className="spinner" aria-hidden="true" />
-                  <span>Running…</span>
+                  <span>{busyLabel}</span>
                 </>
               ) : (
                 'Run backtest'
@@ -211,8 +270,8 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
         }
       >
         <div className="bt-status-live sr-only" aria-live="polite">
-          {isRunning
-            ? 'Running backtest…'
+          {busy
+            ? busyLabel
             : runError
               ? `Backtest failed: ${runError.message}`
               : runData?.reason === null
@@ -220,9 +279,9 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
                 : ''}
         </div>
 
-        {disabledReason ? (
+        {waitingReason ? (
           <p className="bt-disabled-reason" role="status">
-            {disabledReason}
+            {waitingReason}
           </p>
         ) : null}
 
@@ -236,8 +295,8 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
           onChangeScript={setScript}
           onApplyTemplate={applyTemplate}
           onRunShortcut={() => {
-            if (!isRunning && disabledReason === null) {
-              void handleRun()
+            if (!busy && hardDisabledReason === null) {
+              handleRequestRun()
             }
           }}
         />
@@ -245,7 +304,8 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
         {checkResult?.ok ? (
           <ParameterControls
             params={checkResult.params}
-            values={strategy.params}
+            values={resolvedParams}
+            hasAdjustedSaved={hadAdjustedParams}
             onChange={setParam}
             onReset={resetParams}
           />
@@ -266,7 +326,7 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
           title="Backtest Error"
           status="error"
           errorMessage={runError.message}
-          onRetry={() => void handleRun()}
+          onRetry={handleRequestRun}
         />
       ) : null}
 
@@ -282,8 +342,8 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
       {runData && runData.reason === null ? (
         <BacktestResults
           result={runData}
-          strategyName={strategy.name}
-          baseCurrency={baseCurrency}
+          strategyName={snapshot?.strategyName ?? strategy.name}
+          baseCurrency={snapshot ? snapshot.baseCurrency : baseCurrency}
           isStale={isStale}
           isRunning={isRunning}
         />
@@ -298,7 +358,7 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
                 key={tpl.id}
                 type="button"
                 className="bt-starter-card"
-                disabled={isRunning || loadingTickers.length > 0 || selectedTickers.length === 0}
+                disabled={busy || selectedTickers.length === 0}
                 onClick={() => handleQuickTemplateRun(tpl)}
               >
                 <span className="bt-starter-group">{tpl.group}</span>

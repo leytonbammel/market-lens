@@ -3,6 +3,7 @@ import type {
   BacktestRequest,
   BacktestSettings,
   CalendarReturnItem,
+  CheckParam,
   ExcludedAsset,
   TradeRow,
 } from '../../api/backtestApi.ts'
@@ -45,8 +46,32 @@ export function formatBacktestMoney(
   return `${sign}$${formatted}`
 }
 
+export function formatExitReason(reason: string | null | undefined): string {
+  if (!reason) return 'Still open'
+  switch (reason) {
+    case 'rule':
+      return 'Exit rule'
+    case 'target':
+      return 'Target weight'
+    case 'stop_loss':
+      return 'Stop loss'
+    case 'trailing_stop':
+      return 'Trailing stop'
+    case 'take_profit':
+      return 'Take profit'
+    case 'max_hold':
+      return 'Max hold'
+    case 'data_ended':
+      return 'No more prices'
+    default:
+      return reason.replace(/_/g, ' ')
+  }
+}
+
 export function formatExclusionReason(reason: string): string {
   switch (reason) {
+    case 'not_investable':
+      return 'a rate or economic level: usable in rules with series(), but it cannot be held'
     case 'rate':
       return 'rate or macro series (cannot be held as a position)'
     case 'gauge':
@@ -60,6 +85,7 @@ export function formatExclusionReason(reason: string): string {
     case 'too_short':
       return 'not enough history for the strategy warm-up'
     case 'non_positive':
+    case 'non_positive_price':
       return 'contains zero or negative prices'
     default:
       return reason.replace(/_/g, ' ')
@@ -134,6 +160,52 @@ export function formatAssumptionsSummary(
   return parts.join(' · ')
 }
 
+/**
+ * Reconcile saved params against the script's declared params:
+ * drop names no longer declared, and clamp out-of-range values into [min, max].
+ */
+export function resolveScriptParams(
+  declared: readonly CheckParam[],
+  saved: Readonly<Record<string, number>>
+): { resolved: Record<string, number>; adjusted: boolean } {
+  const resolved: Record<string, number> = {}
+  const declaredMap = new Map<string, CheckParam>()
+  for (const p of declared) declaredMap.set(p.name, p)
+
+  let adjusted = false
+  for (const [key, val] of Object.entries(saved)) {
+    const spec = declaredMap.get(key)
+    if (!spec) {
+      adjusted = true
+      continue
+    }
+    if (!Number.isFinite(val)) {
+      resolved[key] = spec.default
+      adjusted = true
+      continue
+    }
+    let next = val
+    if (spec.min !== null && Number.isFinite(spec.min) && next < spec.min) {
+      next = spec.min
+      adjusted = true
+    }
+    if (spec.max !== null && Number.isFinite(spec.max) && next > spec.max) {
+      next = spec.max
+      adjusted = true
+    }
+    if (spec.whole) {
+      const rounded = Math.round(next)
+      if (rounded !== next) {
+        next = rounded
+        adjusted = true
+      }
+    }
+    resolved[key] = next
+  }
+
+  return { resolved, adjusted }
+}
+
 /** Build a stable fingerprint of inputs so we can mark results stale when inputs change. */
 export function buildRequestFingerprint(request: BacktestRequest): string {
   const sortedParams = Object.entries(request.params)
@@ -152,20 +224,64 @@ export function buildRequestFingerprint(request: BacktestRequest): string {
   })
 }
 
-/** Compute drawdown series (fraction <= 0) from an equity curve. */
+/** Compute drawdown series (fraction <= 0) from an equity curve; wipe-out (<=0) is -1 (-100%). */
 export function computeDrawdownSeries(values: readonly (number | null)[]): (number | null)[] {
   let peak = -Infinity
   return values.map((v) => {
-    if (v === null || !Number.isFinite(v) || v <= 0) return null
+    if (v === null || !Number.isFinite(v)) return null
+    if (v <= 0) return peak > 0 ? -1 : null
     if (v > peak) peak = v
     return peak > 0 ? v / peak - 1 : 0
   })
+}
+
+/** Compute per-calendar-year returns from an equity line (e.g. the equal-weight hold line). */
+export function computeHoldYearlyReturns(
+  dates: readonly string[],
+  values: readonly (number | null)[]
+): Record<string, number | null> {
+  const result: Record<string, number | null> = {}
+  if (dates.length === 0 || dates.length !== values.length) return result
+
+  // Group valid (date, value) points by year; each year compounds from prior year's last value
+  // (or its own first value for the opening year).
+  const yearsOrder: string[] = []
+  const firstByYear = new Map<string, number>()
+  const lastByYear = new Map<string, number>()
+
+  for (let i = 0; i < dates.length; i += 1) {
+    const val = values[i]
+    if (val === null || !Number.isFinite(val)) continue
+    const year = dates[i].slice(0, 4)
+    if (!firstByYear.has(year)) {
+      firstByYear.set(year, val)
+      yearsOrder.push(year)
+    }
+    lastByYear.set(year, val)
+  }
+
+  let prevYearEnd: number | null = null
+  for (const year of yearsOrder) {
+    const base = prevYearEnd ?? firstByYear.get(year) ?? null
+    const end = lastByYear.get(year) ?? null
+    if (base !== null && end !== null && base > 0) {
+      result[year] = end / base - 1
+    } else {
+      result[year] = null
+    }
+    if (end !== null && end > 0) {
+      prevYearEnd = end
+    }
+  }
+
+  return result
 }
 
 export interface MonthlyMatrixRow {
   year: string
   months: Array<CalendarReturnItem | null>
   yearly: CalendarReturnItem | null
+  holdYearly: number | null
 }
 
 export const MONTH_LABELS = [
@@ -185,13 +301,19 @@ export const MONTH_LABELS = [
 
 export function buildMonthlyMatrix(
   monthly: readonly CalendarReturnItem[],
-  yearly: readonly CalendarReturnItem[]
+  yearly: readonly CalendarReturnItem[],
+  holdYearlyByYear: Readonly<Record<string, number | null>> = {}
 ): MonthlyMatrixRow[] {
   const byYear = new Map<string, MonthlyMatrixRow>()
   const ensure = (year: string): MonthlyMatrixRow => {
     let row = byYear.get(year)
     if (!row) {
-      row = { year, months: Array<CalendarReturnItem | null>(12).fill(null), yearly: null }
+      row = {
+        year,
+        months: Array<CalendarReturnItem | null>(12).fill(null),
+        yearly: null,
+        holdYearly: holdYearlyByYear[year] ?? null,
+      }
       byYear.set(year, row)
     }
     return row
@@ -222,6 +344,8 @@ export function buildTradesCsv(trades: readonly TradeRow[]): string {
     'Exit Price',
     'Days',
     'Return',
+    'Worst Move',
+    'Best Move',
     'PnL',
     'Costs',
     'Exit Reason',
@@ -230,14 +354,16 @@ export function buildTradesCsv(trades: readonly TradeRow[]): string {
     t.ticker,
     t.side,
     t.entry,
-    t.exit ?? 'Open',
+    t.exit ?? 'Still open',
     t.entry_price,
     t.exit_price,
     t.days,
     t.return,
+    t.worst,
+    t.best,
     t.pnl,
     t.costs,
-    t.exit_reason,
+    formatExitReason(t.exit_reason),
   ])
   return serializeCsvRows([header, ...rows])
 }

@@ -134,7 +134,7 @@ export default function StrategyEditor({
     }
 
     if (event.key === 'Tab') {
-      if (escapeNextTabRef.current) {
+      if (event.shiftKey || escapeNextTabRef.current) {
         escapeNextTabRef.current = false
         return
       }
@@ -315,25 +315,25 @@ export default function StrategyEditor({
             {filteredRef.length === 0 ? (
               <p className="bt-ref-empty">No matching functions.</p>
             ) : (
-              <div className="bt-ref-list" role="list">
+              <ul className="bt-ref-list">
                 {filteredRef.map((item) => (
-                  <button
-                    key={item.name}
-                    type="button"
-                    role="listitem"
-                    className="bt-ref-item"
-                    onClick={() => handleInsertRef(item)}
-                    title={`Insert ${item.insertText}`}
-                  >
-                    <div className="bt-ref-item-head">
-                      <code className="mono bt-ref-sig">{item.signature}</code>
-                      <span className="bt-ref-group">{item.group}</span>
-                    </div>
-                    <div className="bt-ref-summary">{item.summary}</div>
-                    <div className="bt-ref-example mono">e.g. {item.example}</div>
-                  </button>
+                  <li key={item.name} className="bt-ref-li">
+                    <button
+                      type="button"
+                      className="bt-ref-item"
+                      onClick={() => handleInsertRef(item)}
+                      title={`Insert ${item.insertText}`}
+                    >
+                      <div className="bt-ref-item-head">
+                        <code className="mono bt-ref-sig">{item.signature}</code>
+                        <span className="bt-ref-group">{item.group}</span>
+                      </div>
+                      <div className="bt-ref-summary">{item.summary}</div>
+                      <div className="bt-ref-example mono">e.g. {item.example}</div>
+                    </button>
+                  </li>
                 ))}
-              </div>
+              </ul>
             )}
           </div>
         ) : null}
