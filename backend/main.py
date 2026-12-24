@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from db.timescale import init_db
-from routers import assets, correlations, pairs, macro, portfolio, uploads
+from routers import assets, backtest, correlations, pairs, macro, portfolio, uploads
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -91,6 +91,7 @@ app.include_router(correlations.router, prefix="/correlations", tags=["correlati
 app.include_router(pairs.router, prefix="/pairs", tags=["pairs"])
 app.include_router(portfolio.router, prefix="/portfolio", tags=["portfolio"])
 app.include_router(macro.router, prefix="/macro", tags=["macro"])
+app.include_router(backtest.router, prefix="/backtest", tags=["backtest"])
 
 
 @app.get("/health")

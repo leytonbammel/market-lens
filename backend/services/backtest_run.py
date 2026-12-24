@@ -1,0 +1,75 @@
+"""Loads the prices of a backtest and runs it off the event loop."""
+import asyncio
+from datetime import date, timedelta
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from services import backtest, backtest_checks, correlation, stats
+from services.backtest_lang import Program, ScriptError, check
+
+# Simulations keep a processor busy, and the other pages need one too.
+_slots = asyncio.Semaphore(2)
+
+
+def problem(error: ScriptError) -> dict[str, Any]:
+    return {"reason": "script", "error": error.as_dict()}
+
+
+def loaded_from(start: date, program: Program) -> date:
+    """The first day needed for the indicators to be ready on `start`."""
+    return max(start, date(1900, 1, 1)) - timedelta(days=program.lookback_days)
+
+
+async def execute(
+    mode: str,
+    tickers: list[str],
+    script: str,
+    params: dict[str, float],
+    settings: backtest.Settings,
+    start: date,
+    end: date,
+    benchmark: str | None,
+    grid: dict[str, list[float]],
+    base: str | None,
+    rf: str | None,
+) -> tuple[dict[str, Any], bool]:
+    """The result, and whether every ticker had data (so it is safe to cache)."""
+    program = await asyncio.to_thread(check, script, params)
+    wanted = list(dict.fromkeys([*tickers, *program.series, *([benchmark] if benchmark else [])]))
+    begin = loaded_from(start, program)
+    prices, kinds = await correlation._shared_prices(wanted, begin, end, base)
+    bills = await correlation._bills(begin, end, rf)
+    absent = [t for t in wanted if t not in prices.columns]
+    complete = not absent and (bills is None or len(bills) > 0)
+    unread = [t for t in program.series if t in absent]
+    if unread:
+        return {"reason": "no_series", "missing": unread}, False
+    known_until = min(end, date.today())
+
+    def work() -> dict[str, Any]:
+        if mode == "stress":
+            return backtest_checks.stress(
+                prices, kinds, tickers, program.series, script, params, settings,
+                start, known_until, bills,
+            )
+        market = backtest.build_market(prices, tickers, program.series, kinds)
+        if mode == "sweep":
+            return backtest_checks.sweep(
+                market, script, params, grid, settings, start, known_until, bills
+            )
+        prepared, reason = backtest.prepare(market, script, params, start, known_until)
+        if prepared is None:
+            return {"reason": reason, "excluded": market.excluded,
+                    "lookback_days": program.lookback_days}
+        against = None
+        if benchmark:
+            empty = pd.Series(np.empty(0), pd.DatetimeIndex([]))
+            against = (benchmark, prices[benchmark] if benchmark in prices.columns else empty)
+            if not stats.is_investable(benchmark, kinds):
+                against = (benchmark, empty)
+        return backtest.report(prepared, settings, bills, against, (start, known_until))
+
+    async with _slots:
+        return await asyncio.to_thread(work), complete

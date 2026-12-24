@@ -1,0 +1,343 @@
+import json
+from dataclasses import replace
+from datetime import date
+
+import numpy as np
+import pandas as pd
+import pytest
+from fastapi.testclient import TestClient
+
+import routers.correlations as correlations_router
+from conftest import walk
+from main import app
+from services import backtest, backtest_checks, stats
+from services.backtest import Settings
+
+DAYS = pd.bdate_range("2020-01-01", periods=600)
+FREE = Settings(fee=0, slippage=0, holdout=0.3)
+
+
+def simulated(columns, script, settings=FREE, start=None, end=None, others=None, bills=None):
+    frame = pd.DataFrame({**columns, **(others or {})})
+    market = backtest.build_market(frame, list(columns), list(others or {}), {})
+    start, end = start or frame.index[0].date(), end or frame.index[-1].date()
+    prepared, reason = backtest.prepare(market, script, {}, start, end)
+    assert reason is None
+    return backtest.simulate(
+        market, prepared.program, settings, prepared.first, prepared.last, bills
+    )
+
+
+def few(values, start="2020-01-06"):
+    return pd.Series(values, pd.bdate_range(start, periods=len(values)), dtype=float)
+
+
+def test_a_position_earns_only_after_its_fill():
+    prices = few([100, 110, 121, 133.1])
+    result = simulated({"A": prices}, "target(1)")
+    # Decided at 100, filled at 110: the first 10% is missed.
+    np.testing.assert_allclose(result.equity, [10000, 10000, 11000, 12100])
+    same = simulated({"A": prices}, "target(1)", replace(FREE, fill="same"))
+    np.testing.assert_allclose(same.equity, [10000, 11000, 12100, 13310])
+
+
+def test_rules_enter_and_leave_at_the_next_close():
+    prices = few([10, 12, 12, 9, 6, 6])
+    result = simulated({"A": prices}, "enter(close > 11)\nexit(close < 10)")
+    # Entered at the second 12, left at the first 6.
+    np.testing.assert_allclose(result.equity, [10000, 10000, 10000, 7500, 5000, 5000])
+    (trade,) = result.trades
+    assert (trade["entry"], trade["exit"]) == ("2020-01-08", "2020-01-10")
+    assert (trade["return"], trade["pnl"], trade["exit_reason"]) == (-0.5, -5000, "rule")
+
+
+def test_costs_are_charged_on_what_is_traded():
+    flat = few([100] * 6)
+    costly = replace(FREE, fee=0.01, slippage=0.01, fixed_fee=5)
+    result = simulated({"A": flat}, "enter(close > 1)\nmax_hold(2)", costly)
+    # equity = E - 2% of the position - 5, all of it invested
+    invested = (10000 - 5) / 1.02
+    left = invested - invested * 0.02 - 5
+    np.testing.assert_allclose(result.equity, [10000, invested, invested, invested, left, left])
+    assert result.costs.sum() == pytest.approx(10000 - left)
+    assert result.trades[0]["pnl"] == pytest.approx(left - 10000, abs=0.01)
+    assert result.weights.max() <= 1 + 1e-12
+
+
+def test_a_steady_mix_matches_the_portfolio():
+    columns = {"A": walk(DAYS, 1), "B": walk(DAYS, 2)}
+    result = simulated(columns, "target(0.5)\nrebalance('daily')")
+    out = stats.portfolio(pd.DataFrame(columns).iloc[1:], ["A", "B"], [0.5, 0.5])
+    np.testing.assert_allclose(result.equity[1:] / 100, out["index"], rtol=1e-4)
+
+
+def test_weights_drift_between_rebalances():
+    up, flat = few([100, 100, 200, 200]), few([50, 50, 50, 50])
+    result = simulated({"A": up, "B": flat}, "target(0.5)")
+    np.testing.assert_allclose(result.equity, [10000, 10000, 15000, 15000])
+    np.testing.assert_allclose(result.weights[-1], [2 / 3, 1 / 3])
+
+
+def test_monthly_targets_are_decided_on_the_first_day_of_a_month():
+    result = simulated({"A": walk(DAYS, 1), "B": walk(DAYS, 2)}, "target(0.5)")
+    months = result.index.to_period("M")
+    decided = np.concatenate([[True], months[1:] != months[:-1]])
+    assert (np.flatnonzero(result.traded) == np.flatnonzero(decided[:-1]) + 1).all()
+
+
+SCRIPTS = [
+    "enter(close > sma(close, 20))",
+    "enter(crosses_above(sma(close, 5), sma(close, 20)))\nexit(rsi(close, 5) > 70)\nallocate('held')",
+    "target(top(roc(close, 20), 1))\nrebalance('weekly')",
+    "target(normalize(1 / volatility(close, 20)))\nstop_loss(0.05)",
+    "enter(close > sma(close, 20))\nenter_short(close < sma(close, 20))\ntrailing_stop(0.04)",
+    "enter(rsi(close, 5) < 60)\nmax_positions(1, roc(close, 10))\ntake_profit(0.03)\nmax_hold(9)",
+    "enter(close > lowest(close, 9))\nallocate('inverse_volatility', 20)\nrebalance('monthly')",
+    "target(sign(roc(close, 20)))\nrebalance('signal')",
+    "enter(series('X') > sma(series('X'), 10))",
+]
+HARSH = Settings(allow_short=True, max_leverage=1.5)
+
+
+def three():
+    return {"A": walk(DAYS, 1, 0.02), "B": walk(DAYS, 2), "C": walk(DAYS[200:450], 3)}
+
+
+@pytest.mark.parametrize("script", SCRIPTS)
+def test_later_prices_do_not_change_earlier_results(script):
+    cut = 400
+    columns, other = three(), {"X": walk(DAYS, 4)}
+    full = simulated(columns, script, HARSH, others=other)
+    # Long before the cut nothing may know that C is about to end.
+    changed = {t: s.where(s.index < DAYS[cut], s * 0.4 + 7) for t, s in columns.items()}
+    other = {"X": other["X"].where(DAYS < DAYS[cut], 1.0)}
+    again = simulated(changed, script, HARSH, others=other)
+    rows = full.index < DAYS[cut]
+    np.testing.assert_allclose(again.equity[: rows.sum()], full.equity[rows], rtol=1e-9)
+    np.testing.assert_allclose(again.weights[: rows.sum()], full.weights[rows], atol=1e-9)
+
+
+@pytest.mark.parametrize("script", SCRIPTS)
+def test_the_books_balance(script):
+    result = simulated(three(), script, HARSH, others={"X": walk(DAYS, 4)})
+    earned = sum(t["pnl"] for t in result.trades)
+    assert result.asset_pnl.sum() == pytest.approx(earned, abs=1)
+    borrowed = result.equity[-1] - HARSH.capital - result.asset_pnl.sum()
+    assert borrowed <= 0.01  # only interest is missing from the trades
+    assert np.abs(result.weights).sum(axis=1).max() < 2.2
+
+
+def test_long_only_never_borrows():
+    for script in SCRIPTS:
+        result = simulated(three(), script, Settings(), others={"X": walk(DAYS, 4)})
+        assert (result.weights >= -1e-12).all()
+        assert (result.weights.sum(axis=1) <= 1 + 1e-9).all()
+        assert result.equity[-1] - 10000 == pytest.approx(result.asset_pnl.sum(), abs=0.01)
+
+
+def test_a_late_asset_joins_and_an_ended_one_leaves():
+    result = simulated(three(), "enter(close > 0)\nallocate('held')")
+    held = result.weights[:, 2] > 0
+    first, last = np.flatnonzero(held)[[0, -1]]
+    assert result.index[first] == DAYS[201]
+    assert DAYS[449] <= result.index[last] <= DAYS[449 + 9]
+    (trade,) = [t for t in result.trades if t["ticker"] == "C"]
+    assert trade["exit_reason"] == "data_ended"
+    assert result.weights[-1, :2].sum() == pytest.approx(1)
+
+
+def test_an_asset_is_only_traded_on_its_own_days():
+    every = pd.date_range("2020-01-01", periods=200)
+    stock = walk(pd.bdate_range("2020-01-01", "2020-07-18"), 1)
+    result = simulated({"S": stock, "BTC": walk(every, 2)}, "target(0.5)\nrebalance('daily')")
+    units = result.weights[:, 0] * result.equity / stock.reindex(result.index).ffill()
+    weekend = result.index.dayofweek >= 5
+    assert np.abs(np.diff(units)[weekend[1:]]).max() < 1e-9
+    assert (result.weights.sum(axis=1) <= 1 + 1e-9).all()
+
+
+def test_stops_and_the_wait_for_a_new_signal():
+    prices = few([100, 100, 89, 89, 95, 50, 100, 100, 100])
+    result = simulated({"A": prices}, "enter(close > 60)\nstop_loss(0.1)")
+    # Out at 89. The rule still holds, so nothing reopens until it was false (50).
+    assert [(t["entry_price"], t["exit_price"], t["exit_reason"]) for t in result.trades] == [
+        (100, 89, "stop_loss"), (100, 100, None),
+    ]
+    assert result.trades[1]["entry"] == "2020-01-15"
+
+
+def test_trailing_stop_and_take_profit():
+    prices = few([100, 100, 150, 130, 130, 130])
+    trail = simulated({"A": prices}, "enter(close > 60)\ntrailing_stop(0.1)").trades[0]
+    assert (trail["exit_reason"], trail["exit_price"]) == ("trailing_stop", 130)
+    gain = simulated({"A": prices}, "enter(close > 60)\ntake_profit(0.4)").trades[0]
+    assert (gain["exit_reason"], gain["exit"]) == ("take_profit", "2020-01-09")
+
+
+def test_shorts_gain_when_prices_fall_and_pay_to_borrow():
+    prices = few([100, 100, 50, 50])
+    short = replace(FREE, allow_short=True, borrow_rate=0)
+    result = simulated({"A": prices}, "enter_short(close > 1)", short)
+    np.testing.assert_allclose(result.equity, [10000, 10000, 15000, 15000])
+    assert result.trades[0]["side"] == "short"
+    paid = simulated({"A": prices}, "enter_short(close > 1)", replace(short, borrow_rate=0.365))
+    assert paid.equity[2] == pytest.approx(15000 - 10000 * 0.365 / 365.25)
+    off = simulated({"A": prices}, "enter_short(close > 1)\nenter(close > 1e9)", FREE)
+    assert off.equity[-1] == 10000 and "ignored" in off.warnings[0]
+
+
+def test_a_wipe_out_ends_the_test():
+    prices = few([100, 100, 210, 100, 50])
+    result = simulated({"A": prices}, "enter_short(close > 1)", replace(FREE, allow_short=True))
+    assert result.bust and result.equity[-1] == 0 and len(result.trades) == 1
+
+
+def test_cash_earns_the_bill_rate():
+    bills = pd.Series(5.0, pd.bdate_range("2019-12-01", periods=700))
+    result = simulated({"A": walk(DAYS, 1)}, "enter(close > 1e9)", bills=bills)
+    risk_free = stats.RiskFree(bills)
+    rate = risk_free.over(result.index[0], result.index[-1])["rate"]
+    years = (result.index[-1] - result.index[0]).days / 365.25
+    assert result.equity[-1] == pytest.approx(10000 * (1 + rate) ** years, rel=1e-4)
+
+
+def test_max_positions_prefers_the_highest_rank():
+    result = simulated(
+        {"A": few([10] * 5), "B": few([20] * 5), "C": few([30] * 5)},
+        "enter(close > 1)\nmax_positions(2, close)",
+    )
+    np.testing.assert_allclose(result.weights[-1], [0, 0.5, 0.5])
+
+
+def test_economic_data_is_delayed_until_it_was_published():
+    months = pd.Series(range(12), pd.date_range("2020-01-01", periods=12, freq="MS"), dtype=float)
+    assert backtest.released("FRED:CPIAUCSL", months).index[0] == pd.Timestamp("2020-03-01")
+    assert backtest.released("SPY", months) is months
+    daily = walk(DAYS, 1)
+    assert backtest.released("FRED:DGS10", daily).index[0] == daily.index[0] + pd.Timedelta(days=1)
+
+
+def test_a_monthly_signal_keeps_the_test_daily():
+    months = pd.Series(range(30), pd.date_range("2019-06-01", periods=30, freq="MS"), dtype=float)
+    result = simulated(
+        {"A": walk(DAYS, 1)}, "enter(series('FRED:UNRATE') > sma(series('FRED:UNRATE'), 3))",
+        others={"FRED:UNRATE": months},
+    )
+    assert len(result.index) > 500 and result.weights[-1, 0] == pytest.approx(1)
+
+
+def test_sweep_walk_forward_and_stress():
+    frame = pd.DataFrame(three())
+    market = backtest.build_market(frame, list(frame), [], {})
+    script = "enter(close > sma(close, param('Days', 20, 1, 300)))"
+    args = (Settings(), DAYS[0].date(), DAYS[-1].date(), None)
+    out = backtest_checks.sweep(market, script, {}, {"Days": [5, 10, 20, 40, 400]}, *args)
+    json.dumps(out, allow_nan=False)
+    assert [c["error"] is None for c in out["cells"]] == [True] * 4 + [False]
+    assert out["start"] == DAYS[39].strftime("%Y-%m-%d")  # the longest warm-up, for all
+    assert 0 <= out["overfit_share"] <= 1
+    walk_forward = out["walk_forward"]
+    assert len(walk_forward["folds"]) == 5
+    assert len(walk_forward["values"]) == len(walk_forward["dates"]) == len(walk_forward["hold_values"])
+    checks = backtest_checks.stress(frame, {}, list(frame), [], script, {}, *args)
+    json.dumps(checks, allow_nan=False)
+    assert [g["id"] for g in checks["groups"]] == ["costs", "delay", "period", "assets"]
+    totals = [r["total_return"] for r in checks["groups"][0]["rows"]]
+    assert totals[0] > checks["base"]["total_return"] > totals[1] > totals[2]
+
+
+def test_overfitting_is_near_a_half_for_noise_and_low_for_merit():
+    rng = np.random.default_rng(3)
+    noise = np.mean([
+        backtest_checks.overfit_share(rng.normal(0, 0.01, (20, 800))) for _ in range(20)
+    ])
+    assert 0.35 < noise < 0.65
+    merit = rng.normal(0, 0.01, (20, 800))
+    merit[4] += 0.003
+    assert backtest_checks.overfit_share(merit) < 0.05
+
+
+def test_resampling_is_centred_on_the_result():
+    returns = np.random.default_rng(2).normal(0.0005, 0.01, 1000)
+    out = backtest.resample(returns)
+    assert out["total_return"]["5"] < np.prod(1 + returns) - 1 < out["total_return"]["95"]
+    assert out == backtest.resample(returns)
+
+
+# --- routes ----------------------------------------------------------------
+
+BODY = {"tickers": ["A", "B"], "script": SCRIPTS[0], "start": "2020-06-01", "end": "2022-03-01",
+        "benchmark": "SPY"}
+
+
+@pytest.fixture
+def client(use_prices, monkeypatch):
+    store = {}
+    monkeypatch.setattr(correlations_router, "cache_get", store.get)
+    monkeypatch.setattr(correlations_router, "cache_set", lambda k, v, ttl: store.update({k: v}))
+    days = DAYS.tz_localize("UTC")
+    use_prices({t: walk(days, i) for i, t in enumerate(["A", "B", "SPY", "FRED:DTB3", "FRED:DGS10"])})
+    client = TestClient(app)
+    client.store = store
+    return client
+
+
+def post(client, path="", **changes):
+    response = client.post(f"/backtest{path}", json={**BODY, **changes})
+    assert response.status_code == 200, response.text
+    json.dumps(response.json(), allow_nan=False)
+    return response.json()
+
+
+def test_run_route(client):
+    out = post(client)
+    assert out["reason"] is None and out["start"] == "2020-06-01" and not out["late_start"]
+    size = len(out["dates"])
+    assert size == len(out["equity"]) == len(out["gross"]) == len(out["weights"]["A"])
+    assert [c["id"] for c in out["comparisons"]] == ["hold", "benchmark"]
+    assert all(len(c["values"]) == size for c in out["comparisons"])
+    assert out["split"]["date"] > out["start"] and out["resampled"] and out["calendar"]["monthly"]
+    assert len(client.store) == 1
+    post(client)
+    assert len(client.store) == 1
+    post(client, settings={"fee": 0.01})
+    assert len(client.store) == 2
+
+
+def test_run_route_explains_empty_results(client):
+    assert post(client, tickers=["NOPE"])["reason"] == "no_assets"
+    assert post(client, tickers=["FRED:DGS10"])["excluded"][0]["reason"] == "not_investable"
+    assert post(client, script="enter(close > sma(close, 2000))")["reason"] == "warm_up"
+    assert post(client, script="enter(close > series('GONE'))")["missing"] == ["GONE"]
+    assert post(client, start="2030-01-01", end="2031-01-01")["reason"] == "no_prices"
+    out = post(client, script="enter(clos > 1)")
+    assert out["reason"] == "script" and out["error"]["line"] == 1
+    assert post(client, script="enter(close > series('a/b'))")["reason"] == "script"
+    late = post(client, start="2020-01-01")
+    assert late["late_start"] and late["start"] > "2020-01-20"
+
+
+def test_routes_refuse_bad_input(client):
+    for changes in (
+        {"tickers": []}, {"tickers": ["a/b"]}, {"end": "2019-01-01"}, {"benchmark": "?"},
+        {"settings": {"fee": -1}}, {"settings": {"fill": "open"}}, {"extra": 1},
+        {"script": "x" * 30000}, {"base": "usd"},
+    ):
+        assert client.post("/backtest", json={**BODY, **changes}).status_code == 422, changes
+
+
+def test_check_route(client):
+    ok = client.post("/backtest/check", json={"script": "enter(close > sma(close, param('N', 9)))"})
+    assert ok.json()["ok"] and ok.json()["params"][0]["name"] == "N"
+    bad = client.post("/backtest/check", json={"script": "enter(close >"}).json()
+    assert not bad["ok"] and bad["error"]["line"] == 1
+
+
+def test_sweep_and_stress_routes(client):
+    script = "enter(close > sma(close, param('Days', 20, 5, 90)))"
+    out = post(client, "/sweep", script=script, grid={"Days": [10, 20, 30, 40]})
+    assert len(out["cells"]) == 4 and out["walk_forward"]
+    assert post(client, "/sweep", script=script, grid={"Nope": [1]})["reason"] == "script"
+    many = {"Days": list(range(5, 50)), "X": list(range(9))}
+    assert client.post("/backtest/sweep", json={**BODY, "grid": many}).status_code == 422
+    assert post(client, "/stress", script=script, rf="tbill")["groups"]

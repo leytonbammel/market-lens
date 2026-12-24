@@ -1,0 +1,787 @@
+"""Runs a strategy over past prices, bar by bar. Pure functions; the rules are in
+docs/BACKTESTING.md.
+"""
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from datetime import date
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from services import stats
+from services.backtest_lang import Context, Program, ScriptError, Val, bars_of, run
+
+# Days after the end of a period until its value is surely published.
+RELEASE_DAYS = {None: 1, "W": 7, "M": 30, "Q": 60, "Y": 90}
+RESAMPLES = 1000
+RESAMPLE_BLOCK = 21  # returns kept together, so that calm and turbulent stretches survive
+MIN_RETURNS = 20
+_DUST = 1e-9  # a share of equity too small to be a position
+
+
+@dataclass(frozen=True)
+class Settings:
+    capital: float = 10_000.0
+    fee: float = 0.0005  # shares of the traded value
+    slippage: float = 0.0005
+    fixed_fee: float = 0.0  # per trade, in money
+    fill: str = "next"  # or "same"
+    delay: int = 0  # further bars between a decision and its fill
+    max_leverage: float = 1.0
+    allow_short: bool = False
+    borrow_rate: float = 0.03
+    holdout: float = 0.3
+
+
+@dataclass
+class Market:
+    """Prices of the assets on the calendar, with the other series a script reads."""
+
+    index: pd.DatetimeIndex
+    tickers: list[str]
+    close: Val
+    series: dict[str, Val]
+    excluded: list[dict[str, str]]
+
+
+@dataclass
+class Simulation:
+    index: pd.DatetimeIndex
+    equity: np.ndarray
+    weights: np.ndarray  # after the fills of the day, a share of equity
+    traded: np.ndarray  # value traded that day
+    costs: np.ndarray
+    trades: list[dict[str, Any]]
+    asset_pnl: np.ndarray
+    warnings: list[str]
+    bust: bool
+
+
+# --- data ------------------------------------------------------------------
+
+
+def released(ticker: str, s: pd.Series) -> pd.Series:
+    """The values on the day they could be known. FRED labels a period with its first day."""
+    if not ticker.startswith("FRED:") or s.empty:
+        return s
+    low = stats._low_frequency(s)
+    period = low[1] if low else None
+    if period in (None, "W"):  # weekly series are labelled with the day the week ends
+        days = s.index
+    else:
+        days = s.index.to_period(period).to_timestamp(how="end").normalize()
+    out = pd.Series(s.to_numpy(), index=days + pd.Timedelta(days=RELEASE_DAYS[period]))
+    return out[~out.index.duplicated(keep="last")]
+
+
+def build_market(
+    prices: pd.DataFrame, tickers: list[str], others: list[str], kinds: stats.Kinds | None
+) -> Market:
+    held, excluded = {}, []
+    for ticker in tickers:
+        s, reason = stats._usable(prices, ticker, kinds)
+        if reason:
+            excluded.append({"ticker": ticker, "reason": reason})
+        else:
+            held[ticker] = s
+    known = {
+        t: released(t, stats._clean(prices[t])) for t in others if t in prices.columns
+    }
+    known = {t: s for t, s in known.items() if len(s)}
+    if not held:
+        empty = pd.DatetimeIndex([])
+        return Market(empty, [], bars_of(pd.DataFrame(np.empty((0, 1)), empty)), {}, excluded)
+    last = max(s.index[-1] for s in held.values())
+    index = pd.DatetimeIndex([])
+    for s in [*held.values(), *known.values()]:
+        index = index.union(s.index)
+    index = index[index <= last]
+    close = pd.DataFrame({t: s.reindex(index) for t, s in held.items()}, index=index)
+    return Market(
+        index,
+        list(held),
+        bars_of(close),
+        {t: bars_of(s.reindex(index).to_frame()) for t, s in known.items()},
+        excluded,
+    )
+
+
+# --- simulation ------------------------------------------------------------
+
+
+def _new_periods(index: pd.DatetimeIndex, every: str) -> np.ndarray:
+    """Whether each day is the first one of a new week, month and so on."""
+    if every == "daily":
+        return np.ones(len(index), dtype=bool)
+    period = {"weekly": "W", "monthly": "M", "quarterly": "Q", "yearly": "Y"}[every]
+    code = index.to_period(period).asi8
+    return np.concatenate([[False], code[1:] != code[:-1]]) if len(code) else np.zeros(0, bool)
+
+
+def _first_known(program: Program, rows: np.ndarray) -> int:
+    """The position in `rows` at which a rule or target is known for any asset."""
+    rules = [v for v in (program.enter, program.enter_short, program.target) if v is not None]
+    known = np.any([~np.isnan(v.data[rows]) for v in rules], axis=(0, 2))
+    return int(np.argmax(known)) if known.any() else -1
+
+
+class _Book:
+    """Units and cash, with the open round trip of every asset."""
+
+    def __init__(self, tickers: list[str], settings: Settings, index: pd.DatetimeIndex):
+        count = len(tickers)
+        self.tickers, self.settings, self.index = tickers, settings, index
+        self.units = np.zeros(count)
+        self.cash = settings.capital
+        self.open: list[dict[str, Any] | None] = [None] * count
+        self.trades: list[dict[str, Any]] = []
+        self.pnl = np.zeros(count)
+        self.rate = settings.fee + settings.slippage
+
+    def equity(self, price: np.ndarray) -> float:
+        return self.cash + float(self.units @ price)
+
+    def resize(
+        self, day: int, price: np.ndarray, wanted: np.ndarray, reasons: list[str]
+    ) -> tuple[float, float]:
+        """Moves assets to `wanted` shares of equity (NaN leaves one as it is).
+
+        Returns the value traded and what it cost.
+        """
+        now = self.units * price
+        equity = self.cash + now.sum()
+        moves = ~np.isnan(wanted)
+        fixed = self.settings.fixed_fee
+        after = equity
+        # The costs depend on the trades and the trades on what is left after the costs.
+        for _ in range(8):
+            goal = np.where(moves, wanted * after, now)
+            grows = np.abs(goal) > np.abs(now)
+            grows &= moves
+            room = self.settings.max_leverage * after - np.abs(goal[~grows]).sum()
+            asked = np.abs(goal[grows]).sum()
+            if asked > room:
+                # Growing positions share the room, but none falls below its present size.
+                scale = max(room, 0.0) / asked
+                shrunk = goal * scale
+                keep = np.abs(shrunk) < np.abs(now)
+                same_side = np.sign(goal) == np.sign(now)
+                goal = np.where(grows, np.where(keep & same_side, now, shrunk), goal)
+            change = goal - now
+            change[np.abs(change) <= _DUST * max(equity, 0.0)] = 0.0
+            orders = np.count_nonzero(change)
+            cost = self.rate * np.abs(change).sum() + fixed * orders
+            if abs(equity - cost - after) < 1e-12 * max(equity, 1.0):
+                break
+            after = equity - cost
+        for j in np.flatnonzero(change):
+            self._trade(day, j, price[j], change[j], reasons[j])
+        return float(np.abs(change).sum()), float(cost)
+
+    def _trade(self, day: int, j: int, price: float, value: float, reason: str):
+        units, held = value / price, self.units[j]
+        left = held + units
+        if abs(left * price) <= _DUST * self.settings.capital or left * held < 0:
+            closing = -held if held else 0.0
+        else:
+            closing = units if units * held < 0 else 0.0
+        opening = units - closing
+        fees = self.rate * abs(value) + self.settings.fixed_fee
+        close_fee = fees * abs(closing / units)
+        if closing:
+            trip = self.open[j]
+            share = abs(closing / held)
+            trip["pnl"] += -closing * (price - trip["price"]) - close_fee
+            trip["costs"] += close_fee
+            trip["basis"] *= 1 - share
+            if share >= 1 - 1e-9:
+                self._close(day, j, price, reason)
+        if abs(left * price) <= _DUST * self.settings.capital:
+            opening, left = 0.0, 0.0
+        if opening:
+            open_fee, trip = fees - close_fee, self.open[j]
+            if trip is None:
+                trip = self.open[j] = {
+                    "side": 1 if opening > 0 else -1, "day": day, "first": price, "price": price,
+                    "basis": 0.0, "peak": 0.0, "pnl": 0.0, "costs": 0.0,
+                }
+            before = held if held * opening > 0 else 0.0
+            trip["price"] = (before * trip["price"] + opening * price) / (before + opening)
+            trip["basis"] += abs(opening) * price
+            trip["peak"] = max(trip["peak"], trip["basis"])
+            trip["pnl"] -= open_fee
+            trip["costs"] += open_fee
+        self.units[j] = left
+        self.cash -= value + fees
+
+    def _close(self, day: int, j: int, price: float, reason: str | None):
+        trip = self.open[j]
+        self.pnl[j] += trip["pnl"]
+        first, last = self.index[trip["day"]], self.index[day]
+        self.trades.append(
+            {
+                "ticker": self.tickers[j],
+                "side": "long" if trip["side"] > 0 else "short",
+                "entry": first.strftime("%Y-%m-%d"),
+                "exit": last.strftime("%Y-%m-%d") if reason else None,  # None: still open
+                "entry_price": stats._level(trip["first"]),
+                "exit_price": stats._level(price),
+                "days": (last - first).days,
+                "pnl": stats._num(trip["pnl"], 2),
+                "return": stats._num(trip["pnl"] / trip["peak"], 6),
+                "costs": stats._num(trip["costs"], 2),
+                "exit_reason": reason,
+            }
+        )
+        self.open[j] = None
+
+    def mark_open(self, day: int, price: np.ndarray):
+        for j, trip in enumerate(self.open):
+            if trip is not None:
+                trip["pnl"] += self.units[j] * (price[j] - trip["price"])
+                self._close(day, j, price[j], None)
+
+
+def simulate(
+    market: Market,
+    program: Program,
+    settings: Settings,
+    first: int,
+    last: int,
+    bills: pd.Series | None = None,
+) -> Simulation:
+    """Trades the program from row `first` to row `last` of the market's calendar."""
+    rows = np.arange(first, last + 1)
+    rows = rows[market.close.bars.mask[rows].any(axis=1)]  # days on which nothing trades
+    index = market.index[rows]
+    size, count = len(rows), len(market.tickers)
+    trades_at = market.close.bars.mask[rows]
+    marks = market.close.data[rows]  # NaN before an asset starts and after it has ended
+    lasting = pd.DataFrame(market.close.data).ffill().to_numpy()[rows]
+    prices = np.where(np.isnan(lasting), 1.0, lasting)  # never held, so any number will do
+    ended = np.isnan(marks) & ~np.isnan(lasting)
+
+    seen = rows
+    if settings.delay:  # the signals arrive some trading days late
+        every = np.flatnonzero(market.close.bars.mask.any(axis=1))
+        seen = every[np.maximum(np.searchsorted(every, rows) - settings.delay, 0)]
+
+    def pick(value: Val | None) -> np.ndarray | None:
+        return None if value is None else value.data[seen]
+
+    enter, leave = pick(program.enter), pick(program.exit)
+    enter_short, leave_short = pick(program.enter_short), pick(program.exit_short)
+    target, order_by = pick(program.target), pick(program.order_by)
+    if leave is None and enter is not None:
+        leave = np.where(np.isnan(enter), np.nan, enter == 0)
+    if leave_short is None and enter_short is not None:
+        leave_short = np.where(np.isnan(enter_short), np.nan, enter_short == 0)
+    warnings: list[str] = []
+    if enter_short is not None and not settings.allow_short:
+        warnings.append("Short positions are off, so the enter_short rule was ignored.")
+        enter_short = None
+    volatility = None
+    if program.allocate == "inverse_volatility":
+        volatility = _volatility(market, program.allocate_window)[rows]
+
+    schedule = program.rebalance or ("monthly" if target is not None else "signal")
+    resizes = np.zeros(size, bool) if schedule == "signal" else _new_periods(index, schedule)
+    if target is not None:
+        goals = np.nan_to_num(target)
+        if not settings.allow_short and (goals < 0).any():
+            warnings.append("Short positions are off, so negative targets were set to 0.")
+            goals = np.maximum(goals, 0)
+        goals = np.where(np.isnan(marks), 0.0, goals)
+        gross = np.abs(goals).sum(axis=1)
+        over = gross > settings.max_leverage * (1 + 1e-9)
+        if over.any():
+            warnings.append(
+                f"The targets added up to more than {settings.max_leverage:.0%} of equity on "
+                f"{int(over.sum())} days and were scaled down."
+            )
+            goals[over] *= (settings.max_leverage / gross[over])[:, None]
+        if schedule == "signal":
+            resizes = np.concatenate([[True], (np.abs(np.diff(goals, axis=0)) > 1e-9).any(axis=1)])
+        resizes[0] = True
+    slots = min(program.max_positions or count, count)
+
+    yields = np.zeros(size)
+    if bills is not None:
+        daily = stats.RiskFree(bills)._daily
+        if daily is not None and len(daily):
+            total = daily.fillna(0.0).cumsum()
+            # A day's rate is what is earned until the next day.
+            earned = total.shift(1).reindex(index, method="ffill").fillna(0.0).to_numpy()
+            yields[1:] = np.maximum(np.diff(earned), 0.0)
+    elapsed = np.concatenate([[0.0], np.diff(index.to_numpy()) / np.timedelta64(1, "D")])
+
+    book = _Book(market.tickers, settings, index)
+    state = np.zeros(count, dtype=int)  # the side wanted: 1, 0 or -1
+    blocked = np.zeros(count, dtype=int)  # the side a stop closed, until its rule restarts
+    extreme = np.zeros(count)  # the best price since the entry
+    bars_held = np.zeros(count, dtype=int)
+    pending = np.full(count, np.nan)
+    wait = np.zeros(count, dtype=int)  # own bars left until the fill
+    reasons = [""] * count
+    equity = np.zeros(size)
+    weights = np.zeros((size, count))
+    traded, costs = np.zeros(size), np.zeros(size)
+    stops = bool(
+        program.stop_loss or program.trailing_stop or program.take_profit or program.max_hold
+    )
+    lag = 0 if settings.fill == "same" else 1
+    bust = False
+
+    def allocation(i: int) -> np.ndarray:
+        if program.allocate == "slots":
+            return state / slots
+        held = state != 0
+        if not held.any():
+            return np.zeros(count)
+        if volatility is None:
+            return state / held.sum()
+        inverse = np.where(volatility[i] > 0, 1 / np.where(volatility[i] > 0, volatility[i], 1), np.nan)
+        usable = held & ~np.isnan(inverse)
+        # An asset without a volatility yet counts as an average one.
+        share = np.where(usable, inverse, np.nanmean(inverse[usable]) if usable.any() else 1.0)
+        share = np.where(held, share, 0.0)
+        return state * share / share.sum()
+
+    def fill(i: int):
+        ready = ~np.isnan(pending) & trades_at[i] & (wait <= 0)
+        if not ready.any():
+            return
+        waiting = ~np.isnan(pending) & ~ready
+        before = np.sign(book.units)
+        value, cost = book.resize(i, prices[i], np.where(ready, pending, np.nan), reasons)
+        traded[i] += value
+        costs[i] += cost
+        after = np.sign(book.units)
+        fresh = after != before
+        extreme[fresh] = prices[i][fresh]
+        bars_held[fresh] = 0
+        # Room may still come from a position that cannot trade today.
+        reached = np.abs(book.units * prices[i]) >= np.abs(pending) * book.equity(prices[i]) * 0.999
+        done = ready & (reached | ~waiting.any())
+        pending[done] = np.nan
+
+    def decide(i: int, freed: bool):
+        can = trades_at[i]
+        orders = np.zeros(count, dtype=bool)
+        resize = resizes[i]
+        side = np.sign(book.units).astype(int)
+        stopped = np.zeros(count, dtype=bool)
+        if stops and side.any():
+            for j in np.flatnonzero(side * can):
+                why = stop_reason(j, side[j], prices[i][j])
+                if why:
+                    stopped[j], reasons[j] = True, why
+        if target is None:
+            before = state.copy()
+            for j in np.flatnonzero(can):
+                step_rules(i, j, bool(stopped[j]))
+            admit(i, before)
+            orders = state != before
+            if resize or ((freed or orders.any()) and program.allocate != "slots"):
+                orders = orders | (state != 0)
+            goal = allocation(i)
+        else:
+            goal = goals[i]
+            orders |= resize
+            if resize:
+                for j in range(count):
+                    if not stopped[j]:
+                        reasons[j] = "target"
+            orders |= stopped
+            goal = np.where(stopped, 0.0, goal)
+        for j in np.flatnonzero(orders):
+            if goal[j] == 0 and book.units[j] == 0:
+                pending[j] = np.nan
+                continue
+            pending[j], wait[j] = goal[j], lag
+
+    def stop_reason(j: int, side: int, price: float) -> str | None:
+        move = side * (price / book.open[j]["price"] - 1)
+        extreme[j] = max(extreme[j], price) if side > 0 else min(extreme[j], price)
+        back = side * (price / extreme[j] - 1)
+        if program.stop_loss and move <= -program.stop_loss:
+            return "stop_loss"
+        if program.trailing_stop and back <= -program.trailing_stop:
+            return "trailing_stop"
+        if program.take_profit and move >= program.take_profit:
+            return "take_profit"
+        if program.max_hold and bars_held[j] >= program.max_hold:
+            return "max_hold"
+        return None
+
+    def step_rules(i: int, j: int, stopped: bool):
+        long_in = enter is not None and enter[i, j] == 1
+        short_in = enter_short is not None and enter_short[i, j] == 1
+        long_out = enter is not None and leave[i, j] == 1
+        short_out = enter_short is not None and leave_short[i, j] == 1
+        if (blocked[j] > 0 and not long_in) or (blocked[j] < 0 and not short_in):
+            blocked[j] = 0
+        if state[j] and stopped:
+            blocked[j], state[j] = state[j], 0
+            return
+        if (state[j] > 0 and long_out) or (state[j] < 0 and short_out):
+            state[j], reasons[j] = 0, "rule"
+        if state[j] == 0:
+            if long_in and not long_out and blocked[j] <= 0:
+                state[j] = 1
+            elif short_in and not short_out and blocked[j] >= 0:
+                state[j] = -1
+
+    def admit(i: int, before: np.ndarray):
+        """Turns away new positions beyond max_positions, the lowest ranked first."""
+        new = np.flatnonzero((state != 0) & (before == 0))
+        spare = slots - np.count_nonzero((state != 0) & (before != 0))
+        if len(new) > spare:
+            rank = np.zeros(len(new))
+            if order_by is not None:  # long positions want a high value, short ones a low one
+                rank = -order_by[i][new] * state[new]  # argsort puts unknown values last
+            state[new[np.argsort(rank, kind="stable")][max(spare, 0):]] = 0
+
+    for i in range(size):
+        if i:
+            # The proceeds of shorts are held as security: they neither earn nor fund anything.
+            value = book.units * prices[i - 1]
+            free = book.cash + value[value < 0].sum()
+            years = elapsed[i] / 365.25
+            growth = math.expm1(yields[i])
+            book.cash += free * (growth if free > 0 else growth + settings.borrow_rate * years)
+            book.cash += value[value < 0].sum() * settings.borrow_rate * years
+        gone = ended[i] & (book.units != 0)
+        if gone.any():
+            for j in np.flatnonzero(gone):
+                reasons[j] = "data_ended"
+            value, cost = book.resize(i, prices[i], np.where(gone, 0.0, np.nan), reasons)
+            traded[i] += value
+            costs[i] += cost
+        state[ended[i]] = 0
+        pending[ended[i]] = np.nan
+        wait[trades_at[i]] -= 1
+        bars_held[trades_at[i]] += 1
+        if settings.fill == "same":
+            decide(i, bool(gone.any()))
+            fill(i)
+        else:
+            fill(i)
+            decide(i, bool(gone.any()))
+        equity[i] = book.equity(prices[i])
+        if equity[i] <= 0:
+            equity[i:] = 0.0
+            bust = True
+            warnings.append(f"The account was wiped out on {index[i]:%Y-%m-%d}. The test stops there.")
+            break
+        weights[i] = book.units * prices[i] / equity[i]
+    book.mark_open(i if bust else size - 1, prices[i if bust else size - 1])
+    return Simulation(index, equity, weights, traded, costs, book.trades, book.pnl, warnings, bust)
+
+
+def _volatility(market: Market, window: int) -> np.ndarray:
+    script = f"target(volatility(close, {max(window, 2)}))"
+    return run(script, Context(market.index, market.close, {})).target.data
+
+
+# --- report ----------------------------------------------------------------
+
+
+def _ratio(a: float, b: float) -> float | None:
+    return a / b if b and math.isfinite(a / b) else None
+
+
+def _longest_fall(growth: np.ndarray, index: pd.DatetimeIndex) -> tuple[int, dict[str, Any] | None]:
+    """Days of the longest stretch below an earlier high, and the deepest fall with its dates."""
+    peak = np.maximum.accumulate(growth)
+    fall = growth / peak - 1
+    low = int(np.argmin(fall))
+    at_high = np.flatnonzero(growth >= peak)
+    ends = index[np.append(at_high, len(growth) - 1)]
+    longest = int(max(np.diff(ends.to_numpy()) / np.timedelta64(1, "D"), default=0))
+    if fall[low] >= 0:
+        return 0, None
+    start = int(at_high[at_high <= low][-1])
+    later = at_high[at_high > low]
+    return longest, {
+        "start": index[start].strftime("%Y-%m-%d"),
+        "low": index[low].strftime("%Y-%m-%d"),
+        "end": index[later[0]].strftime("%Y-%m-%d") if len(later) else None,
+        "depth": stats._num(fall[low], 6),
+    }
+
+
+def measure(growth: pd.Series, risk_free: stats.RiskFree) -> dict[str, Any]:
+    """Statistics of a line of values, all of them above 0 except after a wipe-out."""
+    returns = growth.to_numpy()[1:] / np.where(growth.to_numpy()[:-1] > 0, growth.to_numpy()[:-1], np.nan) - 1
+    returns = returns[~np.isnan(returns)]
+    first, last = growth.index[0], growth.index[-1]
+    days = (last - first).days
+    total = growth.iloc[-1] / growth.iloc[0]
+    annual = (
+        -1.0 if total <= 0 and days >= stats.MIN_ANNUALISE_DAYS
+        else stats._annualised(total, days) if total > 0 else None
+    )
+    longest, worst = _longest_fall(growth.to_numpy(), growth.index)
+    result = {
+        "start": first.strftime("%Y-%m-%d"),
+        "end": last.strftime("%Y-%m-%d"),
+        "total_return": stats._num(total - 1, 6),
+        "ann_return": stats._num(annual, 6),
+        "ann_vol": None, "sharpe": None, "sortino": None, "calmar": None,
+        "max_drawdown": worst["depth"] if worst else 0.0,
+        "longest_fall_days": longest,
+        "best_day": None, "worst_day": None,
+    }
+    if len(returns) >= stats.MIN_OBSERVATIONS and annual is not None:
+        per_year = len(returns) / (days / 365.25)
+        rate = risk_free.over(first, last)
+        excess = annual - rate["rate"] if rate and rate["rate"] is not None else annual
+        known = rate is None or rate["rate"] is not None
+        vol = float(returns.std(ddof=1) * math.sqrt(per_year))
+        down = float(np.sqrt(np.mean(np.minimum(returns, 0) ** 2)) * math.sqrt(per_year))
+        result["ann_vol"] = stats._num(vol, 6)
+        if known and vol > stats._EPS:
+            result["sharpe"] = stats._num(excess / vol)
+        if known and down > stats._EPS:
+            result["sortino"] = stats._num(excess / down)
+        if worst:
+            result["calmar"] = stats._num(annual / -worst["depth"]) if worst["depth"] else None
+    if len(returns):
+        result["best_day"] = stats._num(returns.max(), 6)
+        result["worst_day"] = stats._num(returns.min(), 6)
+    return result
+
+
+def _trade_summary(trades: list[dict[str, Any]]) -> dict[str, Any]:
+    closed = [t for t in trades if t["exit"]]
+    gains = [t for t in closed if t["pnl"] > 0]
+    losses = [t for t in closed if t["pnl"] < 0]
+    mean = lambda rows, key: float(np.mean([t[key] for t in rows])) if rows else None  # noqa: E731
+    return {
+        "closed": len(closed),
+        "open": len(trades) - len(closed),
+        "win_rate": stats._num(_ratio(len(gains), len(closed))),
+        "profit_factor": stats._num(
+            _ratio(sum(t["pnl"] for t in gains), -sum(t["pnl"] for t in losses))
+        ),
+        "avg_return": stats._num(mean(closed, "return"), 6),
+        "avg_gain": stats._num(mean(gains, "return"), 6),
+        "avg_loss": stats._num(mean(losses, "return"), 6),
+        "avg_days": stats._num(mean(closed, "days"), 1),
+    }
+
+
+def resample(returns: np.ndarray, seed: int = 7) -> dict[str, Any] | None:
+    """Other orders the same returns could have come in: random blocks, drawn with repeats."""
+    n = len(returns)
+    if n < 3 * RESAMPLE_BLOCK:
+        return None
+    rng = np.random.default_rng(seed)
+    logs = np.log1p(np.maximum(returns, -0.999999))
+    ring = np.concatenate([[0.0], np.cumsum(np.concatenate([logs, logs[:RESAMPLE_BLOCK]]))])
+    count = min(RESAMPLES, 4_000_000 // n)
+    starts = rng.integers(0, n, (count, math.ceil(n / RESAMPLE_BLOCK)))
+    steps = np.arange(1, RESAMPLE_BLOCK + 1)
+    parts = ring[starts[:, :, None] + steps] - ring[starts][:, :, None]
+    base = np.cumsum(parts[:, :, -1], axis=1) - parts[:, :, -1]
+    paths = (parts + base[:, :, None]).reshape(count, -1)[:, :n]
+    falls = np.exp((paths - np.maximum(np.maximum.accumulate(paths, axis=1), 0)).min(axis=1)) - 1
+    ends = np.expm1(paths[:, -1])
+    cuts = [5, 25, 50, 75, 95]
+    return {
+        "paths": count,
+        "total_return": dict(zip(map(str, cuts), [stats._num(v, 6) for v in np.percentile(ends, cuts)])),
+        "max_drawdown": dict(zip(map(str, cuts), [stats._num(v, 6) for v in np.percentile(falls, cuts)])),
+        "loss_share": stats._num(float((ends < 0).mean())),
+    }
+
+
+def _against(growth: pd.Series, other: pd.Series) -> dict[str, Any]:
+    """Beta and correlation of daily returns, on the days of both lines."""
+    both = pd.concat([growth, other], axis=1, join="inner").pct_change().dropna().to_numpy()
+    if len(both) < MIN_RETURNS or both.std(axis=0).min() < stats._EPS:
+        return {"beta": None, "correlation": None}
+    cov = np.cov(both.T)
+    return {
+        "beta": stats._num(cov[0, 1] / cov[1, 1]),
+        "correlation": stats._num(np.corrcoef(both.T)[0, 1]),
+    }
+
+
+@dataclass
+class Prepared:
+    """A strategy ready to run: the parsed market, and the rows of the test."""
+
+    market: Market
+    program: Program
+    first: int
+    last: int
+
+
+def _bounds(market: Market, start: date, end: date) -> tuple[int, int]:
+    trading = np.flatnonzero(
+        market.close.bars.mask.any(axis=1)
+        & (market.index >= pd.Timestamp(start))
+        & (market.index <= pd.Timestamp(end))
+    )
+    return (int(trading[0]), int(trading[-1])) if len(trading) else (0, -1)
+
+
+def prepare(
+    market: Market, script: Any, params: Mapping[str, float], start: date, end: date
+) -> tuple[Prepared | None, str | None]:
+    """The strategy on this market, or None and the reason why nothing can be tested."""
+    if not market.tickers:
+        return None, "no_assets"
+    first, last = _bounds(market, start, end)
+    if last - first < 1:
+        return None, "no_prices"
+    program = run(script, Context(market.index, market.close, market.series, params))
+    rows = np.arange(first, last + 1)
+    rows = rows[market.close.bars.mask[rows].any(axis=1)]
+    known = _first_known(program, rows)
+    if known < 0 or len(rows) - known < 2:
+        return None, "warm_up"
+    return Prepared(market, program, int(rows[known]), last), None
+
+
+def _line(simulation: Simulation) -> pd.Series:
+    return pd.Series(simulation.equity, index=simulation.index)
+
+
+HOLD_SCRIPT = "target(normalize(where(known(close), 1, 0)))"
+
+
+def report(
+    prepared: Prepared,
+    settings: Settings,
+    bills: pd.Series | None,
+    benchmark: tuple[str, pd.Series] | None,
+    requested: tuple[date, date],
+) -> dict[str, Any]:
+    """Everything the page shows about one run."""
+    market, program = prepared.market, prepared.program
+    sim = simulate(market, program, settings, prepared.first, prepared.last, bills)
+    risk_free = stats.RiskFree(bills)
+    line, index = _line(sim), sim.index
+    hold_program = run(HOLD_SCRIPT, Context(market.index, market.close, {}))
+    hold = _line(simulate(market, hold_program, replace(settings, delay=0, max_leverage=1.0),
+                          prepared.first, prepared.last, bills))
+    gross = np.abs(sim.weights).sum(axis=1)
+    years = max((index[-1] - index[0]).days / 365.25, 1e-9)
+    mean_equity = float(sim.equity.mean())
+    long_enough = (index[-1] - index[0]).days >= stats.MIN_ANNUALISE_DAYS
+    metrics = measure(line, risk_free) | {
+        "final_value": stats._num(line.iloc[-1], 2),
+        "exposure": stats._num(gross.mean()),
+        "time_in_market": stats._num(float((gross > 1e-6).mean())),
+        "turnover": stats._num(_ratio(sim.traded.sum() / 2 / years, mean_equity))
+        if long_enough else None,
+        "costs": stats._num(sim.costs.sum(), 2),
+        "costs_share": stats._num(sim.costs.sum() / settings.capital, 6),
+    }
+
+    def compared(name: str, label: str, values: pd.Series) -> dict[str, Any]:
+        scaled = values / values.iloc[0] * settings.capital
+        return {
+            "id": name,
+            "label": label,
+            "values": [stats._num(v, 2) for v in scaled.reindex(index).to_numpy()],
+            "metrics": measure(scaled, risk_free),
+            **_against(line, scaled),
+        }
+
+    comparisons = [compared("hold", "Hold all, equal weights", hold)]
+    warnings = [*program.warnings, *sim.warnings]
+    if benchmark:
+        name, levels = benchmark
+        levels = stats._clean(levels)
+        levels = levels[levels.index <= index[-1]].reindex(
+            index, method="ffill", tolerance=pd.Timedelta(days=10)
+        )
+        if len(levels) and levels.notna().all() and (levels > 0).all():
+            comparisons.append(compared("benchmark", name, levels))
+        else:
+            warnings.append(f"{name} has no usable prices for the whole test, so it is not shown.")
+    split = _split(line, [c for c in comparisons], settings.holdout, risk_free)
+    per_asset = []
+    for j, ticker in enumerate(market.tickers):
+        own = [t for t in sim.trades if t["ticker"] == ticker]
+        per_asset.append(
+            {
+                "ticker": ticker,
+                "pnl": stats._num(sim.asset_pnl[j], 2),
+                "contribution": stats._num(sim.asset_pnl[j] / settings.capital, 6),
+                "trades": len(own),
+                "held": stats._num(float((np.abs(sim.weights[:, j]) > 1e-6).mean())),
+                "average_weight": stats._num(sim.weights[:, j].mean()),
+                "last_weight": stats._num(sim.weights[-1, j]),
+                "first": market.index[int(np.argmax(market.close.bars.mask[:, j]))].strftime("%Y-%m-%d"),
+            }
+        )
+    returns = line.pct_change().dropna().to_numpy()
+    rows = market.index.get_indexer(index)
+    dates = stats._dates(index)
+    return {
+        "reason": None,
+        "start": dates[0],
+        "end": dates[-1],
+        "requested_start": requested[0].isoformat(),
+        "late_start": (index[0].date() - requested[0]).days > stats.LIMITED_BY_MIN_DAYS,
+        "bust": sim.bust,
+        "tickers": market.tickers,
+        "excluded": market.excluded,
+        "params": program.params,
+        "warnings": warnings,
+        "dates": dates,
+        "equity": [stats._num(v, 2) for v in sim.equity],
+        "gross": [stats._num(v) for v in gross],
+        "weights": {
+            t: [stats._num(v) for v in sim.weights[:, j]] for j, t in enumerate(market.tickers)
+        },
+        "metrics": metrics,
+        "trade_summary": _trade_summary(sim.trades),
+        "trades": sorted(sim.trades, key=lambda t: (t["entry"], t["ticker"])),
+        "assets": per_asset,
+        "comparisons": comparisons,
+        "split": split,
+        "calendar": None if sim.bust else stats._calendar_returns(line, None, requested[1]),
+        "resampled": None if sim.bust else resample(returns),
+        "risk_free": risk_free.over(index[0], index[-1]),
+        "plots": [
+            {
+                "name": name,
+                "lines": [
+                    {"ticker": None if v.shared else t,
+                     "values": [stats._num(x, 6) for x in v.data[rows, 0 if v.shared else j]]}
+                    for j, t in enumerate(market.tickers[:1] if v.shared else market.tickers[:6])
+                ],
+            }
+            for name, v in program.plots
+        ],
+    }
+
+
+def _split(
+    line: pd.Series, comparisons: list[dict[str, Any]], holdout: float, risk_free: stats.RiskFree
+) -> dict[str, Any] | None:
+    """The same run measured before and after a date, to see whether it held up."""
+    at = round(len(line) * (1 - holdout))
+    if not holdout or at < MIN_RETURNS or len(line) - at < MIN_RETURNS or line.iloc[at] <= 0:
+        return None
+
+    def parts(values: pd.Series) -> dict[str, Any]:
+        return {
+            "before": measure(values.iloc[: at + 1], risk_free),
+            "after": measure(values.iloc[at:], risk_free),
+        }
+
+    hold = pd.Series(comparisons[0]["values"], index=line.index, dtype=float)
+    return {
+        "date": line.index[at].strftime("%Y-%m-%d"),
+        "strategy": parts(line),
+        "hold": parts(hold),
+    }
