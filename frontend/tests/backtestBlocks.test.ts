@@ -22,7 +22,10 @@ import {
   RESERVED_LANG_NAMES,
 } from '../src/utils/backtest/blocksMeta.ts'
 import { useBacktestStore } from '../src/store/useBacktestStore.ts'
-import { BACKTEST_TEMPLATES } from '../src/utils/backtest/templates.ts'
+import { importStrategiesJson } from '../src/utils/backtest/savedStrategies.ts'
+import { decodeSharedStrategy, encodeSharedStrategy } from '../src/utils/backtest/shareLink.ts'
+import { BACKTEST_TEMPLATES, resolveTemplateForTickers } from '../src/utils/backtest/templates.ts'
+import { DEFAULT_BACKTEST_SETTINGS } from '../src/api/backtestApi.ts'
 
 const FIXTURE_URL = new URL('./fixtures/block-scripts.json', import.meta.url)
 
@@ -386,6 +389,67 @@ const FIXTURE_CASES: readonly { id: string; strategy: BlockStrategy }[] = [
       rebalance: 'monthly',
     }),
   },
+  // 30. Rules: volatility-based stops (loss, trail, take profit)
+  {
+    id: '30-volatility-stops',
+    strategy: base({
+      style: 'rules',
+      enter: grp('e30', [cond('c30', { kind: 'price' }, '>', { kind: 'sma', n: 200 })]),
+      rebalance: 'signal',
+      stops: {
+        loss: 3,
+        lossUnit: 'vol',
+        lossWindow: 20,
+        trail: 2.5,
+        trailUnit: 'vol',
+        trailWindow: 30,
+        gain: 4,
+        gainUnit: 'vol',
+        gainWindow: 20,
+        days: 0,
+      },
+    }),
+  },
+  // 31. Pair: SPY vs QQQ log price spread
+  {
+    id: '31-pair-spread',
+    strategy: base({
+      style: 'pair',
+      pair: {
+        assetA: 'SPY',
+        assetB: 'QQQ',
+        window: 120,
+        entryZ: 1.5,
+        exitZ: 0.2,
+        legPct: 50,
+      },
+      rebalance: 'daily',
+    }),
+  },
+  // 32. Pair: with volatility stop loss
+  {
+    id: '32-pair-with-vol-stop',
+    strategy: base({
+      style: 'pair',
+      pair: {
+        assetA: 'SPY',
+        assetB: 'GLD',
+        window: 90,
+        entryZ: 2,
+        exitZ: 0.5,
+        legPct: 40,
+      },
+      rebalance: 'daily',
+      stops: {
+        loss: 3,
+        lossUnit: 'vol',
+        lossWindow: 20,
+        trail: 0,
+        gain: 0,
+        days: 0,
+      },
+    }),
+  },
 ]
 
 describe('blocks compiler fixture & coverage', () => {
@@ -431,7 +495,7 @@ describe('blocks compiler fixture & coverage', () => {
       } else if (strategy.style === 'rotation') {
         seenOperands.add(strategy.rotation.score.kind)
         if (strategy.rotation.onlyIf) walkGroup(strategy.rotation.onlyIf)
-      } else {
+      } else if (strategy.style === 'mix') {
         seenMixes.add(strategy.mix.method)
       }
       if (strategy.stops.loss > 0) hasLoss = true
@@ -442,7 +506,7 @@ describe('blocks compiler fixture & coverage', () => {
 
     for (const k of ALL_OPERAND_KINDS) expect(seenOperands.has(k), `missing operand ${k}`).toBe(true)
     for (const o of ALL_OPS) expect(seenOps.has(o), `missing op ${o}`).toBe(true)
-    expect([...seenStyles].sort()).toEqual(['mix', 'rotation', 'rules'])
+    expect([...seenStyles].sort()).toEqual(['mix', 'pair', 'rotation', 'rules'])
     expect([...seenSizes].sort()).toEqual(['held', 'inverse_volatility', 'slots'])
     expect([...seenMixes].sort()).toEqual([
       'equal',
@@ -733,5 +797,239 @@ describe('validateBlocks, sanitizeBlocks, and describeBlocks', () => {
     // Undo restores 120
     useBacktestStore.getState().undoBlocks()
     expect((useBacktestStore.getState().strategy.blocks!.enter.items[0] as Condition).right.n).toBe(120)
+  })
+})
+
+describe('volatility stops (Task 4.3)', () => {
+  it('compiles volatility stops with mult and window params and non-percent display', () => {
+    const strat = base({
+      stops: {
+        loss: 3,
+        lossUnit: 'vol',
+        lossWindow: 20,
+        trail: 2.5,
+        trailUnit: 'vol',
+        trailWindow: 30,
+        gain: 4,
+        gainUnit: 'vol',
+        gainWindow: 15,
+        days: 0,
+      },
+    })
+    expect(validateBlocks(strat)).toEqual([])
+    const { script, paramMap } = compileBlocksWithMap(strat)
+    expect(script).toContain('param("Stop loss (x vol)", 3, 0.5, 20, 0.5)')
+    expect(script).toContain('param("Stop loss vol days", 20, 5, 250, 5)')
+    expect(script).toContain('stop_loss(stop_loss_mult * stdev(returns(close), stop_loss_days))')
+    expect(script).toContain('trailing_stop(trailing_stop_mult * stdev(returns(close), trailing_stop_days))')
+    expect(script).toContain('take_profit(take_profit_mult * stdev(returns(close), take_profit_days))')
+
+    expect(isPercentBlockParam(strat, paramMap['Stop loss (x vol)'])).toBe(false)
+    expect(isPercentBlockParam(strat, paramMap['Stop loss vol days'])).toBe(false)
+    expect(isPercentBlockParam(strat, paramMap['Trailing stop (x vol)'])).toBe(false)
+    expect(isPercentBlockParam(strat, paramMap['Take profit (x vol)'])).toBe(false)
+
+    // Round-trip param edits back into blocks
+    let updated = applyBlockParamValue(strat, paramMap['Stop loss (x vol)'], 4.5)
+    updated = applyBlockParamValue(updated, paramMap['Stop loss vol days'], 40)
+    expect(updated.stops.loss).toBe(4.5)
+    expect(updated.stops.lossWindow).toBe(40)
+    expect(compileBlocks(updated)).toContain('param("Stop loss (x vol)", 4.5')
+    expect(compileBlocks(updated)).toContain('param("Stop loss vol days", 40')
+
+    // Plain-language summary mentions daily volatility
+    const desc = describeBlocks(updated)
+    expect(desc).toContain('4.5× 40-bar daily volatility stop loss')
+    expect(desc).toContain('2.5× 30-bar daily volatility trailing stop')
+    expect(desc).toContain('4× 15-bar daily volatility take profit')
+  })
+
+  it('loads old saved strategies and share links without stop unit fields as percent', async () => {
+    const legacyBlocks = {
+      version: 1,
+      style: 'rules',
+      enter: grp('e', [cond('c1', { kind: 'price' }, '>', { kind: 'sma', n: 200 })]),
+      exit: null,
+      short: null,
+      size: { method: 'slots', n: 60 },
+      limit: null,
+      rotation: { score: { kind: 'roc', n: 126 }, keep: 2, order: 'highest', onlyIf: null },
+      mix: { method: 'equal', n: 60, volatility: 0.12 },
+      rebalance: 'signal',
+      stops: { loss: 0.1, trail: 0.12, gain: 0.2, days: 10 },
+    }
+    const clean = sanitizeBlocks(legacyBlocks)!
+    expect(clean).not.toBeNull()
+    expect(clean.stops.lossUnit).toBeUndefined()
+    expect(clean.stops.loss).toBe(0.1)
+    const { script, paramMap } = compileBlocksWithMap(clean)
+    expect(script).toContain('stop_loss(stop_loss_pct)')
+    expect(isPercentBlockParam(clean, paramMap['Stop loss'])).toBe(true)
+
+    // Share link round trip with vol stops
+    const volStrat = base({
+      stops: { loss: 3.5, lossUnit: 'vol', lossWindow: 25, trail: 0, gain: 0, days: 0 },
+    })
+    const token = await encodeSharedStrategy({
+      strategy: {
+        id: 'vol-share',
+        name: 'Vol Stop Test',
+        kind: 'blocks',
+        script: compileBlocks(volStrat),
+        blocks: volStrat,
+        params: {},
+      },
+      settings: DEFAULT_BACKTEST_SETTINGS,
+      benchmark: 'SPY',
+    })
+    const decoded = await decodeSharedStrategy(token)
+    expect(decoded).not.toBeNull()
+    expect(decoded!.strategy.blocks?.stops.lossUnit).toBe('vol')
+    expect(decoded!.strategy.blocks?.stops.loss).toBe(3.5)
+    expect(decoded!.strategy.blocks?.stops.lossWindow).toBe(25)
+  })
+
+  it('rejects bad volatility stop inputs in validateBlocks and clamps in sanitizeBlocks', () => {
+    const bad = base({
+      stops: {
+        loss: 0.2,
+        lossUnit: 'vol',
+        lossWindow: 3,
+        trail: 25,
+        trailUnit: 'vol',
+        trailWindow: 300,
+        gain: 2,
+        gainUnit: 'vol',
+        gainWindow: 12.5,
+        days: 0,
+      },
+    })
+    const issues = validateBlocks(bad)
+    expect(issues.filter((i) => i.id === 'stops').length).toBeGreaterThanOrEqual(5)
+
+    const sanitized = sanitizeBlocks(bad)!
+    expect(sanitized.stops.loss).toBe(0.5)
+    expect(sanitized.stops.lossWindow).toBe(5)
+    expect(sanitized.stops.trail).toBe(20)
+    expect(sanitized.stops.trailWindow).toBe(250)
+    expect(sanitized.stops.gainWindow).toBe(13)
+  })
+})
+
+describe('pair builder mode (Task 4.4)', () => {
+  it('compiles pair blocks, maps all 4 params, and round trips through share link and import', async () => {
+    const pairTpl = BACKTEST_TEMPLATES.find((t) => t.id === 'pair-trade')!
+    expect(pairTpl.blocks?.style).toBe('pair')
+    const resolved = resolveTemplateForTickers(pairTpl, ['GLD', 'TLT', 'SPY'])
+    expect(resolved.blocks?.pair?.assetA).toBe('GLD')
+    expect(resolved.blocks?.pair?.assetB).toBe('TLT')
+
+    const strat = resolved.blocks!
+    expect(validateBlocks(strat, ['GLD', 'TLT', 'SPY'])).toEqual([])
+    const { script, paramMap } = compileBlocksWithMap(strat)
+    expect(script).toContain('zscore(log(series("GLD")) - log(series("TLT")), lookback)')
+    expect(script).toContain('is_asset("GLD")')
+    expect(script).toContain('is_asset("TLT")')
+    expect(script).toContain('target(leg_a + leg_b)')
+    expect(script).toContain('rebalance("daily")')
+
+    // Round-trip params
+    let updated = applyBlockParamValue(strat, paramMap['Spread days'], 90)
+    updated = applyBlockParamValue(updated, paramMap['Entry z-score'], 2)
+    updated = applyBlockParamValue(updated, paramMap['Exit z-score'], 0.3)
+    updated = applyBlockParamValue(updated, paramMap['Size per leg (%)'], 35)
+    expect(updated.pair).toEqual({
+      assetA: 'GLD',
+      assetB: 'TLT',
+      window: 90,
+      entryZ: 2,
+      exitZ: 0.3,
+      legPct: 35,
+    })
+    expect(describeBlocks(updated)).toContain('Pair GLD against TLT over 90 bars')
+    expect(describeBlocks(updated)).toContain('35% each')
+
+    // Share link round trip
+    const token = await encodeSharedStrategy({
+      strategy: {
+        id: 'pair-share',
+        name: 'GLD vs TLT Pair',
+        kind: 'blocks',
+        script: compileBlocks(updated),
+        blocks: updated,
+        params: {},
+      },
+      settings: { ...DEFAULT_BACKTEST_SETTINGS, allow_short: true },
+      benchmark: 'SPY',
+    })
+    const decoded = await decodeSharedStrategy(token)
+    expect(decoded).not.toBeNull()
+    expect(decoded!.strategy.blocks?.style).toBe('pair')
+    expect(decoded!.strategy.blocks?.pair).toEqual(updated.pair)
+  })
+
+  it('validates pair constraints, unselected assets, and rejects untrusted share links & imports', async () => {
+    const sameAsset = base({
+      style: 'pair',
+      pair: { assetA: 'SPY', assetB: 'SPY', window: 120, entryZ: 1.5, exitZ: 0.2, legPct: 50 },
+    })
+    expect(validateBlocks(sameAsset).some((i) => i.message.includes('different'))).toBe(true)
+
+    const badThresholds = base({
+      style: 'pair',
+      pair: { assetA: 'SPY', assetB: 'QQQ', window: 3, entryZ: 1, exitZ: 1.5, legPct: 300 },
+    })
+    const tIssues = validateBlocks(badThresholds)
+    expect(tIssues.some((i) => i.message.includes('Spread window'))).toBe(true)
+    expect(tIssues.some((i) => i.message.includes('below the entry z-score'))).toBe(true)
+    expect(tIssues.some((i) => i.message.includes('Size per leg'))).toBe(true)
+
+    // Unselected asset validation
+    const savedPair = base({
+      style: 'pair',
+      pair: { assetA: 'SPY', assetB: 'QQQ', window: 120, entryZ: 1.5, exitZ: 0.2, legPct: 50 },
+    })
+    const missingB = validateBlocks(savedPair, ['SPY', 'GLD'])
+    expect(missingB.some((i) => i.message.includes('QQQ') && i.message.includes('no longer selected'))).toBe(true)
+    const tooFew = validateBlocks(savedPair, ['SPY'])
+    expect(tooFew.some((i) => i.message.includes('at least two selected assets'))).toBe(true)
+
+    // Untrusted share link with bad/duplicate pair assets is rejected
+    expect(sanitizeBlocks(sameAsset)).toBeNull()
+    const maliciousToken = await encodeSharedStrategy({
+      strategy: {
+        id: 'bad-pair',
+        name: 'Bad Pair',
+        kind: 'blocks',
+        script: 'enter(close > 0)',
+        blocks: {
+          ...sameAsset,
+          pair: { assetA: 'BAD/TICKER!', assetB: 'QQQ', window: 120, entryZ: 1.5, exitZ: 0.2, legPct: 50 },
+        },
+        params: {},
+      },
+      settings: DEFAULT_BACKTEST_SETTINGS,
+      benchmark: 'SPY',
+    })
+    expect(await decodeSharedStrategy(maliciousToken)).toBeNull()
+
+    // Untrusted JSON import with invalid pair is rejected
+    const badImport = importStrategiesJson(
+      JSON.stringify({
+        format: 'marketlens-strategies',
+        version: 1,
+        strategies: [
+          {
+            name: 'Corrupt Pair',
+            kind: 'blocks',
+            script: 'enter(close > 0)',
+            blocks: sameAsset,
+          },
+        ],
+      }),
+      []
+    )
+    expect(badImport.ok).toBe(false)
+    expect(badImport.imported.length).toBe(0)
   })
 })

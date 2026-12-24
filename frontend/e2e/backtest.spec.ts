@@ -374,4 +374,114 @@ test.describe('Backtest view', () => {
     await expect(page.locator('#bt-sec-compare .js-plotly-plot')).toBeVisible()
     await expect(page.locator('.bt-compare-metrics-table')).toBeVisible()
   })
+
+  test('collapses editor to compact bar after run at 390px, keeps results in view, supports Parameters and Edit strategy, and fixes rotation gap', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=SPY,GLD&view=backtest')
+
+    // Before first run, template gallery shows only the first group + "Show all templates"
+    await expect(page.getByRole('heading', { name: 'Baseline' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Trend' })).toHaveCount(0)
+    const showAllBtn = page.getByRole('button', { name: 'Show all templates' })
+    await expect(showAllBtn).toBeVisible()
+    await showAllBtn.click()
+    await expect(page.getByRole('heading', { name: 'Trend' })).toBeVisible()
+    await page.getByRole('button', { name: 'Show fewer templates' }).click()
+    await expect(page.getByRole('heading', { name: 'Trend' })).toHaveCount(0)
+
+    // Verify rotation block has no ~100px flex-basis gap at 390px
+    await page.getByRole('radio', { name: /Rotation/i }).click()
+    const meaningBox = await page.locator('.bt-rotation-grid .bt-operand-meaning').boundingBox()
+    const pickLabelBox = await page.getByText('Pick the').boundingBox()
+    expect(meaningBox).not.toBeNull()
+    expect(pickLabelBox).not.toBeNull()
+    expect(pickLabelBox!.y - (meaningBox!.y + meaningBox!.height)).toBeLessThan(48)
+
+    // Switch back to Rules and run backtest
+    await page.getByRole('radio', { name: /Rules/i }).click()
+    await page.getByRole('button', { name: 'Run backtest' }).click()
+
+    // Compact bar appears with strategy name, summary, Edit strategy, Parameters, Run backtest
+    const bar = page.getByRole('region', { name: 'Collapsed strategy summary' })
+    await expect(bar).toBeVisible()
+    await expect(bar.getByText('Price above long average')).toBeVisible()
+    await expect(bar.getByText(/Enter when price is above 200-bar average/i)).toBeVisible()
+    await expect(bar.getByRole('button', { name: 'Edit strategy' })).toBeVisible()
+    await expect(bar.getByRole('button', { name: 'Run backtest' })).toBeVisible()
+
+    // Results heading is focused and scrolled into view
+    const summaryHeading = page.getByRole('heading', { name: 'Summary' })
+    await expect(summaryHeading).toBeVisible()
+    await expect(summaryHeading).toBeFocused()
+    await expect
+      .poll(async () => {
+        const box = await summaryHeading.boundingBox()
+        return box ? box.y >= 0 && box.y < 844 : false
+      })
+      .toBe(true)
+
+    // Parameters disclosure in compact bar exposes sliders next to results
+    await bar.getByRole('button', { name: /Parameters/i }).click()
+    await expect(bar.getByLabel(/Entry SMA days slider/i)).toBeVisible()
+
+    // "Edit strategy" expands the full editor again
+    await bar.getByRole('button', { name: 'Edit strategy' }).click()
+    await expect(page.getByLabel('Strategy name')).toBeVisible()
+  })
+
+  test('builds and runs a Pair mode strategy with short-position warning and validation', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockAllApiRoutes(page)
+
+    let postedScript: string | null = null
+    page.on('request', (req) => {
+      if (req.url().endsWith('/api/backtest') && req.method() === 'POST') {
+        const body = req.postDataJSON() as { script?: string } | null
+        postedScript = body?.script ?? null
+      }
+    })
+
+    await page.goto('/?t=SPY,GLD&view=backtest')
+    await expect(page.getByRole('heading', { name: 'Backtest Strategy' })).toBeVisible()
+
+    // Switch to Pair builder mode
+    await page.getByRole('radio', { name: /Pair/i }).click()
+    await expect(page.getByRole('heading', { name: 'Pair spread' })).toBeVisible()
+    await expect(page.getByLabel('Asset A')).toHaveValue('SPY')
+    await expect(page.getByLabel('Asset B')).toHaveValue('GLD')
+
+    // Shows existing "needs shorts" warning when allow_short is off
+    await expect(
+      page.getByText(/This script uses short positions, but Short positions is currently off/i)
+    ).toBeVisible()
+
+    // Same asset A & B triggers validation error and disables Run backtest
+    await page.getByLabel('Asset B').selectOption('SPY')
+    await expect(page.getByText('Asset A and Asset B must be two different assets.').first()).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Run backtest' })).toBeDisabled()
+
+    // Restore Asset B = GLD, adjust size per leg to 40%, enable Short positions
+    await page.getByLabel('Asset B').selectOption('GLD')
+    const legInput = page.getByLabel('Size per leg (%)')
+    await legInput.fill('40')
+    await legInput.press('Enter')
+
+    await page.getByRole('button', { name: /Assumptions/i }).click()
+    await page.getByLabel('Allow short positions').check()
+    await expect(
+      page.getByText(/This script uses short positions, but Short positions is currently off/i)
+    ).toHaveCount(0)
+
+    // Run backtest and check compiled pair script
+    await page.getByRole('button', { name: 'Run backtest' }).click()
+    await expect(page.getByRole('heading', { name: 'Summary' })).toBeVisible()
+    expect(postedScript).toContain('zscore(log(series("SPY")) - log(series("GLD")), lookback)')
+    expect(postedScript).toContain('param("Size per leg (%)", 40, 5, 100, 5)')
+    expect(postedScript).toContain('target(leg_a + leg_b)')
+  })
 })

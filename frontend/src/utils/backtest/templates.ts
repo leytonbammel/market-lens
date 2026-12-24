@@ -1,5 +1,5 @@
 import type { BacktestSettings } from '../../api/backtestApi.ts'
-import type { BlockStrategy } from './blocks.ts'
+import { compileBlocks, type BlockStrategy } from './blocks.ts'
 import { createDefaultBlockStrategy } from './blocksMeta.ts'
 
 export type TemplateGroup =
@@ -503,17 +503,39 @@ rebalance("monthly")`,
     explain:
       'Computes the z-score of the log price difference between the first two selected assets, entering opposite sides when stretched and exiting near zero. Requires short positions enabled.',
     settings: { allow_short: true },
-    script: `# Pair trade between two assets using is_asset() and series().
+    script: `# Pair trade: hold one asset against another when their spread stretches
 # Requires "Short positions" enabled in Assumptions.
 lookback = param("Spread days", 120, 30, 252, 10)
-entry_z = param("Entry z-score", 1.5, 0.5, 3.0, 0.25)
-exit_z = param("Exit z-score", 0.2, 0.0, 1.0, 0.1)
+entry_z = param("Entry z-score", 1.5, 0.5, 3, 0.25)
+exit_z = param("Exit z-score", 0.2, 0, 1, 0.1)
+leg_pct = param("Size per leg (%)", 50, 5, 100, 5)
 z = zscore(log(series("SPY")) - log(series("QQQ")), lookback)
-enter((z < -entry_z and is_asset("SPY")) or (z > entry_z and is_asset("QQQ")))
-enter_short((z > entry_z and is_asset("SPY")) or (z < -entry_z and is_asset("QQQ")))
-exit(abs(z) < exit_z)
-exit_short(abs(z) < exit_z)
-allocate("slots")`,
+b_long = bars_since(z < -entry_z)
+b_short = bars_since(z > entry_z)
+b_exit = bars_since(abs(z) < exit_z)
+long_age = where(known(b_long), b_long, 1000000)
+short_age = where(known(b_short), b_short, 1000000)
+exit_age = where(known(b_exit), b_exit, 1000000)
+long_a = known(b_long) and (long_age < exit_age) and (long_age < short_age)
+short_a = known(b_short) and (short_age < exit_age) and (short_age < long_age)
+side_a = where(long_a, 1, where(short_a, -1, 0))
+leg = leg_pct / 100
+leg_a = where(is_asset("SPY"), side_a * leg, 0)
+leg_b = where(is_asset("QQQ"), -side_a * leg, 0)
+target(leg_a + leg_b)
+rebalance("daily")`,
+    blocks: makeBlocks({
+      style: 'pair',
+      pair: {
+        assetA: 'SPY',
+        assetB: 'QQQ',
+        window: 120,
+        entryZ: 1.5,
+        exitZ: 0.2,
+        legPct: 50,
+      },
+      rebalance: 'daily',
+    }),
   },
   {
     id: 'own-weights',
@@ -568,21 +590,22 @@ export function resolveTemplateForTickers(
   if (template.id === 'pair-trade') {
     const a = usable[0] ?? 'SPY'
     const b = usable[1] ?? (a === 'QQQ' ? 'SPY' : 'QQQ')
-    const qa = JSON.stringify(a)
-    const qb = JSON.stringify(b)
+    const blocks = makeBlocks({
+      style: 'pair',
+      pair: {
+        assetA: a,
+        assetB: b,
+        window: 120,
+        entryZ: 1.5,
+        exitZ: 0.2,
+        legPct: 50,
+      },
+      rebalance: 'daily',
+    })
     return {
       ...template,
-      script: `# Pair trade between ${a} and ${b} using is_asset() and series().
-# Requires "Short positions" enabled in Assumptions.
-lookback = param("Spread days", 120, 30, 252, 10)
-entry_z = param("Entry z-score", 1.5, 0.5, 3.0, 0.25)
-exit_z = param("Exit z-score", 0.2, 0.0, 1.0, 0.1)
-z = zscore(log(series(${qa})) - log(series(${qb})), lookback)
-enter((z < -entry_z and is_asset(${qa})) or (z > entry_z and is_asset(${qb})))
-enter_short((z > entry_z and is_asset(${qa})) or (z < -entry_z and is_asset(${qb})))
-exit(abs(z) < exit_z)
-exit_short(abs(z) < exit_z)
-allocate("slots")`,
+      blocks,
+      script: compileBlocks(blocks),
     }
   }
   if (template.id === 'own-weights') {

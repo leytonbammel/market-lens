@@ -60,9 +60,33 @@ export interface Group {
   items: (Condition | Group)[]
 }
 
+export type StopUnit = 'pct' | 'vol'
+
+export interface PairConfig {
+  assetA: string
+  assetB: string
+  window: number
+  entryZ: number
+  exitZ: number
+  legPct: number
+}
+
+export interface BlockStops {
+  loss: number
+  trail: number
+  gain: number
+  days: number
+  lossUnit?: StopUnit
+  lossWindow?: number
+  trailUnit?: StopUnit
+  trailWindow?: number
+  gainUnit?: StopUnit
+  gainWindow?: number
+}
+
 export interface BlockStrategy {
   version: 1
-  style: 'rules' | 'rotation' | 'mix'
+  style: 'rules' | 'rotation' | 'mix' | 'pair'
   enter: Group
   exit: Group | null
   short: { enter: Group; exit: Group | null } | null
@@ -75,9 +99,10 @@ export interface BlockStrategy {
     volatility: number
     weights?: Record<string, number>
   }
+  pair?: PairConfig
   rebalance: 'signal' | 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly'
   rebalanceDrift?: number
-  stops: { loss: number; trail: number; gain: number; days: number }
+  stops: BlockStops
 }
 
 export type GroupSection = 'enter' | 'exit' | 'short_enter' | 'short_exit' | 'rotation_only_if'
@@ -96,10 +121,17 @@ export type BlockParamTarget =
   | { kind: 'mix_n' }
   | { kind: 'mix_volatility' }
   | { kind: 'mix_weight'; ticker: string }
+  | { kind: 'pair_window' }
+  | { kind: 'pair_entry_z' }
+  | { kind: 'pair_exit_z' }
+  | { kind: 'pair_leg_pct' }
   | { kind: 'rebalance_drift' }
   | { kind: 'stop_loss' }
+  | { kind: 'stop_loss_window' }
   | { kind: 'stop_trail' }
+  | { kind: 'stop_trail_window' }
   | { kind: 'stop_gain' }
+  | { kind: 'stop_gain_window' }
   | { kind: 'stop_days' }
 
 export interface CompiledBlocks {
@@ -113,6 +145,19 @@ export interface BlockValidationIssue {
 }
 
 export const MAX_TAKE_PROFIT = 50 // 5000% — consistent between UI, validator, and compiler
+export const MIN_VOL_STOP_MULT = 0.5
+export const MAX_VOL_STOP_MULT = 20
+export const MIN_VOL_STOP_WINDOW = 5
+export const MAX_VOL_STOP_WINDOW = 250
+export const DEFAULT_VOL_STOP_WINDOW = 20
+export const DEFAULT_PAIR_CONFIG: PairConfig = {
+  assetA: 'SPY',
+  assetB: 'QQQ',
+  window: 120,
+  entryZ: 1.5,
+  exitZ: 0.2,
+  legPct: 50,
+}
 const MAX_PARAMS = 20
 const MAX_SERIES = 10
 const MAX_WINDOW = 2000
@@ -126,7 +171,7 @@ const REBALANCE_SET = new Set<BlockStrategy['rebalance']>([
   'quarterly',
   'yearly',
 ])
-const STYLE_SET = new Set<BlockStrategy['style']>(['rules', 'rotation', 'mix'])
+const STYLE_SET = new Set<BlockStrategy['style']>(['rules', 'rotation', 'mix', 'pair'])
 const SIZE_SET = new Set<BlockStrategy['size']['method']>(['slots', 'held', 'inverse_volatility'])
 const MIX_SET = new Set<BlockStrategy['mix']['method']>([
   'equal',
@@ -565,31 +610,79 @@ class Compiler {
     this.lines.push('')
     this.lines.push('# Risk protections')
     if (stops.loss > 0) {
-      const v = this.emitParam(
-        'stop_loss_pct',
-        'Stop loss',
-        computeBounds(stops.loss, 0.02, 0.3, 0.01, 0.005, 0.95, false),
-        { kind: 'stop_loss' }
-      )
-      this.lines.push(`stop_loss(${v})`)
+      if (stops.lossUnit === 'vol') {
+        const mult = this.emitParam(
+          'stop_loss_mult',
+          'Stop loss (x vol)',
+          computeBounds(stops.loss, MIN_VOL_STOP_MULT, MAX_VOL_STOP_MULT, 0.5, MIN_VOL_STOP_MULT, MAX_VOL_STOP_MULT, false),
+          { kind: 'stop_loss' }
+        )
+        const win = this.emitParam(
+          'stop_loss_days',
+          'Stop loss vol days',
+          computeBounds(stops.lossWindow ?? DEFAULT_VOL_STOP_WINDOW, MIN_VOL_STOP_WINDOW, MAX_VOL_STOP_WINDOW, 5, MIN_VOL_STOP_WINDOW, MAX_VOL_STOP_WINDOW, true),
+          { kind: 'stop_loss_window' }
+        )
+        this.lines.push(`stop_loss(${mult} * stdev(returns(close), ${win}))`)
+      } else {
+        const v = this.emitParam(
+          'stop_loss_pct',
+          'Stop loss',
+          computeBounds(stops.loss, 0.02, 0.3, 0.01, 0.005, 0.95, false),
+          { kind: 'stop_loss' }
+        )
+        this.lines.push(`stop_loss(${v})`)
+      }
     }
     if (stops.trail > 0) {
-      const v = this.emitParam(
-        'trailing_stop_pct',
-        'Trailing stop',
-        computeBounds(stops.trail, 0.02, 0.3, 0.01, 0.005, 0.95, false),
-        { kind: 'stop_trail' }
-      )
-      this.lines.push(`trailing_stop(${v})`)
+      if (stops.trailUnit === 'vol') {
+        const mult = this.emitParam(
+          'trailing_stop_mult',
+          'Trailing stop (x vol)',
+          computeBounds(stops.trail, MIN_VOL_STOP_MULT, MAX_VOL_STOP_MULT, 0.5, MIN_VOL_STOP_MULT, MAX_VOL_STOP_MULT, false),
+          { kind: 'stop_trail' }
+        )
+        const win = this.emitParam(
+          'trailing_stop_days',
+          'Trailing stop vol days',
+          computeBounds(stops.trailWindow ?? DEFAULT_VOL_STOP_WINDOW, MIN_VOL_STOP_WINDOW, MAX_VOL_STOP_WINDOW, 5, MIN_VOL_STOP_WINDOW, MAX_VOL_STOP_WINDOW, true),
+          { kind: 'stop_trail_window' }
+        )
+        this.lines.push(`trailing_stop(${mult} * stdev(returns(close), ${win}))`)
+      } else {
+        const v = this.emitParam(
+          'trailing_stop_pct',
+          'Trailing stop',
+          computeBounds(stops.trail, 0.02, 0.3, 0.01, 0.005, 0.95, false),
+          { kind: 'stop_trail' }
+        )
+        this.lines.push(`trailing_stop(${v})`)
+      }
     }
     if (stops.gain > 0) {
-      const v = this.emitParam(
-        'take_profit_pct',
-        'Take profit',
-        computeBounds(stops.gain, 0.05, 0.5, 0.01, 0.01, MAX_TAKE_PROFIT, false),
-        { kind: 'stop_gain' }
-      )
-      this.lines.push(`take_profit(${v})`)
+      if (stops.gainUnit === 'vol') {
+        const mult = this.emitParam(
+          'take_profit_mult',
+          'Take profit (x vol)',
+          computeBounds(stops.gain, MIN_VOL_STOP_MULT, MAX_VOL_STOP_MULT, 0.5, MIN_VOL_STOP_MULT, MAX_VOL_STOP_MULT, false),
+          { kind: 'stop_gain' }
+        )
+        const win = this.emitParam(
+          'take_profit_days',
+          'Take profit vol days',
+          computeBounds(stops.gainWindow ?? DEFAULT_VOL_STOP_WINDOW, MIN_VOL_STOP_WINDOW, MAX_VOL_STOP_WINDOW, 5, MIN_VOL_STOP_WINDOW, MAX_VOL_STOP_WINDOW, true),
+          { kind: 'stop_gain_window' }
+        )
+        this.lines.push(`take_profit(${mult} * stdev(returns(close), ${win}))`)
+      } else {
+        const v = this.emitParam(
+          'take_profit_pct',
+          'Take profit',
+          computeBounds(stops.gain, 0.05, 0.5, 0.01, 0.01, MAX_TAKE_PROFIT, false),
+          { kind: 'stop_gain' }
+        )
+        this.lines.push(`take_profit(${v})`)
+      }
     }
     if (stops.days > 0) {
       const v = this.emitParam(
@@ -699,6 +792,54 @@ export function compileBlocksWithMap(strategy: BlockStrategy): CompiledBlocks {
 
     c.emitRebalance(strategy, 'monthly')
     c.emitStops(strategy.stops)
+  } else if (strategy.style === 'pair') {
+    const pair = strategy.pair ?? DEFAULT_PAIR_CONFIG
+    const a = canonicalTicker(pair.assetA.trim()) || ''
+    const b = canonicalTicker(pair.assetB.trim()) || ''
+    const qa = JSON.stringify(a)
+    const qb = JSON.stringify(b)
+    c.lines.push('# Pair trade: hold one asset against another when their spread stretches')
+    c.lines.push('# Requires "Short positions" enabled in Assumptions.')
+    const winVar = c.emitParam(
+      'lookback',
+      'Spread days',
+      computeBounds(pair.window, 30, 252, 10, 5, MAX_WINDOW, true),
+      { kind: 'pair_window' }
+    )
+    const entryVar = c.emitParam(
+      'entry_z',
+      'Entry z-score',
+      computeBounds(pair.entryZ, 0.5, 3, 0.25, 0.1, 10, false),
+      { kind: 'pair_entry_z' }
+    )
+    const exitVar = c.emitParam(
+      'exit_z',
+      'Exit z-score',
+      computeBounds(pair.exitZ, 0, 1, 0.1, 0, 10, false),
+      { kind: 'pair_exit_z' }
+    )
+    const legPctVar = c.emitParam(
+      'leg_pct',
+      'Size per leg (%)',
+      computeBounds(pair.legPct, 5, 100, 5, 1, 250, false),
+      { kind: 'pair_leg_pct' }
+    )
+    c.lines.push(`z = zscore(log(series(${qa})) - log(series(${qb})), ${winVar})`)
+    c.lines.push(`b_long = bars_since(z < -${entryVar})`)
+    c.lines.push(`b_short = bars_since(z > ${entryVar})`)
+    c.lines.push(`b_exit = bars_since(abs(z) < ${exitVar})`)
+    c.lines.push('long_age = where(known(b_long), b_long, 1000000)')
+    c.lines.push('short_age = where(known(b_short), b_short, 1000000)')
+    c.lines.push('exit_age = where(known(b_exit), b_exit, 1000000)')
+    c.lines.push('long_a = known(b_long) and (long_age < exit_age) and (long_age < short_age)')
+    c.lines.push('short_a = known(b_short) and (short_age < exit_age) and (short_age < long_age)')
+    c.lines.push('side_a = where(long_a, 1, where(short_a, -1, 0))')
+    c.lines.push(`leg = ${legPctVar} / 100`)
+    c.lines.push(`leg_a = where(is_asset(${qa}), side_a * leg, 0)`)
+    c.lines.push(`leg_b = where(is_asset(${qb}), -side_a * leg, 0)`)
+    c.lines.push('target(leg_a + leg_b)')
+    c.lines.push('rebalance("daily")')
+    c.emitStops(strategy.stops)
   } else {
     c.lines.push('# Fixed mix: hold every asset with chosen weights')
     if (strategy.mix.method === 'equal') {
@@ -798,10 +939,13 @@ export function isPercentBlockParam(strategy: BlockStrategy, target: BlockParamT
   switch (target.kind) {
     case 'mix_volatility':
     case 'rebalance_drift':
-    case 'stop_loss':
-    case 'stop_trail':
-    case 'stop_gain':
       return true
+    case 'stop_loss':
+      return (strategy.stops.lossUnit ?? 'pct') === 'pct'
+    case 'stop_trail':
+      return (strategy.stops.trailUnit ?? 'pct') === 'pct'
+    case 'stop_gain':
+      return (strategy.stops.gainUnit ?? 'pct') === 'pct'
     case 'operand_value': {
       const grp = getSectionGroup(strategy, target.section)
       const cond = grp ? findConditionInGroup(grp, target.conditionId) : null
@@ -853,14 +997,28 @@ export function getBlockParamValue(
       return strategy.mix.volatility
     case 'mix_weight':
       return strategy.mix.weights?.[target.ticker]
+    case 'pair_window':
+      return (strategy.pair ?? DEFAULT_PAIR_CONFIG).window
+    case 'pair_entry_z':
+      return (strategy.pair ?? DEFAULT_PAIR_CONFIG).entryZ
+    case 'pair_exit_z':
+      return (strategy.pair ?? DEFAULT_PAIR_CONFIG).exitZ
+    case 'pair_leg_pct':
+      return (strategy.pair ?? DEFAULT_PAIR_CONFIG).legPct
     case 'rebalance_drift':
       return strategy.rebalanceDrift
     case 'stop_loss':
       return strategy.stops.loss
+    case 'stop_loss_window':
+      return strategy.stops.lossWindow ?? DEFAULT_VOL_STOP_WINDOW
     case 'stop_trail':
       return strategy.stops.trail
+    case 'stop_trail_window':
+      return strategy.stops.trailWindow ?? DEFAULT_VOL_STOP_WINDOW
     case 'stop_gain':
       return strategy.stops.gain
+    case 'stop_gain_window':
+      return strategy.stops.gainWindow ?? DEFAULT_VOL_STOP_WINDOW
     case 'stop_days':
       return strategy.stops.days
   }
@@ -998,20 +1156,49 @@ export function applyBlockParamValue(
           weights: { ...(strategy.mix.weights ?? {}), [target.ticker]: value },
         },
       }
+    case 'pair_window':
+      return {
+        ...strategy,
+        pair: { ...(strategy.pair ?? DEFAULT_PAIR_CONFIG), window: Math.round(value) },
+      }
+    case 'pair_entry_z':
+      return {
+        ...strategy,
+        pair: { ...(strategy.pair ?? DEFAULT_PAIR_CONFIG), entryZ: value },
+      }
+    case 'pair_exit_z':
+      return {
+        ...strategy,
+        pair: { ...(strategy.pair ?? DEFAULT_PAIR_CONFIG), exitZ: value },
+      }
+    case 'pair_leg_pct':
+      return {
+        ...strategy,
+        pair: { ...(strategy.pair ?? DEFAULT_PAIR_CONFIG), legPct: value },
+      }
     case 'rebalance_drift':
       return { ...strategy, rebalanceDrift: value }
     case 'stop_loss':
       return { ...strategy, stops: { ...strategy.stops, loss: value } }
+    case 'stop_loss_window':
+      return { ...strategy, stops: { ...strategy.stops, lossWindow: Math.round(value) } }
     case 'stop_trail':
       return { ...strategy, stops: { ...strategy.stops, trail: value } }
+    case 'stop_trail_window':
+      return { ...strategy, stops: { ...strategy.stops, trailWindow: Math.round(value) } }
     case 'stop_gain':
       return { ...strategy, stops: { ...strategy.stops, gain: value } }
+    case 'stop_gain_window':
+      return { ...strategy, stops: { ...strategy.stops, gainWindow: Math.round(value) } }
     case 'stop_days':
       return { ...strategy, stops: { ...strategy.stops, days: Math.max(0, Math.round(value)) } }
   }
 }
 
-export function validateBlocks(strategy: BlockStrategy): BlockValidationIssue[] {
+export function validateBlocks(
+  strategy: BlockStrategy,
+  selectedTickers?: readonly string[]
+): BlockValidationIssue[] {
   const issues: BlockValidationIssue[] = []
   const tickers = new Set<string>()
 
@@ -1152,6 +1339,79 @@ export function validateBlocks(strategy: BlockStrategy): BlockValidationIssue[] 
       issues.push({ id: 'rotation', message: 'Assets to hold must be a whole number from 1 to 50.' })
     }
     if (strategy.rotation.onlyIf) checkGroup(strategy.rotation.onlyIf, 1)
+  } else if (strategy.style === 'pair') {
+    const pair = strategy.pair
+    if (!pair) {
+      issues.push({ id: 'pair', message: 'Choose two assets for the pair strategy.' })
+    } else {
+      const rawA = pair.assetA.trim()
+      const rawB = pair.assetB.trim()
+      const canonA = rawA ? canonicalTicker(rawA) : ''
+      const canonB = rawB ? canonicalTicker(rawB) : ''
+      if (!canonA || !TICKER_RE.test(canonA)) {
+        issues.push({ id: 'pair', message: 'Choose a valid ticker for Asset A.' })
+      } else {
+        tickers.add(canonA)
+      }
+      if (!canonB || !TICKER_RE.test(canonB)) {
+        issues.push({ id: 'pair', message: 'Choose a valid ticker for Asset B.' })
+      } else {
+        tickers.add(canonB)
+      }
+      if (canonA && canonB && canonA === canonB) {
+        issues.push({ id: 'pair', message: 'Asset A and Asset B must be two different assets.' })
+      }
+      if (selectedTickers !== undefined) {
+        if (selectedTickers.length < 2) {
+          issues.push({
+            id: 'pair',
+            message: 'Pair mode needs at least two selected assets above.',
+          })
+        } else if (canonA && canonB && TICKER_RE.test(canonA) && TICKER_RE.test(canonB)) {
+          const selectedSet = new Set(selectedTickers.map((t) => canonicalTicker(t)))
+          const hasA = selectedSet.has(canonA)
+          const hasB = selectedSet.has(canonB)
+          if (!hasA && !hasB) {
+            issues.push({
+              id: 'pair',
+              message: `Pair assets ${canonA} and ${canonB} are not currently selected above. Select them or pick two selected assets.`,
+            })
+          } else if (!hasA) {
+            issues.push({
+              id: 'pair',
+              message: `Pair asset ${canonA} is no longer selected above. Select ${canonA} or pick another asset.`,
+            })
+          } else if (!hasB) {
+            issues.push({
+              id: 'pair',
+              message: `Pair asset ${canonB} is no longer selected above. Select ${canonB} or pick another asset.`,
+            })
+          }
+        }
+      }
+      if (
+        !Number.isFinite(pair.window) ||
+        !Number.isInteger(pair.window) ||
+        pair.window < 5 ||
+        pair.window > MAX_WINDOW
+      ) {
+        issues.push({
+          id: 'pair',
+          message: `Spread window must be a whole number from 5 to ${MAX_WINDOW} bars.`,
+        })
+      }
+      if (!Number.isFinite(pair.entryZ) || pair.entryZ <= 0 || pair.entryZ > 10) {
+        issues.push({ id: 'pair', message: 'Entry z-score must be above 0 and at most 10.' })
+      }
+      if (!Number.isFinite(pair.exitZ) || pair.exitZ < 0 || pair.exitZ > 10) {
+        issues.push({ id: 'pair', message: 'Exit z-score must be between 0 and 10.' })
+      } else if (Number.isFinite(pair.entryZ) && pair.exitZ >= pair.entryZ) {
+        issues.push({ id: 'pair', message: 'Exit z-score must be below the entry z-score.' })
+      }
+      if (!Number.isFinite(pair.legPct) || pair.legPct < 1 || pair.legPct > 250) {
+        issues.push({ id: 'pair', message: 'Size per leg must be between 1% and 250%.' })
+      }
+    }
   } else {
     if (strategy.mix.method === 'inverse_volatility' || strategy.mix.method === 'fixed_volatility') {
       if (!Number.isInteger(strategy.mix.n) || strategy.mix.n < 2 || strategy.mix.n > MAX_WINDOW) {
@@ -1186,16 +1446,44 @@ export function validateBlocks(strategy: BlockStrategy): BlockValidationIssue[] 
     })
   }
 
-  const { loss, trail, gain, days } = strategy.stops
-  if (!Number.isFinite(loss) || loss < 0 || loss >= 1) {
-    issues.push({ id: 'stops', message: 'Stop loss must be between 0% and 99%.' })
+  const { loss, trail, gain, days, lossUnit, lossWindow, trailUnit, trailWindow, gainUnit, gainWindow } =
+    strategy.stops
+  const checkStop = (
+    label: string,
+    val: number,
+    unit: StopUnit | undefined,
+    win: number | undefined,
+    pctMax: number,
+    pctMaxLabel: string
+  ) => {
+    if (!Number.isFinite(val) || val < 0) {
+      issues.push({ id: 'stops', message: `${label} cannot be negative.` })
+      return
+    }
+    if (val === 0) return
+    if (unit === 'vol') {
+      if (val < MIN_VOL_STOP_MULT || val > MAX_VOL_STOP_MULT) {
+        issues.push({
+          id: 'stops',
+          message: `${label} multiple must be between ${MIN_VOL_STOP_MULT} and ${MAX_VOL_STOP_MULT}.`,
+        })
+      }
+      const w = win ?? DEFAULT_VOL_STOP_WINDOW
+      if (!Number.isFinite(w) || !Number.isInteger(w) || w < MIN_VOL_STOP_WINDOW || w > MAX_VOL_STOP_WINDOW) {
+        issues.push({
+          id: 'stops',
+          message: `${label} volatility window must be a whole number from ${MIN_VOL_STOP_WINDOW} to ${MAX_VOL_STOP_WINDOW} bars.`,
+        })
+      }
+    } else if (val >= pctMax && pctMax === 1) {
+      issues.push({ id: 'stops', message: `${label} must be between 0% and ${pctMaxLabel}.` })
+    } else if (val > pctMax) {
+      issues.push({ id: 'stops', message: `${label} must be between 0% and ${pctMaxLabel}.` })
+    }
   }
-  if (!Number.isFinite(trail) || trail < 0 || trail >= 1) {
-    issues.push({ id: 'stops', message: 'Trailing stop must be between 0% and 99%.' })
-  }
-  if (!Number.isFinite(gain) || gain < 0 || gain > MAX_TAKE_PROFIT) {
-    issues.push({ id: 'stops', message: `Take profit must be between 0% and ${MAX_TAKE_PROFIT * 100}%.` })
-  }
+  checkStop('Stop loss', loss, lossUnit, lossWindow, 1, '99%')
+  checkStop('Trailing stop', trail, trailUnit, trailWindow, 1, '99%')
+  checkStop('Take profit', gain, gainUnit, gainWindow, MAX_TAKE_PROFIT, `${MAX_TAKE_PROFIT * 100}%`)
   if (!Number.isFinite(days) || !Number.isInteger(days) || days < 0 || days > 100000) {
     issues.push({ id: 'stops', message: 'Max hold days must be a whole number from 0 to 100,000.' })
   }
@@ -1367,12 +1655,55 @@ export function sanitizeBlocks(raw: unknown): BlockStrategy | null {
     weights: cleanWeights,
   }
 
+  let pair: PairConfig = { ...DEFAULT_PAIR_CONFIG }
+  if (rec.pair && typeof rec.pair === 'object' && !Array.isArray(rec.pair)) {
+    const pRec = rec.pair as Record<string, unknown>
+    const rawA = typeof pRec.assetA === 'string' ? pRec.assetA.trim() : ''
+    const rawB = typeof pRec.assetB === 'string' ? pRec.assetB.trim() : ''
+    const canonA = rawA ? canonicalTicker(rawA) : ''
+    const canonB = rawB ? canonicalTicker(rawB) : ''
+    const validA = Boolean(canonA && TICKER_RE.test(canonA))
+    const validB = Boolean(canonB && TICKER_RE.test(canonB))
+    if (style === 'pair' && (!validA || !validB || canonA === canonB)) {
+      return null
+    }
+    const windowVal =
+      typeof pRec.window === 'number' && Number.isFinite(pRec.window)
+        ? Math.min(MAX_WINDOW, Math.max(5, Math.round(pRec.window)))
+        : DEFAULT_PAIR_CONFIG.window
+    const entryZ =
+      typeof pRec.entryZ === 'number' && Number.isFinite(pRec.entryZ)
+        ? Math.min(10, Math.max(0.1, pRec.entryZ))
+        : DEFAULT_PAIR_CONFIG.entryZ
+    const rawExitZ =
+      typeof pRec.exitZ === 'number' && Number.isFinite(pRec.exitZ)
+        ? Math.min(10, Math.max(0, pRec.exitZ))
+        : DEFAULT_PAIR_CONFIG.exitZ
+    const exitZ = rawExitZ >= entryZ ? Math.max(0, Number((entryZ - 0.1).toFixed(2))) : rawExitZ
+    const legPct =
+      typeof pRec.legPct === 'number' && Number.isFinite(pRec.legPct)
+        ? Math.min(250, Math.max(1, pRec.legPct))
+        : DEFAULT_PAIR_CONFIG.legPct
+    pair = {
+      assetA: validA ? canonA : DEFAULT_PAIR_CONFIG.assetA,
+      assetB: validB ? canonB : DEFAULT_PAIR_CONFIG.assetB,
+      window: windowVal,
+      entryZ,
+      exitZ,
+      legPct,
+    }
+  } else if (style === 'pair') {
+    return null
+  }
+
   const rebalance: BlockStrategy['rebalance'] =
     typeof rec.rebalance === 'string' && REBALANCE_SET.has(rec.rebalance as BlockStrategy['rebalance'])
       ? (rec.rebalance as BlockStrategy['rebalance'])
       : style === 'rules'
         ? 'signal'
-        : 'monthly'
+        : style === 'pair'
+          ? 'daily'
+          : 'monthly'
 
   const rebalanceDrift =
     typeof rec.rebalanceDrift === 'number' && Number.isFinite(rec.rebalanceDrift)
@@ -1385,11 +1716,36 @@ export function sanitizeBlocks(raw: unknown): BlockStrategy | null {
     const clamped = Math.min(hi, Math.max(lo, v))
     return whole ? Math.round(clamped) : clamped
   }
+  const sanitizeStopField = (
+    rawVal: unknown,
+    rawUnit: unknown,
+    rawWin: unknown,
+    pctHi: number
+  ): { val: number; unit?: StopUnit; win?: number } => {
+    if (rawUnit === 'vol') {
+      const val =
+        typeof rawVal === 'number' && Number.isFinite(rawVal) && rawVal > 0
+          ? Math.min(MAX_VOL_STOP_MULT, Math.max(MIN_VOL_STOP_MULT, rawVal))
+          : 0
+      const win =
+        typeof rawWin === 'number' && Number.isFinite(rawWin)
+          ? Math.min(MAX_VOL_STOP_WINDOW, Math.max(MIN_VOL_STOP_WINDOW, Math.round(rawWin)))
+          : DEFAULT_VOL_STOP_WINDOW
+      return { val, unit: 'vol', win }
+    }
+    return { val: clamp(rawVal, 0, pctHi) }
+  }
+  const lossS = sanitizeStopField(stRec.loss, stRec.lossUnit, stRec.lossWindow, 0.95)
+  const trailS = sanitizeStopField(stRec.trail, stRec.trailUnit, stRec.trailWindow, 0.95)
+  const gainS = sanitizeStopField(stRec.gain, stRec.gainUnit, stRec.gainWindow, MAX_TAKE_PROFIT)
   const stops: BlockStrategy['stops'] = {
-    loss: clamp(stRec.loss, 0, 0.95),
-    trail: clamp(stRec.trail, 0, 0.95),
-    gain: clamp(stRec.gain, 0, MAX_TAKE_PROFIT),
+    loss: lossS.val,
+    trail: trailS.val,
+    gain: gainS.val,
     days: clamp(stRec.days, 0, 100000, true),
+    ...(lossS.unit ? { lossUnit: lossS.unit, lossWindow: lossS.win } : {}),
+    ...(trailS.unit ? { trailUnit: trailS.unit, trailWindow: trailS.win } : {}),
+    ...(gainS.unit ? { gainUnit: gainS.unit, gainWindow: gainS.win } : {}),
   }
 
   return {
@@ -1402,6 +1758,7 @@ export function sanitizeBlocks(raw: unknown): BlockStrategy | null {
     limit,
     rotation,
     mix,
+    pair,
     rebalance,
     rebalanceDrift,
     stops,
@@ -1483,9 +1840,27 @@ function describeGroup(group: Group): string {
 
 function describeStops(stops: BlockStrategy['stops']): string {
   const parts: string[] = []
-  if (stops.loss > 0) parts.push(`${fmtPct(stops.loss)} stop loss`)
-  if (stops.trail > 0) parts.push(`${fmtPct(stops.trail)} trailing stop`)
-  if (stops.gain > 0) parts.push(`${fmtPct(stops.gain)} take profit`)
+  if (stops.loss > 0) {
+    parts.push(
+      stops.lossUnit === 'vol'
+        ? `${fmtNum(stops.loss)}× ${stops.lossWindow ?? DEFAULT_VOL_STOP_WINDOW}-bar daily volatility stop loss`
+        : `${fmtPct(stops.loss)} stop loss`
+    )
+  }
+  if (stops.trail > 0) {
+    parts.push(
+      stops.trailUnit === 'vol'
+        ? `${fmtNum(stops.trail)}× ${stops.trailWindow ?? DEFAULT_VOL_STOP_WINDOW}-bar daily volatility trailing stop`
+        : `${fmtPct(stops.trail)} trailing stop`
+    )
+  }
+  if (stops.gain > 0) {
+    parts.push(
+      stops.gainUnit === 'vol'
+        ? `${fmtNum(stops.gain)}× ${stops.gainWindow ?? DEFAULT_VOL_STOP_WINDOW}-bar daily volatility take profit`
+        : `${fmtPct(stops.gain)} take profit`
+    )
+  }
   if (stops.days > 0) parts.push(`${stops.days}-bar max hold`)
   return parts.length > 0 ? ` Protections: ${parts.join(', ')}.` : ''
 }
@@ -1542,6 +1917,13 @@ export function describeBlocks(strategy: BlockStrategy): string {
         : ''
     const reb = describeRebalance(strategy.rebalance, strategy.rebalanceDrift)
     return `Hold the ${strategy.rotation.keep} ${strategy.rotation.keep === 1 ? 'asset' : 'assets'} with the ${dir} ${score}${filter}, ${reb}.${stopsText}`
+  }
+
+  if (strategy.style === 'pair') {
+    const pair = strategy.pair ?? DEFAULT_PAIR_CONFIG
+    const a = canonicalTicker(pair.assetA.trim()) || 'Asset A'
+    const b = canonicalTicker(pair.assetB.trim()) || 'Asset B'
+    return `Pair ${a} against ${b} over ${pair.window} bars: enter opposite legs at ${fmtNum(pair.legPct)}% each when spread z-score exceeds ${fmtNum(pair.entryZ)}, exit below ${fmtNum(pair.exitZ)}.${stopsText}`
   }
 
   const mixText =

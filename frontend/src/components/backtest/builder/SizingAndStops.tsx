@@ -1,8 +1,14 @@
 import React, { useId } from 'react'
 import {
+  DEFAULT_VOL_STOP_WINDOW,
   MAX_TAKE_PROFIT,
+  MAX_VOL_STOP_MULT,
+  MAX_VOL_STOP_WINDOW,
+  MIN_VOL_STOP_MULT,
+  MIN_VOL_STOP_WINDOW,
   type BlockStrategy,
   type BlockValidationIssue,
+  type StopUnit,
 } from '../../../utils/backtest/blocks.ts'
 import { REBALANCE_OPTIONS } from '../../../utils/backtest/blocksMeta.ts'
 import NumberField from '../NumberField.tsx'
@@ -186,172 +192,232 @@ export default function SizingAndStops({ strategy, issues, onChange }: SizingAnd
         </div>
       ) : null}
 
-      <div className="bt-compact-row">
-        <div className="bt-compact-inline">
-          <label htmlFor={rebId} className="bt-label">
-            Rebalance
-          </label>
-          <select
-            id={rebId}
-            className="bt-select bt-select--inline"
-            value={strategy.rebalance}
-            title={activeRebMeta.meaning}
-            onChange={(e) => {
-              const nextReb = e.target.value as BlockStrategy['rebalance']
-              onChange({
-                ...strategy,
-                rebalance: nextReb,
-                rebalanceDrift: nextReb === 'signal' ? 0 : strategy.rebalanceDrift,
-              })
-            }}
-          >
-            {REBALANCE_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+      {strategy.style !== 'pair' ? (
+        <div className="bt-compact-row">
+          <div className="bt-compact-inline">
+            <label htmlFor={rebId} className="bt-label">
+              Rebalance
+            </label>
+            <select
+              id={rebId}
+              className="bt-select bt-select--inline"
+              value={strategy.rebalance}
+              title={activeRebMeta.meaning}
+              onChange={(e) => {
+                const nextReb = e.target.value as BlockStrategy['rebalance']
+                onChange({
+                  ...strategy,
+                  rebalance: nextReb,
+                  rebalanceDrift: nextReb === 'signal' ? 0 : strategy.rebalanceDrift,
+                })
+              }}
+            >
+              {REBALANCE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
 
-          {strategy.rebalance !== 'signal' ? (
-            <>
-              <label htmlFor={driftToggleId} className="bt-mini-check">
-                <input
-                  id={driftToggleId}
-                  type="checkbox"
-                  checked={driftEnabled}
-                  onChange={(e) =>
-                    onChange({
-                      ...strategy,
-                      rebalanceDrift: e.target.checked ? 0.05 : 0,
-                    })
-                  }
-                />
-                <span>Only if off by</span>
-              </label>
-              {driftEnabled ? (
-                <label htmlFor={driftInputId} className="bt-inline-num-wrap">
-                  <NumberField
-                    id={driftInputId}
-                    ariaLabel="Rebalance drift threshold in percentage points"
-                    value={pctDisplay(strategy.rebalanceDrift ?? 0.05)}
-                    min={0.5}
-                    max={95}
-                    step={0.5}
-                    clamp={false}
-                    onCommit={(pts) =>
-                      onChange({ ...strategy, rebalanceDrift: pts / 100 })
+            {strategy.rebalance !== 'signal' ? (
+              <>
+                <label htmlFor={driftToggleId} className="bt-mini-check">
+                  <input
+                    id={driftToggleId}
+                    type="checkbox"
+                    checked={driftEnabled}
+                    onChange={(e) =>
+                      onChange({
+                        ...strategy,
+                        rebalanceDrift: e.target.checked ? 0.05 : 0,
+                      })
                     }
                   />
-                  <span className="bt-inline-text">pts</span>
+                  <span>Only if off by</span>
                 </label>
-              ) : null}
-            </>
-          ) : null}
+                {driftEnabled ? (
+                  <label htmlFor={driftInputId} className="bt-inline-num-wrap">
+                    <NumberField
+                      id={driftInputId}
+                      ariaLabel="Rebalance drift threshold in percentage points"
+                      value={pctDisplay(strategy.rebalanceDrift ?? 0.05)}
+                      min={0.5}
+                      max={95}
+                      step={0.5}
+                      clamp={false}
+                      onCommit={(pts) =>
+                        onChange({ ...strategy, rebalanceDrift: pts / 100 })
+                      }
+                    />
+                    <span className="bt-inline-text">pts</span>
+                  </label>
+                ) : null}
+              </>
+            ) : null}
+          </div>
+          <span className="bt-field-note">{activeRebMeta.meaning}</span>
         </div>
-        <span className="bt-field-note">{activeRebMeta.meaning}</span>
-      </div>
+      ) : null}
 
       <div className="bt-compact-row">
         <span className="bt-label">Protections</span>
         <div className="bt-stops-compact">
-          <div className="bt-stop-chip">
-            <label htmlFor={lossId} className="bt-mini-check">
-              <input
-                id={lossId}
-                type="checkbox"
-                checked={strategy.stops.loss > 0}
-                onChange={(e) =>
-                  onChange({
-                    ...strategy,
-                    stops: { ...strategy.stops, loss: e.target.checked ? 0.1 : 0 },
-                  })
-                }
-              />
-              <span>Stop loss</span>
-            </label>
-            {strategy.stops.loss > 0 ? (
-              <span className="bt-inline-num-wrap">
-                <NumberField
-                  ariaLabel="Stop loss percent"
-                  value={pctDisplay(strategy.stops.loss)}
-                  min={0.5}
-                  max={95}
-                  step={1}
-                  clamp={false}
-                  onCommit={(v) =>
-                    onChange({ ...strategy, stops: { ...strategy.stops, loss: v / 100 } })
-                  }
-                />
-                <span className="bt-inline-text">%</span>
-              </span>
-            ) : null}
-          </div>
+          {(
+            [
+              {
+                key: 'loss' as const,
+                unitKey: 'lossUnit' as const,
+                winKey: 'lossWindow' as const,
+                id: lossId,
+                label: 'Stop loss',
+                defaultPct: 0.1,
+                defaultVol: 3,
+                pctMin: 0.5,
+                pctMax: 95,
+                pctStep: 1,
+              },
+              {
+                key: 'trail' as const,
+                unitKey: 'trailUnit' as const,
+                winKey: 'trailWindow' as const,
+                id: trailId,
+                label: 'Trailing stop',
+                defaultPct: 0.12,
+                defaultVol: 3,
+                pctMin: 0.5,
+                pctMax: 95,
+                pctStep: 1,
+              },
+              {
+                key: 'gain' as const,
+                unitKey: 'gainUnit' as const,
+                winKey: 'gainWindow' as const,
+                id: gainId,
+                label: 'Take profit',
+                defaultPct: 0.2,
+                defaultVol: 4,
+                pctMin: 1,
+                pctMax: MAX_TAKE_PROFIT * 100,
+                pctStep: 5,
+              },
+            ] as const
+          ).map((cfg) => {
+            const val = strategy.stops[cfg.key]
+            const unit: StopUnit = strategy.stops[cfg.unitKey] === 'vol' ? 'vol' : 'pct'
+            const win = strategy.stops[cfg.winKey] ?? DEFAULT_VOL_STOP_WINDOW
+            const enabled = val > 0
+            return (
+              <div key={cfg.key} className="bt-stop-chip">
+                <label htmlFor={cfg.id} className="bt-mini-check">
+                  <input
+                    id={cfg.id}
+                    type="checkbox"
+                    checked={enabled}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        onChange({
+                          ...strategy,
+                          stops: {
+                            ...strategy.stops,
+                            [cfg.key]: unit === 'vol' ? cfg.defaultVol : cfg.defaultPct,
+                            ...(unit === 'vol' ? { [cfg.winKey]: win } : {}),
+                          },
+                        })
+                      } else {
+                        onChange({
+                          ...strategy,
+                          stops: { ...strategy.stops, [cfg.key]: 0 },
+                        })
+                      }
+                    }}
+                  />
+                  <span>{cfg.label}</span>
+                </label>
 
-          <div className="bt-stop-chip">
-            <label htmlFor={trailId} className="bt-mini-check">
-              <input
-                id={trailId}
-                type="checkbox"
-                checked={strategy.stops.trail > 0}
-                onChange={(e) =>
-                  onChange({
-                    ...strategy,
-                    stops: { ...strategy.stops, trail: e.target.checked ? 0.12 : 0 },
-                  })
-                }
-              />
-              <span>Trailing stop</span>
-            </label>
-            {strategy.stops.trail > 0 ? (
-              <span className="bt-inline-num-wrap">
-                <NumberField
-                  ariaLabel="Trailing stop percent"
-                  value={pctDisplay(strategy.stops.trail)}
-                  min={0.5}
-                  max={95}
-                  step={1}
-                  clamp={false}
-                  onCommit={(v) =>
-                    onChange({ ...strategy, stops: { ...strategy.stops, trail: v / 100 } })
-                  }
-                />
-                <span className="bt-inline-text">%</span>
-              </span>
-            ) : null}
-          </div>
+                {enabled ? (
+                  <div className="bt-stop-controls">
+                    {unit === 'vol' ? (
+                      <NumberField
+                        ariaLabel={`${cfg.label} volatility multiple`}
+                        value={val}
+                        min={MIN_VOL_STOP_MULT}
+                        max={MAX_VOL_STOP_MULT}
+                        step={0.5}
+                        clamp={false}
+                        onCommit={(nextVal) =>
+                          onChange({
+                            ...strategy,
+                            stops: { ...strategy.stops, [cfg.key]: nextVal },
+                          })
+                        }
+                      />
+                    ) : (
+                      <NumberField
+                        ariaLabel={`${cfg.label} percent`}
+                        value={pctDisplay(val)}
+                        min={cfg.pctMin}
+                        max={cfg.pctMax}
+                        step={cfg.pctStep}
+                        clamp={false}
+                        onCommit={(v) =>
+                          onChange({
+                            ...strategy,
+                            stops: { ...strategy.stops, [cfg.key]: v / 100 },
+                          })
+                        }
+                      />
+                    )}
 
-          <div className="bt-stop-chip">
-            <label htmlFor={gainId} className="bt-mini-check">
-              <input
-                id={gainId}
-                type="checkbox"
-                checked={strategy.stops.gain > 0}
-                onChange={(e) =>
-                  onChange({
-                    ...strategy,
-                    stops: { ...strategy.stops, gain: e.target.checked ? 0.2 : 0 },
-                  })
-                }
-              />
-              <span>Take profit</span>
-            </label>
-            {strategy.stops.gain > 0 ? (
-              <span className="bt-inline-num-wrap">
-                <NumberField
-                  ariaLabel="Take profit percent"
-                  value={pctDisplay(strategy.stops.gain)}
-                  min={1}
-                  max={MAX_TAKE_PROFIT * 100}
-                  step={5}
-                  clamp={false}
-                  onCommit={(v) =>
-                    onChange({ ...strategy, stops: { ...strategy.stops, gain: v / 100 } })
-                  }
-                />
-                <span className="bt-inline-text">%</span>
-              </span>
-            ) : null}
-          </div>
+                    <select
+                      aria-label={`${cfg.label} unit`}
+                      className="bt-select bt-select--inline bt-select--compact"
+                      value={unit}
+                      onChange={(e) => {
+                        const nextUnit = (e.target.value === 'vol' ? 'vol' : 'pct') as StopUnit
+                        if (nextUnit === unit) return
+                        const nextStops = { ...strategy.stops }
+                        if (nextUnit === 'vol') {
+                          nextStops[cfg.unitKey] = 'vol'
+                          nextStops[cfg.key] = cfg.defaultVol
+                          nextStops[cfg.winKey] = win
+                        } else {
+                          delete nextStops[cfg.unitKey]
+                          delete nextStops[cfg.winKey]
+                          nextStops[cfg.key] = cfg.defaultPct
+                        }
+                        onChange({ ...strategy, stops: nextStops })
+                      }}
+                    >
+                      <option value="pct">%</option>
+                      <option value="vol">x daily volatility</option>
+                    </select>
+
+                    {unit === 'vol' ? (
+                      <span className="bt-inline-num-wrap">
+                        <span className="bt-inline-text">over</span>
+                        <NumberField
+                          ariaLabel={`${cfg.label} volatility window in bars`}
+                          value={win}
+                          min={MIN_VOL_STOP_WINDOW}
+                          max={MAX_VOL_STOP_WINDOW}
+                          step={5}
+                          whole
+                          clamp={false}
+                          onCommit={(nextWin) =>
+                            onChange({
+                              ...strategy,
+                              stops: { ...strategy.stops, [cfg.winKey]: nextWin },
+                            })
+                          }
+                        />
+                        <span className="bt-inline-text">bars</span>
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            )
+          })}
 
           <div className="bt-stop-chip">
             <label htmlFor={daysId} className="bt-mini-check">

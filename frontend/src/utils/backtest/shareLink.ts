@@ -176,6 +176,7 @@ export async function decodeSharedStrategy(token: string): Promise<SharedStrateg
         : 'Shared strategy'
     const rawKind: StrategyKind = rawStrat.kind === 'blocks' ? 'blocks' : 'script'
     const blocks = rawStrat.blocks !== undefined ? sanitizeBlocks(rawStrat.blocks) : null
+    if (rawKind === 'blocks' && blocks === null) return null
     const kind: StrategyKind = rawKind === 'blocks' && blocks !== null ? 'blocks' : 'script'
     const script =
       kind === 'blocks' && blocks !== null

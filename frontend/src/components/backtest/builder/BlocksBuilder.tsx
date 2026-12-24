@@ -2,6 +2,7 @@ import React, { useEffect, useId, useMemo, useState } from 'react'
 import { useMarketStore } from '../../../store/useMarketStore.ts'
 import {
   compileBlocks,
+  DEFAULT_PAIR_CONFIG,
   describeBlocks,
   validateBlocks,
   type BlockStrategy,
@@ -41,6 +42,11 @@ const STYLE_CARDS: readonly {
     title: 'Fixed mix',
     description: 'Hold everything with chosen weights.',
   },
+  {
+    id: 'pair',
+    title: 'Pair',
+    description: 'Hold one asset against another on spread.',
+  },
 ]
 
 const TEXT_INPUT_TYPES = new Set([
@@ -78,6 +84,12 @@ export default function BlocksBuilder({
   const mixMethodId = useId()
   const mixNId = useId()
   const mixVolId = useId()
+  const pairAId = useId()
+  const pairBId = useId()
+  const pairWinId = useId()
+  const pairEntryId = useId()
+  const pairExitId = useId()
+  const pairLegId = useId()
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
   const shortToggleId = useId()
   const shortExitToggleId = useId()
@@ -107,12 +119,17 @@ export default function BlocksBuilder({
   }, [canUndo, canRedo, onUndo, onRedo])
 
   const summary = useMemo(() => describeBlocks(strategy), [strategy])
-  const issues = useMemo(() => validateBlocks(strategy), [strategy])
+  const issues = useMemo(
+    () => validateBlocks(strategy, selectedTickers),
+    [strategy, selectedTickers]
+  )
   const generatedScript = useMemo(() => compileBlocks(strategy), [strategy])
 
   const rotIssues = issues.filter((i) => i.id === 'rotation')
   const mixIssues = issues.filter((i) => i.id === 'mix')
+  const pairIssues = issues.filter((i) => i.id === 'pair')
   const generalIssues = issues.filter((i) => i.id === 'strategy')
+  const pairCfg = strategy.pair ?? DEFAULT_PAIR_CONFIG
 
   const handleCopyScript = async () => {
     try {
@@ -172,15 +189,30 @@ export default function BlocksBuilder({
               className={active ? 'bt-style-card is-active' : 'bt-style-card'}
               onClick={() => {
                 if (active) return
+                let nextPair = strategy.pair ?? { ...DEFAULT_PAIR_CONFIG }
+                if (card.id === 'pair' && selectedTickers.length >= 2) {
+                  const hasA = selectedTickers.includes(nextPair.assetA)
+                  const hasB = selectedTickers.includes(nextPair.assetB)
+                  if (!hasA || !hasB || nextPair.assetA === nextPair.assetB) {
+                    nextPair = {
+                      ...nextPair,
+                      assetA: selectedTickers[0],
+                      assetB: selectedTickers[1],
+                    }
+                  }
+                }
                 onChange({
                   ...strategy,
                   style: card.id,
+                  pair: nextPair,
                   rebalance:
                     card.id === 'rules'
                       ? 'signal'
-                      : strategy.rebalance === 'signal'
-                        ? 'monthly'
-                        : strategy.rebalance,
+                      : card.id === 'pair'
+                        ? 'daily'
+                        : strategy.rebalance === 'signal'
+                          ? 'monthly'
+                          : strategy.rebalance,
                 })
               }}
             >
@@ -576,6 +608,154 @@ export default function BlocksBuilder({
           {mixIssues.length > 0 ? (
             <ul className="bt-inline-errors" role="alert">
               {mixIssues.map((iss, idx) => (
+                <li key={idx}>{iss.message}</li>
+              ))}
+            </ul>
+          ) : null}
+        </section>
+      ) : null}
+
+      {strategy.style === 'pair' ? (
+        <section className="bt-builder-section">
+          <h4 className="bt-builder-heading">Pair spread</h4>
+          <p className="bt-field-note">
+            Holds one asset long and the other short when their log price spread stretches.
+            Requires Short positions enabled in Assumptions below.
+          </p>
+          <div className="bt-pair-grid">
+            <div className="bt-field">
+              <label htmlFor={pairAId} className="bt-label">
+                Asset A
+              </label>
+              <select
+                id={pairAId}
+                className="bt-select mono"
+                value={pairCfg.assetA}
+                onChange={(e) =>
+                  onChange({
+                    ...strategy,
+                    pair: { ...pairCfg, assetA: e.target.value },
+                  })
+                }
+              >
+                {!selectedTickers.includes(pairCfg.assetA) && pairCfg.assetA ? (
+                  <option value={pairCfg.assetA}>
+                    {pairCfg.assetA} (not selected)
+                  </option>
+                ) : null}
+                {selectedTickers.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="bt-field">
+              <label htmlFor={pairBId} className="bt-label">
+                Asset B
+              </label>
+              <select
+                id={pairBId}
+                className="bt-select mono"
+                value={pairCfg.assetB}
+                onChange={(e) =>
+                  onChange({
+                    ...strategy,
+                    pair: { ...pairCfg, assetB: e.target.value },
+                  })
+                }
+              >
+                {!selectedTickers.includes(pairCfg.assetB) && pairCfg.assetB ? (
+                  <option value={pairCfg.assetB}>
+                    {pairCfg.assetB} (not selected)
+                  </option>
+                ) : null}
+                {selectedTickers.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="bt-field">
+              <label htmlFor={pairWinId} className="bt-label">
+                Spread window (bars)
+              </label>
+              <NumberField
+                id={pairWinId}
+                className="bt-input bt-input--num mono"
+                value={pairCfg.window}
+                min={5}
+                max={2000}
+                step={10}
+                whole
+                clamp={false}
+                onCommit={(window) =>
+                  onChange({ ...strategy, pair: { ...pairCfg, window } })
+                }
+              />
+            </div>
+
+            <div className="bt-field">
+              <label htmlFor={pairEntryId} className="bt-label">
+                Enter at z above
+              </label>
+              <NumberField
+                id={pairEntryId}
+                className="bt-input bt-input--num mono"
+                value={pairCfg.entryZ}
+                min={0.1}
+                max={10}
+                step={0.25}
+                clamp={false}
+                onCommit={(entryZ) =>
+                  onChange({ ...strategy, pair: { ...pairCfg, entryZ } })
+                }
+              />
+            </div>
+
+            <div className="bt-field">
+              <label htmlFor={pairExitId} className="bt-label">
+                Exit at z below
+              </label>
+              <NumberField
+                id={pairExitId}
+                className="bt-input bt-input--num mono"
+                value={pairCfg.exitZ}
+                min={0}
+                max={10}
+                step={0.1}
+                clamp={false}
+                onCommit={(exitZ) =>
+                  onChange({ ...strategy, pair: { ...pairCfg, exitZ } })
+                }
+              />
+            </div>
+
+            <div className="bt-field">
+              <label htmlFor={pairLegId} className="bt-label">
+                Size per leg (%)
+              </label>
+              <NumberField
+                id={pairLegId}
+                className="bt-input bt-input--num mono"
+                value={pairCfg.legPct}
+                min={1}
+                max={250}
+                step={5}
+                clamp={false}
+                onCommit={(legPct) =>
+                  onChange({ ...strategy, pair: { ...pairCfg, legPct } })
+                }
+              />
+            </div>
+          </div>
+
+          {pairIssues.length > 0 ? (
+            <ul className="bt-inline-errors" role="alert">
+              {pairIssues.map((iss, idx) => (
                 <li key={idx}>{iss.message}</li>
               ))}
             </ul>

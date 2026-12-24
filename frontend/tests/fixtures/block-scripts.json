@@ -114,5 +114,17 @@
   {
     "id": "29-mix-own-weights",
     "script": "# Fixed mix: hold every asset with chosen weights\nw_spy = param(\"SPY weight (%)\", 60, 0, 100, 5)\nw_tlt = param(\"TLT weight (%)\", 40, 0, 100, 5)\ntarget(where(is_asset(\"SPY\"), w_spy / 100, where(is_asset(\"TLT\"), w_tlt / 100, 0)))"
+  },
+  {
+    "id": "30-volatility-stops",
+    "script": "# Entry rules\nsma_days = param(\"Entry SMA days\", 200, 5, 300, 5)\nentry_sma = sma(close, sma_days)\nenter(close > entry_sma)\n\n# Risk protections\nstop_loss_mult = param(\"Stop loss (x vol)\", 3, 0.5, 20, 0.5)\nstop_loss_days = param(\"Stop loss vol days\", 20, 5, 250, 5)\nstop_loss(stop_loss_mult * stdev(returns(close), stop_loss_days))\ntrailing_stop_mult = param(\"Trailing stop (x vol)\", 2.5, 0.5, 20, 0.5)\ntrailing_stop_days = param(\"Trailing stop vol days\", 30, 5, 250, 5)\ntrailing_stop(trailing_stop_mult * stdev(returns(close), trailing_stop_days))\ntake_profit_mult = param(\"Take profit (x vol)\", 4, 0.5, 20, 0.5)\ntake_profit_days = param(\"Take profit vol days\", 20, 5, 250, 5)\ntake_profit(take_profit_mult * stdev(returns(close), take_profit_days))"
+  },
+  {
+    "id": "31-pair-spread",
+    "script": "# Pair trade: hold one asset against another when their spread stretches\n# Requires \"Short positions\" enabled in Assumptions.\nlookback = param(\"Spread days\", 120, 30, 252, 10)\nentry_z = param(\"Entry z-score\", 1.5, 0.5, 3, 0.25)\nexit_z = param(\"Exit z-score\", 0.2, 0, 1, 0.1)\nleg_pct = param(\"Size per leg (%)\", 50, 5, 100, 5)\nz = zscore(log(series(\"SPY\")) - log(series(\"QQQ\")), lookback)\nb_long = bars_since(z < -entry_z)\nb_short = bars_since(z > entry_z)\nb_exit = bars_since(abs(z) < exit_z)\nlong_age = where(known(b_long), b_long, 1000000)\nshort_age = where(known(b_short), b_short, 1000000)\nexit_age = where(known(b_exit), b_exit, 1000000)\nlong_a = known(b_long) and (long_age < exit_age) and (long_age < short_age)\nshort_a = known(b_short) and (short_age < exit_age) and (short_age < long_age)\nside_a = where(long_a, 1, where(short_a, -1, 0))\nleg = leg_pct / 100\nleg_a = where(is_asset(\"SPY\"), side_a * leg, 0)\nleg_b = where(is_asset(\"QQQ\"), -side_a * leg, 0)\ntarget(leg_a + leg_b)\nrebalance(\"daily\")"
+  },
+  {
+    "id": "32-pair-with-vol-stop",
+    "script": "# Pair trade: hold one asset against another when their spread stretches\n# Requires \"Short positions\" enabled in Assumptions.\nlookback = param(\"Spread days\", 90, 30, 252, 10)\nentry_z = param(\"Entry z-score\", 2, 0.5, 3, 0.25)\nexit_z = param(\"Exit z-score\", 0.5, 0, 1, 0.1)\nleg_pct = param(\"Size per leg (%)\", 40, 5, 100, 5)\nz = zscore(log(series(\"SPY\")) - log(series(\"GLD\")), lookback)\nb_long = bars_since(z < -entry_z)\nb_short = bars_since(z > entry_z)\nb_exit = bars_since(abs(z) < exit_z)\nlong_age = where(known(b_long), b_long, 1000000)\nshort_age = where(known(b_short), b_short, 1000000)\nexit_age = where(known(b_exit), b_exit, 1000000)\nlong_a = known(b_long) and (long_age < exit_age) and (long_age < short_age)\nshort_a = known(b_short) and (short_age < exit_age) and (short_age < long_age)\nside_a = where(long_a, 1, where(short_a, -1, 0))\nleg = leg_pct / 100\nleg_a = where(is_asset(\"SPY\"), side_a * leg, 0)\nleg_b = where(is_asset(\"GLD\"), -side_a * leg, 0)\ntarget(leg_a + leg_b)\nrebalance(\"daily\")\n\n# Risk protections\nstop_loss_mult = param(\"Stop loss (x vol)\", 3, 0.5, 20, 0.5)\nstop_loss_days = param(\"Stop loss vol days\", 20, 5, 250, 5)\nstop_loss(stop_loss_mult * stdev(returns(close), stop_loss_days))"
   }
 ]

@@ -6,6 +6,7 @@ import { useBacktestStore } from '../../store/useBacktestStore.ts'
 import { useMarketStore, useResolvedDateRange } from '../../store/useMarketStore.ts'
 import {
   compileBlocksWithMap,
+  describeBlocks,
   extractBlockParamValues,
   isPercentBlockParam,
   validateBlocks,
@@ -21,6 +22,7 @@ import {
 } from '../../utils/backtest/results.ts'
 import {
   BACKTEST_TEMPLATES,
+  getTemplateById,
   type BacktestTemplate,
 } from '../../utils/backtest/templates.ts'
 import type { TickerIngestionStatus } from '../../utils/ingestion.ts'
@@ -40,14 +42,53 @@ export interface BacktestViewProps {
 
 const AUTO_UPDATE_MS_BLOCKS = 600
 const AUTO_UPDATE_MS_SCRIPT = 1500
+const NARROW_LAYOUT_MAX_PX = 900
+
+function getStrategyOneSentenceSummary(
+  strategy: {
+    id: string
+    kind: 'script' | 'blocks'
+    script: string
+    blocks: Parameters<typeof describeBlocks>[0] | null
+  }
+): string {
+  if (strategy.kind === 'blocks' && strategy.blocks) {
+    return describeBlocks(strategy.blocks)
+  }
+  const tpl = getTemplateById(strategy.id)
+  if (tpl?.summary) return tpl.summary
+  const firstComment = strategy.script
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => line.startsWith('#') && line.replace(/^#+\s*/, '').length > 0)
+  if (firstComment) return firstComment.replace(/^#+\s*/, '')
+  return 'Custom script strategy.'
+}
 
 export default function BacktestView({ statuses, neededTickers }: BacktestViewProps) {
   const autoId = useId()
+  const narrowParamsId = useId()
   const resultsAnchorRef = useRef<HTMLDivElement>(null)
   const pendingManualScrollRef = useRef(false)
+  const pendingScrollAfterCollapseRef = useRef(false)
   const prevRunningRef = useRef(false)
 
   const [editorCollapsed, setEditorCollapsed] = useState(false)
+  const [isNarrow, setIsNarrow] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= NARROW_LAYOUT_MAX_PX : false
+  )
+  const [narrowEditorCollapsed, setNarrowEditorCollapsed] = useState(false)
+  const [narrowParamsOpen, setNarrowParamsOpen] = useState(false)
+  const [showAllTemplates, setShowAllTemplates] = useState(false)
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return
+    const mq = window.matchMedia(`(max-width: ${NARROW_LAYOUT_MAX_PX}px)`)
+    const update = () => setIsNarrow(mq.matches)
+    update()
+    mq.addEventListener('change', update)
+    return () => mq.removeEventListener('change', update)
+  }, [])
 
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
   const dateRange = useResolvedDateRange()
@@ -135,8 +176,11 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
   )
 
   const blockIssues = useMemo(
-    () => (strategy.kind === 'blocks' && strategy.blocks ? validateBlocks(strategy.blocks) : []),
-    [strategy.kind, strategy.blocks]
+    () =>
+      strategy.kind === 'blocks' && strategy.blocks
+        ? validateBlocks(strategy.blocks, selectedTickers)
+        : [],
+    [strategy.kind, strategy.blocks, selectedTickers]
   )
 
   const percentParams = useMemo(() => {
@@ -243,8 +287,23 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
     currentDataFingerprint,
   ])
 
+  const focusResultsHeading = useCallback(() => {
+    const root = resultsAnchorRef.current
+    if (!root) return
+    const heading = root.querySelector<HTMLElement>('#bt-sec-summary h2, h2, h3') ?? root
+    if (heading !== root && !heading.hasAttribute('tabindex')) {
+      heading.setAttribute('tabindex', '-1')
+    }
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    heading.scrollIntoView({
+      behavior: reduced ? 'auto' : 'smooth',
+      block: 'start',
+    })
+    heading.focus({ preventScroll: true })
+  }, [])
+
   // Turn on "Update automatically" after the first successful run (if user hasn't toggled it yet),
-  // and on narrow screens (<1200px) scroll results into view and focus the heading after manual run.
+  // collapse editor on narrow screens (<=900px) after a reader-started run, and move focus/scroll to results.
   useEffect(() => {
     const wasRunning = prevRunningRef.current
     prevRunningRef.current = isRunning
@@ -252,17 +311,25 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
       markFirstSuccessfulRun()
       if (pendingManualScrollRef.current) {
         pendingManualScrollRef.current = false
-        if (window.innerWidth < 1200 && resultsAnchorRef.current) {
-          const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-          resultsAnchorRef.current.scrollIntoView({
-            behavior: reduced ? 'auto' : 'smooth',
-            block: 'start',
-          })
-          resultsAnchorRef.current.focus({ preventScroll: true })
+        if (window.innerWidth <= NARROW_LAYOUT_MAX_PX) {
+          setNarrowEditorCollapsed(true)
+          setNarrowParamsOpen(false)
+          pendingScrollAfterCollapseRef.current = true
+        } else if (window.innerWidth < 1200) {
+          focusResultsHeading()
         }
       }
     }
-  }, [isRunning, runData, markFirstSuccessfulRun])
+  }, [isRunning, runData, markFirstSuccessfulRun, focusResultsHeading])
+
+  useEffect(() => {
+    if (!pendingScrollAfterCollapseRef.current) return
+    pendingScrollAfterCollapseRef.current = false
+    const raf = window.requestAnimationFrame(() => {
+      focusResultsHeading()
+    })
+    return () => window.cancelAnimationFrame(raf)
+  }, [narrowEditorCollapsed, runData, focusResultsHeading])
 
   // Fulfill a queued manual run once the current script check passes and all required prices load.
   useEffect(() => {
@@ -385,8 +452,18 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
   const canUndoBlocks = Boolean(stratHist && stratHist.past.length > 0)
   const canRedoBlocks = Boolean(stratHist && stratHist.future.length > 0)
   const hasAnyOutput = Boolean(runError || problemInfo || (runData && runData.reason === null))
+  const isDesktopCollapsed = !isNarrow && editorCollapsed
+  const isNarrowCollapsed = isNarrow && narrowEditorCollapsed
+  const strategySummary = useMemo(() => getStrategyOneSentenceSummary(strategy), [strategy])
+  const visibleTemplateGroups =
+    isNarrow && !showAllTemplates ? groupedTemplates.slice(0, 1) : groupedTemplates
+  const hasParams = Boolean(checkResult?.ok && checkResult.params.length > 0)
+  const usesShort = Boolean(
+    (checkResult?.ok && checkResult.uses_short) ||
+      (strategy.kind === 'blocks' && strategy.blocks?.style === 'pair')
+  )
 
-  const layoutClass = editorCollapsed
+  const layoutClass = isDesktopCollapsed
     ? 'bt-view bt-layout is-editor-collapsed'
     : hasAnyOutput
       ? 'bt-view bt-layout has-results'
@@ -394,8 +471,71 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
 
   return (
     <div className={layoutClass}>
+      <div className="bt-status-live sr-only" aria-live="polite">
+        {busy
+          ? busyLabel
+          : runError
+            ? `Backtest failed: ${runError.message}`
+            : runData?.reason === null
+              ? 'Backtest complete.'
+              : ''}
+      </div>
+
       <div className="bt-editor-col">
-        {editorCollapsed ? (
+        {isNarrowCollapsed ? (
+          <div className="bt-narrow-bar" role="region" aria-label="Collapsed strategy summary">
+            <div className="bt-narrow-bar-head">
+              <div className="bt-narrow-bar-copy">
+                <strong className="bt-narrow-bar-name">{strategy.name}</strong>
+                <p className="bt-narrow-bar-summary">{strategySummary}</p>
+              </div>
+              <div className="bt-narrow-bar-actions">
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setNarrowEditorCollapsed(false)}
+                >
+                  Edit strategy
+                </button>
+                {hasParams ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    aria-expanded={narrowParamsOpen}
+                    aria-controls={narrowParamsId}
+                    onClick={() => setNarrowParamsOpen((open) => !open)}
+                  >
+                    <span>Parameters</span>
+                    <span aria-hidden="true">{narrowParamsOpen ? ' ▴' : ' ▾'}</span>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={busy || hardDisabledReason !== null}
+                  onClick={handleRequestRun}
+                >
+                  {busy ? busyLabel : 'Run backtest'}
+                </button>
+              </div>
+            </div>
+            {hasParams && narrowParamsOpen && checkResult?.ok ? (
+              <div id={narrowParamsId} className="bt-narrow-bar-params">
+                <ParameterControls
+                  params={checkResult.params}
+                  values={resolvedParams}
+                  hasAdjustedSaved={
+                    strategy.kind === 'blocks' ? hasAdjustedBlockParams : hadAdjustedScriptParams
+                  }
+                  percentParams={percentParams}
+                  disabled={!isCurrentScriptChecked}
+                  onChange={setParam}
+                  onReset={resetParams}
+                />
+              </div>
+            ) : null}
+          </div>
+        ) : isDesktopCollapsed ? (
           <div className="bt-collapsed-bar">
             <button
               type="button"
@@ -474,16 +614,6 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
               </div>
             }
           >
-            <div className="bt-status-live sr-only" aria-live="polite">
-              {busy
-                ? busyLabel
-                : runError
-                  ? `Backtest failed: ${runError.message}`
-                  : runData?.reason === null
-                    ? 'Backtest complete.'
-                    : ''}
-            </div>
-
             {waitingReason ? (
               <p className="bt-disabled-reason" role="status">
                 {waitingReason}
@@ -609,7 +739,7 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
             <AssumptionsPanel
               settings={settings}
               benchmark={benchmark}
-              usesShort={Boolean(checkResult?.ok && checkResult.uses_short)}
+              usesShort={usesShort}
               onUpdateSettings={updateSettings}
               onChangeBenchmark={setBenchmark}
               onReset={resetSettings}
@@ -685,7 +815,7 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
             subtitle="Pick any template to load and run in one click, or build your own in the editor."
           >
             <div className="bt-starter-groups">
-              {groupedTemplates.map(({ group, items }) => (
+              {visibleTemplateGroups.map(({ group, items }) => (
                 <div key={group} className="bt-starter-section">
                   <h3 className="bt-starter-section-title">{group}</h3>
                   <div className="bt-starter-grid">
@@ -707,6 +837,18 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
                   </div>
                 </div>
               ))}
+              {isNarrow && groupedTemplates.length > 1 ? (
+                <div className="bt-starter-more-row">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    aria-expanded={showAllTemplates}
+                    onClick={() => setShowAllTemplates((prev) => !prev)}
+                  >
+                    {showAllTemplates ? 'Show fewer templates' : 'Show all templates'}
+                  </button>
+                </div>
+              ) : null}
             </div>
           </Card>
         ) : null}

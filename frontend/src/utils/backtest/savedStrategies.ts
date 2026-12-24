@@ -86,6 +86,7 @@ export function sanitizeSavedStrategy(raw: unknown): SavedStrategy | null {
 
   const rawKind: StrategyKind = rec.kind === 'blocks' ? 'blocks' : 'script'
   const blocks = rec.blocks !== undefined ? sanitizeBlocks(rec.blocks) : null
+  if (rawKind === 'blocks' && blocks === null) return null
   const kind: StrategyKind = rawKind === 'blocks' && blocks !== null ? 'blocks' : 'script'
 
   const script =
