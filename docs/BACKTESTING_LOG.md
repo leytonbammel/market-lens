@@ -43,9 +43,12 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
   of the profit made by the best trades.
 - "Run all checks" in Does it hold up? runs what has not run yet, one after the other, with Cancel. The
   "Own weights" template opens as blocks.
+- A strategy that did nothing says why: the entry rule was never true (with how often each of its
+  conditions was), exit always came first, or a stop kept assets waiting for the rule to restart.
 
 ## In progress
-- Nothing. Take the next idea below.
+- `rules` in the response has how often each rule and each of its conditions was true; the page does not
+  show it yet.
 
 ## Ideas, by value
 - Open, high and low prices: intraday stops and fills at the open. Needs a database change.

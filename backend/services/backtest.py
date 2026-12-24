@@ -65,6 +65,7 @@ class Simulation:
     warnings: list[str]
     bust: bool
     deposits: np.ndarray  # money added at the end of the day, part of that day's equity
+    kept_out: int = 0  # asset days spent waiting for a rule to restart after a stop
 
     @property
     def growth(self) -> np.ndarray:
@@ -375,6 +376,7 @@ def simulate(
     book = _Book(market.tickers, settings, index, prices)
     state = np.zeros(count, dtype=int)  # the side wanted: 1, 0 or -1
     blocked = np.zeros(count, dtype=int)  # the side a stop closed, until its rule restarts
+    kept_out = np.zeros(count, dtype=int)  # days on which only that kept an asset out
     extreme = np.zeros(count)  # the best price since the entry
     bars_held = np.zeros(count, dtype=int)
     pending = np.full(count, np.nan)
@@ -531,6 +533,8 @@ def simulate(
                 state[j] = 1
             elif short_in and not short_out and blocked[j] >= 0:
                 state[j] = -1
+            elif blocked[j] and not (long_out if blocked[j] > 0 else short_out):
+                kept_out[j] += 1
 
     def admit(i: int, before: np.ndarray):
         """Turns away new positions beyond max_positions, the lowest ranked first."""
@@ -625,7 +629,8 @@ def simulate(
         warnings.append(f"The account was wiped out on {index[i]:%Y-%m-%d}. The test stops there.")
     final = i if bust else size - 1
     book.mark_open(final, prices[final])
-    return Simulation(index, equity, weights, traded, costs, book.trades, book.pnl, warnings, bust, deposits)
+    return Simulation(index, equity, weights, traded, costs, book.trades, book.pnl, warnings, bust, deposits,
+                      int(kept_out.sum()))
 
 
 def _volatility(market: Market, window: int) -> np.ndarray:
@@ -991,6 +996,7 @@ def report(
         "excluded": market.excluded,
         "params": program.params,
         "warnings": warnings,
+        "kept_out": sim.kept_out,
         "dates": dates,
         "equity": [stats._num(v, 2) for v in line],
         "account": _account(sim, held, settings.capital) if settings.deposit else None,

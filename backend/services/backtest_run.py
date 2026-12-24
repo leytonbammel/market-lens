@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from services import backtest, backtest_checks, correlation, stats
+from services import backtest, backtest_checks, backtest_rules, correlation, stats
 from services.backtest_lang import Program, ScriptError, check
 
 # Simulations keep a processor busy, and the other pages need one too.
@@ -90,7 +90,12 @@ async def execute(
             against = (benchmark, prices[benchmark] if benchmark in prices.columns else empty)
             if not stats.is_investable(benchmark, kinds):
                 against = (benchmark, empty)
-        return backtest.report(prepared, settings, bills, against, (start, known_until))
+        out = backtest.report(prepared, settings, bills, against, (start, known_until))
+        out["rules"] = backtest_rules.activity(prepared, script, params)
+        out["warnings"] += backtest_rules.explain(
+            prepared, out["rules"], len(out["trades"]), out.pop("kept_out")
+        )
+        return out
 
     async with _slots:
         return await asyncio.to_thread(work), complete

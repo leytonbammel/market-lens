@@ -154,19 +154,28 @@ def _short(text: str) -> str:
 
 
 def _text(node: tuple) -> str:
-    """The normal form as script text, for messages."""
+    """The normal form as script text that means the same."""
     kind, *parts = node
     if kind == "num":
-        return f"{parts[0]:g}"
+        short = f"{parts[0]:g}"
+        return short if float(short) == parts[0] else repr(parts[0])
     if kind == "str":
         return f'"{parts[0]}"'
     if kind == "name":
         return parts[0]
     if kind == "call":
         return f"{parts[0]}({', '.join(map(_text, parts[1:]))})"
+
+    def inner(part: tuple) -> str:
+        return _text(part) if part[0] in ("num", "str", "name", "call") else f"({_text(part)})"
+
     if kind in ("not", "neg"):
-        return ("not " if kind == "not" else "-") + _text(parts[0])
-    return f" {kind} ".join(map(_text, parts))
+        return ("not " if kind == "not" else "-") + inner(parts[0])
+    if kind in _COMPARE.values():  # sums may stand beside a comparison without brackets
+        return f" {kind} ".join(
+            _text(p) if p[0] in ("+", "-", "*", "/", "neg") else inner(p) for p in parts
+        )
+    return f" {kind} ".join(map(inner, parts))
 
 
 def _fail(node: tuple):
