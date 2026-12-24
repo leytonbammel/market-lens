@@ -57,6 +57,11 @@ describe('canAutoAdd', () => {
     expect(canAutoAdd(upload, 'sal', [spy], false)).toBe(false)
     // When Yahoo is down, the server answers with its FRED matches only.
     expect(canAutoAdd(cpi, 'cp', [cpi], false)).toBe(false)
+    // A FRED search result, even when its id was typed without the prefix.
+    const unrate = { ticker: 'FRED:UNRATE' }
+    expect(canAutoAdd(unrate, 'unemployment', [unrate], false)).toBe(false)
+    expect(canAutoAdd(unrate, 'unrate', [unrate], false)).toBe(false)
+    expect(canAutoAdd(unrate, 'fred:unrate', [unrate], false)).toBe(true)
     expect(canAutoAdd(spy, 'spy', [spy], true)).toBe(false)
     expect(canAutoAdd(undefined, 'spy', [], false)).toBe(false)
   })

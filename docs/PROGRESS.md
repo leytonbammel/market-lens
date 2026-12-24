@@ -66,7 +66,7 @@ Judgment calls (cost if wrong):
 - Preset messages (what the weights were fitted to) are not kept over a reload; the weights are.
 
 ## Next steps
-Wave 9 (next): FRED series search; walk-forward holdout; server-side dedupe of in-flight ingest jobs; calendar "show all";
+Wave 9 (next): walk-forward holdout; server-side dedupe of in-flight ingest jobs; calendar "show all";
 printable portfolio report. Then re-run the production check. Other ideas: weight holdings in the correlation "diversification" card; export a portfolio report;
 a second holdout split (walk-forward) so one split cannot win by chance; dedupe in-flight ingest jobs on the server.
 The branch is not merged or pushed.
@@ -89,7 +89,7 @@ The branch is not merged or pushed.
 
 - [x] Task 23 visual polish pass
 
-- [ ] Task 24 FRED search
+- [x] Task 24 FRED search
 - [ ] Task 25 walk-forward holdout
 - [ ] Task 26 ingest dedupe
 - [ ] Task 27 calendar show-all, printable report

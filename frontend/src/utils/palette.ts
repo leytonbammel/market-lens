@@ -26,6 +26,8 @@ export interface PaletteItem {
   badge?: string
   disabled?: boolean
   showWhenEmpty?: boolean
+  /** A FRED search result whose id was not typed: listed after every other match. */
+  looseMatch?: boolean
   payload: PalettePayload
 }
 
@@ -269,6 +271,7 @@ export function mergeRemoteAssetItems(
 
   const selectedSet = new Set(selectedTickers)
   const merged = [...baseItems]
+  const typedSeriesId = (matchedQuery ?? '').trim().toUpperCase().replace(/^FRED:/, '')
   const extraQueryTokens = matchedQuery
     ? matchedQuery
         .trim()
@@ -302,6 +305,7 @@ export function mergeRemoteAssetItems(
       badge: isAdded ? 'Added' : asset.type ? asset.type.toUpperCase() : undefined,
       disabled: !isAdded && isAtLimit,
       showWhenEmpty: false,
+      looseMatch: key.startsWith('FRED:') && key !== `FRED:${typedSeriesId}`,
       payload: { kind: 'asset', ticker: cleanTicker, name: asset.name },
     })
   }
@@ -365,6 +369,8 @@ export function scorePaletteItem(item: PaletteItem, rawQuery: string): number {
     }
     totalScore += tokenScore
   }
+
+  if (item.looseMatch) return 1
 
   // Exact full-query bonus on ticker or title
   if (tickerLower && tickerLower === normalized) {

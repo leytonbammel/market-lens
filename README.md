@@ -108,7 +108,7 @@ docker compose exec backend python seed_demo.py
 | `FRED:DCOILWTICO` | WTI Crude Oil |
 | `FRED:BAMLH0A0HYM2` | High Yield Credit Spread |
 
-These appear in search. Any other FRED series opens from the address bar, as in `http://localhost:5173/?t=SPY,FRED:UNRATE`.
+These always appear in search. With `FRED_API_KEY` set, search also finds every other FRED series by title or id (`unemployment`, `UNRATE`); start with `fred:` to search FRED only. If FRED does not answer, search offers just these six. Series with ids over 20 characters are not supported.
 
 ---
 
@@ -119,7 +119,7 @@ FastAPI serves interactive OpenAPI docs at [localhost:8000/docs](http://localhos
 | Method & Path | Description |
 |---|---|
 | `GET /health` | Health check |
-| `GET /assets/search?q=spy` | Search Yahoo Finance tickers and FRED series |
+| `GET /assets/search?q=spy` | Search Yahoo Finance tickers and, with `FRED_API_KEY` set, all FRED series |
 | `POST /assets/load` | Enqueue background ingestion jobs for 1–25 tickers (`force=true` bypasses the 12-hour fresh-data skip; fresh tickers are returned under `fresh`) |
 | `GET /assets/jobs?ids=a,b` | Poll Celery ingestion job states (`pending`, `running`, `retrying`, `ok`, `no_data`, `error`) |
 | `GET /assets/stats?tickers=...&start=...&end=...` | Per-asset return, volatility, Sharpe ratio, and max drawdown stats |

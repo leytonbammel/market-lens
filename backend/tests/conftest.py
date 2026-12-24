@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 os.environ["ALLOWED_HOSTS"] = "testserver"  # TestClient's Host header; read when main is imported
+os.environ.pop("FRED_API_KEY", None)  # no test may reach FRED with a real key
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 

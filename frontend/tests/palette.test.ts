@@ -139,6 +139,27 @@ describe('command palette utilities', () => {
     expect(googleHits.some((i) => i.id === 'asset:GOOGL')).toBe(true)
   })
 
+  it('ranks FRED search results below tickers unless the series id was typed', () => {
+    const search = (query: string, remote: { ticker: string; name: string }[]) =>
+      filterPaletteItems(mergeRemoteAssetItems(baseItems, remote, [], false, query), query)
+        .filter((i) => i.group === 'asset')
+        .map((i) => i.id.slice('asset:'.length))
+
+    const bullion = [
+      { ticker: 'IAU', name: 'iShares Bullion Trust' },
+      { ticker: 'FRED:BULLION1', name: 'Bullion Fixing Price' },
+      { ticker: 'FRED:X2', name: 'Bullion Imports' },
+    ]
+    expect(search('bullion', bullion)).toEqual(['IAU', 'FRED:BULLION1', 'FRED:X2'])
+
+    const unrate = [
+      { ticker: 'UNR', name: 'Unrated Bond Fund' },
+      { ticker: 'FRED:UNRATE', name: 'Unemployment Rate' },
+    ]
+    expect(search('unrate', unrate)[0]).toBe('FRED:UNRATE')
+    expect(search('fred:unrate', unrate)[0]).toBe('FRED:UNRATE')
+  })
+
   it('groups filtered items in canonical section order when query is empty', () => {
     const sections = groupPaletteItems(filterPaletteItems(baseItems, ''), '')
     expect(sections.map((s) => s.group)).toEqual([

@@ -440,6 +440,29 @@ test.describe('MarketLens smoke suite', () => {
     await expect(page).toHaveURL(/[?&]t=FRED(:|%3A)CPIAUCSL/)
   })
 
+  test('a queued Enter does not add a loose FRED search result, but adds an id typed in full', async ({
+    page,
+  }) => {
+    await mockAllApiRoutes(page)
+    await page.route('**/api/assets/search?*', (route) =>
+      route.fulfill({ json: [{ ticker: 'FRED:UNRATE', name: 'Unemployment Rate', type: 'macro' }] })
+    )
+    await page.goto('/')
+    const search = page.getByRole('combobox', { name: /Search ticker/i })
+    await search.fill('unemployment')
+    await search.press('Enter')
+    await expect(page.getByRole('option', { name: /FRED:UNRATE/ })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    await expect(page).not.toHaveURL(/[?&]t=/)
+
+    await search.fill('fred:unrate')
+    await search.press('Enter')
+    await expect(page).toHaveURL(/[?&]t=FRED(:|%3A)UNRATE/)
+    await expect(page.locator('.ticker-chip[title*="Unemployment Rate"]')).toBeVisible()
+  })
+
   test('a name that could not be looked up is asked for again', async ({ page }) => {
     await mockAllApiRoutes(page)
     let down = true

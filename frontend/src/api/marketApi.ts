@@ -398,7 +398,7 @@ export function useAssetSearch(query: string) {
   const trimmed = query.trim()
   return useQuery<AssetResult[]>({
     ...assetSearchQuery(trimmed),
-    // Names of imported series stay local: search queries are passed on to Yahoo.
+    // Names of imported series stay local: search queries are passed on to Yahoo and FRED.
     enabled: trimmed.length >= 1 && !trimmed.toLowerCase().startsWith('csv:'),
     retry: 1,
   })

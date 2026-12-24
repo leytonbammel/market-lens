@@ -17,7 +17,8 @@ function isExactMatch(ticker: string, query: string): boolean {
 
 /**
  * Whether Enter, pressed before the results arrived, may add the first option. A FRED match
- * must be typed in full: it is all the server returns while Yahoo is down.
+ * must be typed in full, prefix included: the server also returns loose FRED matches, and
+ * nothing else while Yahoo is down.
  */
 export function canAutoAdd(
   option: { ticker: string } | undefined,

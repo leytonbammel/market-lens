@@ -12,7 +12,7 @@ from routers.params import MAX_TICKERS, check_provider_ticker, is_valid_ticker, 
 from services.cache import cache_get, cache_set
 from services.correlation import asset_coverage, asset_series, asset_stats
 from services.csv_import import is_csv_ticker
-from services.data_fetch import sanitize_error_detail
+from services.data_fetch import has_fred_key, sanitize_error_detail, search_fred_series
 from services.fetch_log import plan_load, touch_and_get_fetch_logs
 from workers.celery_app import celery_app
 
@@ -44,23 +44,15 @@ YAHOO_TYPES = {
 SHARE_CLASS_RE = re.compile(r"([A-Za-z]{1,5})\.([ABab])")  # BRK.B, which Yahoo writes as BRK-B
 
 
-@router.get("/search")
-async def search_assets(q: str = Query(..., min_length=1)):
-    cache_key = f"search:v3:{q.lower().strip()}"
-    cached = cache_get(cache_key)
-    if cached is not None:
-        return cached
+SEARCH_TTL_SECONDS = 86400
+PARTIAL_SEARCH_TTL_SECONDS = 120  # without FRED's answer, which may be back soon
 
+
+async def _search_yahoo(query: str) -> list[dict] | None:
+    """Yahoo's matches that can be loaded, or None if it could not be asked."""
+    share_class = SHARE_CLASS_RE.fullmatch(query)
+    yahoo_query = "-".join(share_class.groups()).upper() if share_class else query
     results = []
-    q_lower = q.lower()
-
-    for ft in FRED_TICKERS:
-        if q_lower in ft["ticker"].lower() or q_lower in ft["name"].lower():
-            results.append(ft)
-
-    share_class = SHARE_CLASS_RE.fullmatch(q.strip())
-    yahoo_query = "-".join(share_class.groups()).upper() if share_class else q
-    yahoo_ok = False
     try:
         async with httpx.AsyncClient(timeout=10, headers={"User-Agent": "Mozilla/5.0"}) as client:
             resp = await client.get(
@@ -79,16 +71,69 @@ async def search_assets(q: str = Query(..., min_length=1)):
             name = quote.get("longname") or quote.get("shortname") or symbol
             type_str = YAHOO_TYPES.get(quote_type, "stock")
             results.append({"ticker": symbol, "name": name, "type": type_str})
-        yahoo_ok = True
     except Exception as exc:
         # Yahoo refuses some queries (such as "日本") with a 400: those have no match.
-        refused = isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 400
-        if not results and not refused:
-            raise HTTPException(status_code=503, detail="Yahoo Finance search is unavailable.")
-        # Otherwise the FRED matches are returned, without caching.
+        if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 400:
+            return []
+        return None
+    return results
 
-    if yahoo_ok:
-        cache_set(cache_key, results, ttl=86400)
+
+@router.get("/search")
+async def search_assets(q: str = Query(..., min_length=1)):
+    query = q.strip()
+    ask_fred = has_fred_key()
+    # Whether there is a key is part of the cache key, so adding one takes effect at once.
+    cache_key = f"search:v4:{'fred' if ask_fred else 'no-fred'}:{query.lower()}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    fred_only = query.lower().startswith("fred:")
+    fred_query = query[len("fred:"):].strip() if fred_only else query
+
+    async def nothing() -> list:
+        return []
+
+    yahoo, fred = await asyncio.gather(
+        nothing() if fred_only else _search_yahoo(query),
+        # A single letter matches too much to be of use.
+        search_fred_series(fred_query) if ask_fred and len(fred_query) > 1 else nothing(),
+    )
+
+    q_lower = query.lower()
+    built_in = [
+        item
+        for item in FRED_TICKERS
+        if q_lower in item["ticker"].lower() or q_lower in item["name"].lower()
+    ]
+    names = {item["ticker"]: item for item in FRED_TICKERS}
+    found = [
+        names.get(f"FRED:{series_id}")
+        or {"ticker": f"FRED:{series_id}", "name": title, "type": "macro"}
+        for series_id, title in fred or []
+        if is_valid_ticker(f"FRED:{series_id}")
+    ]
+
+    def rank(item: dict) -> int:
+        """Tickers typed in full first: Yahoo's, then FRED's."""
+        if item["ticker"].lower() == q_lower:
+            return 0
+        return 1 if item["ticker"].lower() == f"fred:{fred_query.lower()}" else 2
+
+    # Loose FRED matches come last (sorting keeps the order within a rank).
+    unique = {item["ticker"]: item for item in [*built_in, *(yahoo or []), *found]}
+    results = sorted(unique.values(), key=rank)
+
+    if not results and (yahoo is None or fred is None):
+        service = "Yahoo Finance" if yahoo is None else "FRED"
+        raise HTTPException(status_code=503, detail=f"{service} search is unavailable.")
+    if yahoo is not None:
+        cache_set(
+            cache_key,
+            results,
+            ttl=SEARCH_TTL_SECONDS if fred is not None else PARTIAL_SEARCH_TTL_SECONDS,
+        )
     return results
 
 

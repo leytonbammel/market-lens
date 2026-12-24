@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import re
@@ -22,6 +23,10 @@ yf.config.debug.hide_exceptions = False
 
 FRED_BASE_URL = "https://api.stlouisfed.org/fred/series/observations"
 FRED_SERIES_URL = "https://api.stlouisfed.org/fred/series"
+FRED_SEARCH_URL = "https://api.stlouisfed.org/fred/series/search"
+FRED_SEARCH_LIMIT = 10
+# Yahoo's tickers wait for this answer, so do not wait long.
+FRED_SEARCH_TIMEOUT_SECONDS = 4
 
 # Yahoo's explanations for a symbol or range it has no prices for. Any other reason
 # (server error, throttling, ...) is treated as transient.
@@ -262,4 +267,43 @@ async def fetch_fred_metadata(series_id: str) -> tuple[str, str] | None:
         return units, frequency
     except Exception as exc:  # its message may hold the URL, and so the API key
         logger.warning("No FRED metadata for %s (%s).", series_id, type(exc).__name__)
+        return None
+
+
+def has_fred_key() -> bool:
+    return bool(os.getenv("FRED_API_KEY", "").strip())
+
+
+async def search_fred_series(query: str) -> list[tuple[str, str]] | None:
+    """(id, title) of the FRED series matching `query`, or None if FRED could not be asked."""
+    searches = [("full_text", query)]
+    if re.fullmatch(r"[A-Za-z0-9_]+", query):  # the text search does not cover ids
+        searches.insert(0, ("series_id", query.upper()))
+
+    async def ask(client: httpx.AsyncClient, search_type: str, text: str) -> list[tuple[str, str]]:
+        resp = await client.get(
+            FRED_SEARCH_URL,
+            params={
+                "search_text": text,
+                "search_type": search_type,
+                "limit": FRED_SEARCH_LIMIT,
+                "api_key": os.getenv("FRED_API_KEY", "").strip(),
+                "file_type": "json",
+            },
+        )
+        if resp.status_code != 200:
+            logger.warning("FRED search answered HTTP %d.", resp.status_code)
+            raise RuntimeError("FRED search")
+        return [
+            (item["id"], item["title"])
+            for item in resp.json()["seriess"]
+            if isinstance(item.get("id"), str) and isinstance(item.get("title"), str)
+        ]
+
+    try:
+        async with httpx.AsyncClient(timeout=FRED_SEARCH_TIMEOUT_SECONDS) as client:
+            answers = await asyncio.gather(*(ask(client, *search) for search in searches))
+        return list(dict.fromkeys(match for answer in answers for match in answer))
+    except Exception as exc:  # its message may hold the URL, and so the API key
+        logger.warning("FRED search failed (%s).", type(exc).__name__)
         return None
