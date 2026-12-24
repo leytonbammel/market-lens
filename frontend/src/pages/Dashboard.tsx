@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useAssetCurrencies } from '../api/marketApi.ts'
 import AssetSearch from '../components/AssetSearch.tsx'
 import AssetStatsTable from '../components/AssetStatsTable.tsx'
 import Card from '../components/Card.tsx'
@@ -6,6 +7,7 @@ import CCFChart from '../components/CCFChart.tsx'
 import CointegrationCard from '../components/CointegrationCard.tsx'
 import CommandPalette from '../components/CommandPalette.tsx'
 import CorrelationHeatmap from '../components/CorrelationHeatmap.tsx'
+import CurrencyNotice from '../components/CurrencyNotice.tsx'
 import DateRangePicker from '../components/DateRangePicker.tsx'
 import EmptyState from '../components/EmptyState.tsx'
 import HeaderMoreMenu from '../components/HeaderMoreMenu.tsx'
@@ -31,7 +33,9 @@ import { useMissingNames } from '../hooks/useMissingNames.ts'
 import { useResolvedTheme } from '../hooks/useTheme.ts'
 import { useUrlSync } from '../hooks/useUrlSync.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
+import { getRatesToLoad, withRateStatuses } from '../utils/currency.ts'
 import { formatRangeToggleLabel } from '../utils/dates.ts'
+import { isJobTerminal } from '../utils/ingestion.ts'
 import { getPortfolioBenchmarkToLoad } from '../utils/portfolio.ts'
 import { getOverviewSections, getPairSections } from '../utils/sections.ts'
 import { matchGlobalShortcut } from '../utils/shortcuts.ts'
@@ -52,14 +56,39 @@ export default function Dashboard() {
   const portfolioBenchmark = useMarketStore((s) => s.portfolioBenchmark)
   const { resolvedTheme, toggleTheme } = useResolvedTheme()
   const queryString = useUrlSync()
-  const { statuses, retryTicker, retryAllFailed, isAnyLoading } = useIngestion(
+  const baseCurrency = useMarketStore((s) => s.baseCurrency)
+  const outsideStress = getStressBenchmarkToLoad(heatmapRegime, selectedTickers, stressBenchmark)
+  const outsidePortfolio = getPortfolioBenchmarkToLoad(
+    activeView,
     selectedTickers,
-    dateRange,
-    [
-      getStressBenchmarkToLoad(heatmapRegime, selectedTickers, stressBenchmark),
-      getPortfolioBenchmarkToLoad(activeView, selectedTickers, portfolioBenchmark),
-    ]
+    portfolioBenchmark
   )
+  // Benchmarks count too: a yen basket against SPY mixes currencies.
+  const compared = useMemo(
+    () => [
+      ...new Set(
+        [...selectedTickers, outsideStress, outsidePortfolio].filter((t): t is string => Boolean(t))
+      ),
+    ],
+    [selectedTickers, outsideStress, outsidePortfolio]
+  )
+  const { data: currencies, isError: currenciesFailed } = useAssetCurrencies(compared)
+  const rates = getRatesToLoad(currencies, baseCurrency)
+  const {
+    statuses: loadStatuses,
+    retryTicker,
+    retryAllFailed,
+    isAnyLoading: areAssetsLoading,
+  } = useIngestion(selectedTickers, dateRange, [outsideStress, outsidePortfolio, ...rates])
+  // The views wait for exchange rates as they do for prices; the chips show the prices alone.
+  const statuses = useMemo(
+    () =>
+      currenciesFailed ? loadStatuses : withRateStatuses(loadStatuses, currencies, baseCurrency),
+    [loadStatuses, currencies, currenciesFailed, baseCurrency]
+  )
+  const isAnyLoading =
+    areAssetsLoading ||
+    selectedTickers.some((t) => statuses[t] !== undefined && !isJobTerminal(statuses[t].state))
 
   useMissingNames(selectedTickers)
 
@@ -424,7 +453,7 @@ export default function Dashboard() {
       </header>
 
       <TickerChips
-        statuses={statuses}
+        statuses={loadStatuses}
         onRetryTicker={retryTicker}
         onRetryAllFailed={retryAllFailed}
         onImportCsv={openImport}
@@ -451,6 +480,11 @@ export default function Dashboard() {
             tabIndex={0}
             className="view-tabpanel"
           >
+            <CurrencyNotice
+              currencies={currencies}
+              statuses={loadStatuses}
+              onRetryTicker={retryTicker}
+            />
             <IngestionStatusContext.Provider value={statuses}>
               {renderActiveView()}
             </IngestionStatusContext.Provider>

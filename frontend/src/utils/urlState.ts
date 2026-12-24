@@ -1,3 +1,4 @@
+import { isBaseCurrency } from './currency.ts'
 import type { DatePreset, DatePresetMode, DateRange } from './dates.ts'
 import {
   DATE_PRESETS,
@@ -41,6 +42,8 @@ export interface ParsedUrlState {
   heatmapRegime?: HeatmapRegime
   stressBenchmark?: string
   portfolioBenchmark?: string
+  /** Null is "as quoted". */
+  baseCurrency?: string | null
 }
 
 export interface SerializableUrlState {
@@ -54,6 +57,8 @@ export interface SerializableUrlState {
   heatmapRegime?: HeatmapRegime
   stressBenchmark?: string
   portfolioBenchmark?: string
+  /** Null is "as quoted". */
+  baseCurrency?: string | null
 }
 
 const VALID_MIN_WINDOW = 10
@@ -182,6 +187,14 @@ export function parseUrlState(search: string, today: string = todayIso()): Parse
     result.portfolioBenchmark = DEFAULT_PORTFOLIO_BENCHMARK
   }
 
+  const rawBase = params.get('cur')?.trim().toUpperCase()
+  if (isBaseCurrency(rawBase)) {
+    result.hasParams = true
+    result.baseCurrency = rawBase
+  } else if (result.selectedTickers !== undefined) {
+    result.baseCurrency = null
+  }
+
   return result
 }
 
@@ -222,5 +235,6 @@ export function serializeUrlState(state: SerializableUrlState): string {
   if (state.portfolioBenchmark && state.portfolioBenchmark !== DEFAULT_PORTFOLIO_BENCHMARK) {
     parts.push(`bench_p=${encodeURIComponent(state.portfolioBenchmark)}`)
   }
+  if (state.baseCurrency) parts.push(`cur=${state.baseCurrency}`)
   return `?${parts.join('&')}`
 }

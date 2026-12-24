@@ -1404,6 +1404,34 @@ button {
   min-width: 0;
 }
 
+.currency-notice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.currency-notice .notice-banner {
+  flex-wrap: wrap;
+}
+
+.currency-notice .notice-banner-text {
+  flex-basis: 320px;
+  overflow-wrap: anywhere;
+}
+
+.currency-notice-control {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.stats-unit {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
 .heatmap-interactive {
   border-radius: var(--radius-control);
   outline-offset: 2px;
@@ -3305,6 +3333,7 @@ dialog.import-dialog {
   .weight-presets,
   .card-actions,
   .calendar-expand-bar,
+  .currency-notice-control,
   .notice-banner .btn {
     display: none !important;
   }

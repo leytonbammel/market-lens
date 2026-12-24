@@ -195,7 +195,10 @@ export default function AssetStatsTable() {
                     {row.kind === 'rate' ? <span className="kind-badge">rate</span> : null}
                     {isIndexLevel(row) ? <span className="kind-badge">index</span> : null}
                   </td>
-                  <td className="is-num mono">{formatLevel(row.last)}</td>
+                  <td className="is-num mono">
+                    {formatLevel(row.last)}
+                    {row.currency ? <span className="stats-unit"> {row.currency}</span> : null}
+                  </td>
                   <td className={`is-num mono ${toneClass(row.total_return)}`}>
                     {formatSignedPercent(row.total_return)}
                   </td>

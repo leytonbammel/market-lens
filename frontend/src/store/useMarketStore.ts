@@ -8,6 +8,7 @@ import {
   resolvePresetRange,
   todayIso,
 } from '../utils/dates.ts'
+import { isBaseCurrency } from '../utils/currency.ts'
 import type { HeatmapViewMode } from '../utils/heatmap.ts'
 import {
   DEFAULT_PORTFOLIO_BENCHMARK,
@@ -41,6 +42,8 @@ interface PersistedSlice {
   heatmapRegime: HeatmapRegime
   stressBenchmark: string
   portfolioBenchmark: string
+  /** Prices are converted to it; null shows them as quoted. */
+  baseCurrency: string | null
 }
 
 export interface MarketStore extends PersistedSlice {
@@ -71,6 +74,7 @@ export interface MarketStore extends PersistedSlice {
   setPortfolioWeights: (weights: Record<string, number>) => void
   resetPortfolioWeights: () => void
   setPortfolioBenchmark: (benchmark: string) => void
+  setBaseCurrency: (base: string | null) => void
   setAppliedWeightPreset: (preset: AppliedWeightPreset | null) => void
 
   setHeatmapClustered: (clustered: boolean) => void
@@ -185,6 +189,7 @@ function applyUrlOverrides(base: PersistedSlice): PersistedSlice {
     heatmapRegime: parsed.heatmapRegime ?? base.heatmapRegime,
     stressBenchmark: parsed.stressBenchmark ?? base.stressBenchmark,
     portfolioBenchmark: parsed.portfolioBenchmark ?? base.portfolioBenchmark,
+    baseCurrency: parsed.baseCurrency !== undefined ? parsed.baseCurrency : base.baseCurrency,
   }
 }
 
@@ -201,6 +206,7 @@ const initialPersisted: PersistedSlice = applyUrlOverrides({
   heatmapRegime: DEFAULT_REGIME,
   stressBenchmark: DEFAULT_STRESS_BENCHMARK,
   portfolioBenchmark: DEFAULT_PORTFOLIO_BENCHMARK,
+  baseCurrency: null,
 })
 
 export const useMarketStore = create<MarketStore>()(
@@ -338,6 +344,8 @@ export const useMarketStore = create<MarketStore>()(
           portfolioBenchmark: sanitizeBenchmark(benchmark, state.portfolioBenchmark),
         })),
 
+      setBaseCurrency: (base) => set({ baseCurrency: isBaseCurrency(base) ? base : null }),
+
       setAppliedWeightPreset: (appliedWeightPreset) => set({ appliedWeightPreset }),
 
       setHeatmapClustered: (heatmapClustered) => set({ heatmapClustered }),
@@ -367,6 +375,7 @@ export const useMarketStore = create<MarketStore>()(
         heatmapRegime: state.heatmapRegime,
         stressBenchmark: state.stressBenchmark,
         portfolioBenchmark: state.portfolioBenchmark,
+        baseCurrency: state.baseCurrency,
       }),
       merge: (persistedState, currentState) => {
         const persisted = (persistedState ?? {}) as Partial<PersistedSlice>
@@ -399,6 +408,7 @@ export const useMarketStore = create<MarketStore>()(
             persisted.portfolioBenchmark,
             currentState.portfolioBenchmark
           ),
+          baseCurrency: isBaseCurrency(persisted.baseCurrency) ? persisted.baseCurrency : null,
         }
         if (combined.focusPair && !isPairSelected(combined.focusPair, combined.selectedTickers)) {
           combined.focusPair = null

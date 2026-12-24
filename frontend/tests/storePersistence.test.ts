@@ -41,6 +41,7 @@ describe('stress settings across reloads', () => {
 
   it('keeps the portfolio benchmark apart from the stress benchmark', async () => {
     const first = await loadStore({ selectedTickers: ['XLK'], portfolioBenchmark: 'a/b' })
+    expect(first.store.getState().baseCurrency).toBeNull() // states saved before it existed
     expect(first.store.getState().portfolioBenchmark).toBe('SPY')
     first.store.getState().setPortfolioBenchmark('agg')
     first.store.getState().setPortfolioBenchmark('a/b') // refused

@@ -409,7 +409,7 @@ test.describe('MarketLens smoke suite', () => {
     await page.getByRole('button', { name: '1Y', exact: true }).click()
     await expect(page.locator('.notice-banner-tag', { hasText: 'Other range' })).toBeVisible()
     await expect(
-      page.getByText('Data changed since these weights were fitted - reapply.')
+      page.getByText('Data or currency changed since these weights were fitted - reapply.')
     ).toHaveCount(0)
 
     // Back to original range (2Y) where a fresh portfolio fetch has a new data_version -> shows stale-weights banner
@@ -418,7 +418,7 @@ test.describe('MarketLens smoke suite', () => {
     await page.getByRole('button', { name: '2Y', exact: true }).click()
     await page.getByLabel('Benchmark').selectOption('QQQ')
     await expect(
-      page.getByText('Data changed since these weights were fitted - reapply.')
+      page.getByText('Data or currency changed since these weights were fitted - reapply.')
     ).toBeVisible()
 
     // Reapply when preset returns a newer data_version (ver-ccc333) with the SAME weights:
@@ -427,7 +427,7 @@ test.describe('MarketLens smoke suite', () => {
     portfolioVersion = 'ver-ccc333'
     await page.getByRole('button', { name: 'Reapply' }).click()
     await expect(
-      page.getByText('Data changed since these weights were fitted - reapply.')
+      page.getByText('Data or currency changed since these weights were fitted - reapply.')
     ).toHaveCount(0)
     // Now dates match SAMPLE_DATES (2025-07-01 to 2025-12-01) -> In-sample
     await expect(page.locator('.notice-banner-tag', { hasText: /^In-sample$/ })).toBeVisible()
@@ -978,4 +978,74 @@ test.describe('MarketLens smoke suite', () => {
     await expect(printButton).toBeDisabled()
     await expect(page.locator('.portfolio-print-header')).toContainText('for the previous settings')
   })
+})
+
+for (const width of [1440, 390]) {
+  test(`mixed currencies are announced and can be converted at ${width}px`, async ({ page }) => {
+    const requests: string[] = []
+    const loaded: string[] = []
+    page.on('request', (req) => {
+      requests.push(req.url())
+      if (req.url().endsWith('/api/assets/load')) loaded.push(...req.postDataJSON().tickers)
+    })
+    await page.setViewportSize({ width, height: 900 })
+    await mockAllApiRoutes(page)
+
+    await page.goto('/?t=SPY,GLD&range=1Y&w=90&view=stats')
+    await expect(page.getByRole('table')).toBeVisible()
+    await expect(page.locator('.currency-notice')).toHaveCount(0)
+
+    // The default benchmark alone makes a yen basket a mixed comparison.
+    await page.goto('/?t=7203.T&range=1Y&w=90&view=portfolio')
+    const notice = page.locator('.currency-notice')
+    await expect(notice).toContainText('Mixed currencies')
+    await expect(notice).toContainText('JPY (7203.T), USD (SPY)')
+    const plain = requests.filter((url) => url.includes('/api/portfolio?'))
+    expect(plain.length).toBeGreaterThan(0)
+    expect(plain.every((url) => !url.includes('base='))).toBe(true)
+
+    await notice.getByLabel('Show in').selectOption('USD')
+    await expect(notice).toContainText('In USD')
+    await expect(notice).toContainText('7203.T (JPY)')
+    await expect.poll(() => loaded.includes('JPYUSD=X')).toBe(true)
+    await expect
+      .poll(() => requests.some((url) => /api\/portfolio\?.*&base=USD/.test(url)))
+      .toBe(true)
+    await expect(page).toHaveURL(/cur=USD/)
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+    ).toBe(true)
+
+    // The report must say which currency it is in.
+    await page.emulateMedia({ media: 'print' })
+    await expect(notice).toBeVisible()
+    await expect(page.locator('.portfolio-print-header')).toContainText('Prices converted to USD')
+    await page.emulateMedia({ media: 'screen' })
+
+    // An empty choice goes back to prices as quoted.
+    await notice.getByLabel('Show in').selectOption('')
+    await expect(notice).toContainText('Mixed currencies')
+    await expect(page).not.toHaveURL(/cur=/)
+  })
+}
+
+test('a failed exchange rate is reported with a retry', async ({ page }) => {
+  await mockAllApiRoutes(page)
+  await page.route('**/api/assets/load', async (route) => {
+    const { tickers } = route.request().postDataJSON() as { tickers: string[] }
+    const failing = tickers.filter((t) => t.endsWith('=X'))
+    await route.fulfill({
+      json: {
+        jobs: failing.map((ticker) => ({ ticker, job_id: ticker })),
+        fresh: tickers.filter((t) => !failing.includes(t)),
+      },
+    })
+  })
+  await page.route('**/api/assets/jobs*', (route) =>
+    route.fulfill({ json: [{ job_id: 'JPYUSD=X', state: 'error', detail: 'Yahoo failed' }] })
+  )
+  await page.goto('/?t=SPY,7203.T&range=1Y&w=90&view=stats&cur=USD')
+  const alert = page.locator('.currency-notice').getByRole('alert')
+  await expect(alert).toContainText('JPYUSD=X')
+  await expect(alert.getByRole('button', { name: 'Retry' })).toBeVisible()
 })

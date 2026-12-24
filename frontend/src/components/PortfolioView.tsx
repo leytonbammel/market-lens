@@ -114,6 +114,7 @@ export default function PortfolioView({
   const setBenchmark = useMarketStore((s) => s.setPortfolioBenchmark)
   const appliedPreset = useMarketStore((s) => s.appliedWeightPreset)
   const setAppliedPreset = useMarketStore((s) => s.setAppliedWeightPreset)
+  const baseCurrency = useMarketStore((s) => s.baseCurrency)
   const dateRange = useResolvedDateRange()
   const tokens = useChartTokens()
   const queryClient = useQueryClient()
@@ -167,7 +168,7 @@ export default function PortfolioView({
     setDrafts(buildWeightDrafts(selectedTickers, portfolioWeights))
   }, [tickersKey, portfolioWeights, selectedTickers, clearPendingDebounce, cancelPreset])
 
-  useEffect(() => cancelPreset, [dateRange.start, dateRange.end, cancelPreset])
+  useEffect(() => cancelPreset, [dateRange.start, dateRange.end, baseCurrency, cancelPreset])
 
   useEffect(() => () => clearPendingDebounce(), [clearPendingDebounce])
 
@@ -248,7 +249,14 @@ export default function PortfolioView({
     setPresetLoading(method)
     try {
       const { start, end } = dateRange
-      const response = await fetchWeightPreset(selectedTickers, method, start, end, request.signal)
+      const response = await fetchWeightPreset(
+        selectedTickers,
+        method,
+        start,
+        end,
+        baseCurrency,
+        request.signal
+      )
       if (request.signal.aborted) return
       if (response.reason) {
         setPresetProblem(formatPresetReason(response))
@@ -267,6 +275,7 @@ export default function PortfolioView({
         start,
         end,
         benchmark,
+        baseCurrency,
       ])
       if (
         (data && data.data_version !== response.data_version) ||
@@ -694,6 +703,10 @@ export default function PortfolioView({
             <dt>Rebalancing</dt>
             <dd>{printSummary.rebalanceLabel}</dd>
           </div>
+          <div>
+            <dt>Currency</dt>
+            <dd>{baseCurrency ? `Prices converted to ${baseCurrency}` : 'As quoted'}</dd>
+          </div>
           {printSummary.benchmarkLabel && (
             <div>
               <dt>Benchmark</dt>
@@ -796,7 +809,7 @@ export default function PortfolioView({
               <div className="notice-banner" role="status">
                 <span className="notice-banner-tag">Stale weights</span>
                 <span className="notice-banner-text">
-                  Data changed since these weights were fitted - reapply.
+                  Data or currency changed since these weights were fitted - reapply.
                 </span>
                 <button
                   type="button"

@@ -86,6 +86,7 @@ describe('CSV export utilities', () => {
         sharpe: 0.96,
         max_drawdown: -0.084,
         change: 73.4,
+        currency: 'USD',
       },
       {
         ticker: 'FRED:DGS10',
@@ -105,11 +106,11 @@ describe('CSV export utilities', () => {
     ])
     const lines = csv.trim().split('\r\n')
     expect(lines[0]).toBe(
-      'Ticker,Kind,Start,End,Observations,Last,Change,Total Return,Annualized Return,Annualized Volatility,Sharpe Ratio,Max Drawdown'
+      'Ticker,Kind,Start,End,Observations,Last,Change,Total Return,Annualized Return,Annualized Volatility,Sharpe Ratio,Max Drawdown,Currency'
     )
     expect(lines[1]).toBe(
-      'SPY,price,2025-01-02,2025-12-31,252,580.12,73.4,0.145,0.146,0.152,0.96,-0.084'
+      'SPY,price,2025-01-02,2025-12-31,252,580.12,73.4,0.145,0.146,0.152,0.96,-0.084,USD'
     )
-    expect(lines[2]).toBe('FRED:DGS10,rate,2025-01-02,2025-12-31,250,4.25,0.35,,,0.88,,')
+    expect(lines[2]).toBe('FRED:DGS10,rate,2025-01-02,2025-12-31,250,4.25,0.35,,,0.88,,,')
   })
 })

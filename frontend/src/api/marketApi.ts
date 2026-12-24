@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { useMarketStore } from '../store/useMarketStore.ts'
 import { describeHttpError, UNREACHABLE_MESSAGE } from '../utils/apiErrors.ts'
 import type { CCFBest, CCFPoint } from '../utils/ccf.ts'
 import { parseUploadError, type UploadedSeries, type UploadProblem } from '../utils/csvImport.ts'
@@ -104,6 +105,8 @@ export interface AssetStatRow {
   sharpe: number | null
   max_drawdown: number | null
   change: number
+  /** The unit of `last` and `change`: "GBp" is pence. Null for rates and index points. */
+  currency?: string | null
 }
 
 export interface AssetSeriesItem {
@@ -115,6 +118,25 @@ export interface AssetSeriesItem {
 }
 
 export type AssetSeriesResponse = Record<string, AssetSeriesItem>
+
+export interface AssetCurrency {
+  ticker: string
+  /** As Yahoo writes it, "GBp" for pence, and its major currency, "GBP". */
+  unit: string | null
+  currency: string | null
+  /** Why it is never converted. */
+  reason: 'not_a_price' | 'index' | 'exchange_rate' | 'unknown' | null
+  /** The exchange rates needed to convert it. */
+  fx: string[]
+}
+
+export interface AssetCurrenciesResponse {
+  base: string | null
+  /** Prices in more than one major currency. */
+  mixed: boolean
+  fx_tickers: string[]
+  assets: AssetCurrency[]
+}
 
 export interface AssetCoverage {
   ticker: string
@@ -512,17 +534,37 @@ export function useUploadedSeries() {
   })
 }
 
+/** In query keys the base comes last: placeholders compare the entries at the start. */
+function baseParam(base: string | null): string {
+  return base ? `&base=${encodeURIComponent(base)}` : ''
+}
+
+export function useAssetCurrencies(tickers: string[]) {
+  const base = useMarketStore((s) => s.baseCurrency)
+  return useQuery<AssetCurrenciesResponse>({
+    queryKey: ['assetCurrencies', tickers, base],
+    queryFn: ({ signal }) =>
+      fetchJson(
+        `${BASE}/assets/currencies?tickers=${encodeURIComponent(tickers.join(','))}${baseParam(base)}`,
+        { signal }
+      ),
+    enabled: tickers.length >= 1,
+    placeholderData: keepForSameBasket(tickers),
+  })
+}
+
 export function useCorrelationMatrix(
   tickers: string[],
   start: string,
   end: string,
   window: number
 ) {
+  const base = useMarketStore((s) => s.baseCurrency)
   return useQuery<CorrelationMatrixResponse>({
-    queryKey: ['correlationMatrix', tickers, start, end, window],
+    queryKey: ['correlationMatrix', tickers, start, end, window, base],
     queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/correlations/matrix?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&window=${window}`,
+        `${BASE}/correlations/matrix?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&window=${window}${baseParam(base)}`,
         { signal }
       ),
     enabled: tickers.length >= 2,
@@ -536,11 +578,12 @@ export function usePairChart(
   start: string,
   end: string
 ) {
+  const base = useMarketStore((s) => s.baseCurrency)
   return useQuery<PairChartData>({
-    queryKey: ['pairChart', a, b, start, end],
+    queryKey: ['pairChart', a, b, start, end, base],
     queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/pairs/chart?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+        `${BASE}/pairs/chart?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}${baseParam(base)}`,
         { signal }
       ),
     enabled: Boolean(a && b),
@@ -555,11 +598,12 @@ export function useCCF(
   end: string,
   maxLag = 30
 ) {
+  const base = useMarketStore((s) => s.baseCurrency)
   return useQuery<CCFResponse>({
-    queryKey: ['ccf', a, b, start, end, maxLag],
+    queryKey: ['ccf', a, b, start, end, maxLag, base],
     queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/pairs/ccf?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&max_lag=${maxLag}`,
+        `${BASE}/pairs/ccf?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&max_lag=${maxLag}${baseParam(base)}`,
         { signal }
       ),
     enabled: Boolean(a && b),
@@ -573,11 +617,12 @@ export function useCointegration(
   start: string,
   end: string
 ) {
+  const base = useMarketStore((s) => s.baseCurrency)
   return useQuery<CointegrationResult>({
-    queryKey: ['cointegration', a, b, start, end],
+    queryKey: ['cointegration', a, b, start, end, base],
     queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/pairs/cointegration?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+        `${BASE}/pairs/cointegration?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}${baseParam(base)}`,
         { signal }
       ),
     enabled: Boolean(a && b),
@@ -592,11 +637,12 @@ export function useRollingPair(
   end: string,
   window: number
 ) {
+  const base = useMarketStore((s) => s.baseCurrency)
   return useQuery<RollingPairResponse>({
-    queryKey: ['rollingPair', a, b, start, end, window],
+    queryKey: ['rollingPair', a, b, start, end, window, base],
     queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/pairs/rolling?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&window=${window}`,
+        `${BASE}/pairs/rolling?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&window=${window}${baseParam(base)}`,
         { signal }
       ),
     enabled: Boolean(a && b),
@@ -605,11 +651,12 @@ export function useRollingPair(
 }
 
 export function useAssetStats(tickers: string[], start: string, end: string) {
+  const base = useMarketStore((s) => s.baseCurrency)
   return useQuery<AssetStatRow[]>({
-    queryKey: ['assetStats', tickers, start, end],
+    queryKey: ['assetStats', tickers, start, end, base],
     queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/assets/stats?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+        `${BASE}/assets/stats?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}${baseParam(base)}`,
         { signal }
       ),
     enabled: tickers.length >= 1,
@@ -618,11 +665,12 @@ export function useAssetStats(tickers: string[], start: string, end: string) {
 }
 
 export function useAssetSeries(tickers: string[], start: string, end: string) {
+  const base = useMarketStore((s) => s.baseCurrency)
   return useQuery<AssetSeriesResponse>({
-    queryKey: ['assetSeries', tickers, start, end],
+    queryKey: ['assetSeries', tickers, start, end, base],
     queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/assets/series?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+        `${BASE}/assets/series?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}${baseParam(base)}`,
         { signal }
       ),
     enabled: tickers.length >= 1,
@@ -649,11 +697,12 @@ export function useLeadLag(
   end: string,
   maxLag = 10
 ) {
+  const base = useMarketStore((s) => s.baseCurrency)
   return useQuery<LeadLagResponse>({
-    queryKey: ['leadLag', tickers, start, end, maxLag],
+    queryKey: ['leadLag', tickers, start, end, maxLag, base],
     queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/correlations/leadlag?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&max_lag=${maxLag}`,
+        `${BASE}/correlations/leadlag?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&max_lag=${maxLag}${baseParam(base)}`,
         { signal }
       ),
     enabled: tickers.length >= 2,
@@ -667,11 +716,12 @@ export function usePairScatter(
   start: string,
   end: string
 ) {
+  const base = useMarketStore((s) => s.baseCurrency)
   return useQuery<PairScatterResponse>({
-    queryKey: ['pairScatter', a, b, start, end],
+    queryKey: ['pairScatter', a, b, start, end, base],
     queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/pairs/scatter?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+        `${BASE}/pairs/scatter?a=${encodeURIComponent(a!)}&b=${encodeURIComponent(b!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}${baseParam(base)}`,
         { signal }
       ),
     enabled: Boolean(a && b),
@@ -685,11 +735,12 @@ export function useDiversification(
   end: string,
   window: number
 ) {
+  const base = useMarketStore((s) => s.baseCurrency)
   return useQuery<DiversificationResponse>({
-    queryKey: ['diversification', tickers, start, end, window],
+    queryKey: ['diversification', tickers, start, end, window, base],
     queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/correlations/diversification?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&window=${window}`,
+        `${BASE}/correlations/diversification?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&window=${window}${baseParam(base)}`,
         { signal }
       ),
     enabled: tickers.length >= 2,
@@ -704,12 +755,13 @@ export function useStressCorrelations(
   benchmark: string,
   enabled = true
 ) {
+  const base = useMarketStore((s) => s.baseCurrency)
   const cleanBenchmark = benchmark.trim()
   return useQuery<StressCorrelationsResponse>({
-    queryKey: ['stressCorrelations', tickers, start, end, cleanBenchmark],
+    queryKey: ['stressCorrelations', tickers, start, end, cleanBenchmark, base],
     queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/correlations/stress?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&benchmark=${encodeURIComponent(cleanBenchmark)}`,
+        `${BASE}/correlations/stress?tickers=${encodeURIComponent(tickers.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&benchmark=${encodeURIComponent(cleanBenchmark)}${baseParam(base)}`,
         { signal }
       ),
     enabled: enabled && tickers.length >= 2 && cleanBenchmark.length > 0,
@@ -724,6 +776,7 @@ export function usePortfolio(
   end: string,
   benchmark: string
 ) {
+  const base = useMarketStore((s) => s.baseCurrency)
   const validWeights =
     tickers.length >= 1 &&
     weights.length === tickers.length &&
@@ -731,10 +784,10 @@ export function usePortfolio(
     weights.reduce((sum, w) => sum + w, 0) > 0
 
   return useQuery<PortfolioResponse>({
-    queryKey: ['portfolio', tickers, weights, start, end, benchmark],
+    queryKey: ['portfolio', tickers, weights, start, end, benchmark, base],
     queryFn: ({ signal }) =>
       fetchJson(
-        `${BASE}/portfolio?tickers=${encodeURIComponent(tickers.join(','))}&weights=${encodeURIComponent(weights.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&benchmark=${encodeURIComponent(benchmark)}`,
+        `${BASE}/portfolio?tickers=${encodeURIComponent(tickers.join(','))}&weights=${encodeURIComponent(weights.join(','))}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&benchmark=${encodeURIComponent(benchmark)}${baseParam(base)}`,
         { signal }
       ),
     enabled: validWeights,
@@ -747,10 +800,11 @@ export function fetchWeightPreset(
   method: WeightPresetMethod,
   start: string,
   end: string,
+  base: string | null,
   signal: AbortSignal
 ): Promise<WeightPresetResponse> {
   return fetchJson(
-    `${BASE}/portfolio/preset?tickers=${encodeURIComponent(tickers.join(','))}&method=${method}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+    `${BASE}/portfolio/preset?tickers=${encodeURIComponent(tickers.join(','))}&method=${method}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}${baseParam(base)}`,
     { signal }
   )
 }

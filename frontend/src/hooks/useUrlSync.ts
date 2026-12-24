@@ -12,6 +12,7 @@ export function useUrlSync(): string {
   const heatmapRegime = useMarketStore((s) => s.heatmapRegime)
   const stressBenchmark = useMarketStore((s) => s.stressBenchmark)
   const portfolioBenchmark = useMarketStore((s) => s.portfolioBenchmark)
+  const baseCurrency = useMarketStore((s) => s.baseCurrency)
   const dateRange = useResolvedDateRange()
 
   const queryString = serializeUrlState({
@@ -25,6 +26,7 @@ export function useUrlSync(): string {
     heatmapRegime,
     stressBenchmark,
     portfolioBenchmark,
+    baseCurrency,
   })
 
   useEffect(() => {

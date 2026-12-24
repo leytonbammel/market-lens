@@ -174,6 +174,22 @@ describe('urlState utilities', () => {
     expect(parseUrlState('?t=XLK&bench_p=a/b', '2026-12-23').portfolioBenchmark).toBe('SPY')
   })
 
+  it('round-trips the base currency, and resets it for a basket without one', () => {
+    const base = {
+      selectedTickers: ['7203.T'],
+      datePreset: '2Y' as const,
+      dateRange: { start: '2024-12-23', end: '2026-12-23' },
+      window: 90,
+      focusPair: null,
+    }
+    expect(serializeUrlState({ ...base, baseCurrency: null })).not.toContain('cur=')
+    const qs = serializeUrlState({ ...base, baseCurrency: 'EUR' })
+    expect(qs).toContain('&cur=EUR')
+    expect(parseUrlState(qs, '2026-12-23').baseCurrency).toBe('EUR')
+    expect(parseUrlState('?t=7203.T&cur=GBX', '2026-12-23').baseCurrency).toBeNull()
+    expect(parseUrlState('?w=30', '2026-12-23').baseCurrency).toBeUndefined()
+  })
+
   it('resets the regime for a shared basket without one, and ignores bad values', () => {
     const defaults = { heatmapRegime: 'all', stressBenchmark: 'SPY' }
     expect(parseUrlState('?t=XLK,XLF', '2026-12-23')).toMatchObject(defaults)

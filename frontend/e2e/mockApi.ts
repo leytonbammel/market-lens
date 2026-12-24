@@ -93,6 +93,28 @@ function isInvestableTicker(ticker: string): boolean {
   return !isRateTicker(ticker) && ticker !== 'FRED:CPIAUCSL'
 }
 
+/** Tokyo tickers are in yen, everything else that has a price in dollars. */
+function mockCurrencies(tickers: string[], base: string | null) {
+  const assets = tickers.map((ticker) => {
+    const money = isInvestableTicker(ticker)
+    const currency = money ? (ticker.endsWith('.T') ? 'JPY' : 'USD') : null
+    const codes = money && base && currency !== base ? [base, currency] : []
+    return {
+      ticker,
+      unit: currency,
+      currency,
+      reason: money ? null : 'not_a_price',
+      fx: codes.filter((code) => code !== 'USD').map((code) => `${code}USD=X`),
+    }
+  })
+  return {
+    base,
+    mixed: new Set(assets.map((a) => a.currency).filter(Boolean)).size > 1,
+    fx_tickers: [...new Set(assets.flatMap((a) => a.fx))],
+    assets,
+  }
+}
+
 function buildMockMatrix(tickers: string[], windowDays: number) {
   const matrix: Record<string, Record<string, number | null>> = {}
   const changes: Record<string, Record<string, number | null>> = {}
@@ -172,6 +194,11 @@ export async function mockAllApiRoutes(page: Page) {
           rows: 480,
         }))
       )
+    }
+
+    if (path === '/assets/currencies') {
+      const tickers = (url.searchParams.get('tickers') ?? '').split(',').filter(Boolean)
+      return json(mockCurrencies(tickers, url.searchParams.get('base')))
     }
 
     if (path === '/assets/search') {

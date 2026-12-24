@@ -67,6 +67,7 @@ export function buildAssetStatsCsv(rows: AssetStatRow[]): string {
     'Annualized Volatility',
     'Sharpe Ratio',
     'Max Drawdown',
+    'Currency',
   ]
 
   const body = rows.map((row) => [
@@ -82,6 +83,7 @@ export function buildAssetStatsCsv(rows: AssetStatRow[]): string {
     row.ann_vol,
     row.sharpe,
     row.max_drawdown,
+    row.currency,
   ])
 
   return serializeCsvRows([header, ...body])

@@ -32,6 +32,7 @@ const DATA_QUERY_KEYS = [
   ['assetStats'],
   ['assetSeries'],
   ['assetCoverage'],
+  ['assetCurrencies'],
   ['leadLag'],
   ['pairScatter'],
   ['diversification'],
@@ -301,7 +302,10 @@ export function useIngestion(
     if (extras.length === 0) return
     const { start, end } = dateRange
     for (const batch of groupLoadBatches(extras, requestedRangesRef.current, start, end)) {
-      void dispatchBatch(batch.tickers, batch.start, batch.end)
+      // Benchmarks and exchange rates together can be more than one request may hold.
+      for (let i = 0; i < batch.tickers.length; i += MAX_TICKERS) {
+        void dispatchBatch(batch.tickers.slice(i, i + MAX_TICKERS), batch.start, batch.end)
+      }
     }
   }, [extras, dateRange.start, dateRange.end, dispatchBatch])
 
