@@ -295,7 +295,9 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
       heading.setAttribute('tabindex', '-1')
     }
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    heading.scrollIntoView({
+    // The section, not its heading, carries the margin for the sticky tab bar.
+    const section = root.querySelector<HTMLElement>('#bt-sec-summary') ?? heading
+    section.scrollIntoView({
       behavior: reduced ? 'auto' : 'smooth',
       block: 'start',
     })
@@ -323,7 +325,8 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
   }, [isRunning, runData, markFirstSuccessfulRun, focusResultsHeading])
 
   useEffect(() => {
-    if (!pendingScrollAfterCollapseRef.current) return
+    // Wait for the collapsed layout: scrolling before it lands far below the results.
+    if (!pendingScrollAfterCollapseRef.current || !narrowEditorCollapsed) return
     pendingScrollAfterCollapseRef.current = false
     const raf = window.requestAnimationFrame(() => {
       focusResultsHeading()
