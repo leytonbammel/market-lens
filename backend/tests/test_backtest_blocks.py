@@ -68,6 +68,32 @@ def test_odd_scripts_get_an_answer(script):
         pass
 
 
+def test_multiples_and_recent_conditions_become_blocks():
+    out = to_blocks("enter(volume > 1.5 * sma(volume, 20) and any_in(rsi(close, 2) < 10, 5))\nexit(every(close < 9, 3))")
+    above, recent = out["blocks"]["enter"]["items"]
+    assert above["times"] == 1.5 and above["right"] == {"kind": "volume_sma", "n": 20}
+    assert recent["days"] == 5 and recent["within"] is True and "times" not in recent
+    (held,) = out["blocks"]["exit"]["items"]
+    assert held["days"] == 3 and "within" not in held
+
+
+@pytest.mark.parametrize("a, b", [
+    ("enter(close > 1.1 * ema(close, 9))", "enter(ema(close, 9) * 1.1 < close)"),
+    ("enter(rsi(close, 14) < 30)", "enter(30 > rsi(close, 14))"),
+])
+def test_the_order_of_writing_does_not_matter(a, b):
+    assert to_blocks(a)["blocks"] and to_blocks(a) == to_blocks(b)
+
+
+@pytest.mark.parametrize("other", [
+    "enter(close > 1.2 * ema(close, 9))", "enter(close > ema(close, 9))", "enter(close < 1.1 * ema(close, 9))",
+    "enter(1.1 * close > ema(close, 9))", "enter(any_in(close > 1.1 * ema(close, 9), 3))",
+    "enter(every(close > 1.1 * ema(close, 9), 3))",
+])
+def test_a_multiple_or_a_recent_condition_changes_the_mark(other):
+    assert to_blocks(other)["mark"] != to_blocks("enter(close > 1.1 * ema(close, 9))")["mark"]
+
+
 def test_several_rules_are_any_of_them():
     twice = to_blocks("enter(close > 5)\nenter(volume > 9)")
     assert twice["blocks"]["enter"]["join"] == "any"
@@ -79,7 +105,8 @@ def test_several_rules_are_any_of_them():
     ("enter(sma(returns(close), 5) > 0)", "prices only"),
     ("enter(close > 1 if month() > 6 else close > 2)", "no match"),
     ("def f(x):\n    return x\nenter(f(close) > 1)", "line 1"),
-    ("enter(close > 1.2 * sma(close, 5))", "no match"),
+    ("enter(close > -1.2 * sma(close, 5))", "above 0"), ("enter(close * 1.2 > 1.1 * sma(close, 5))", "no match"),
+    ("enter(close > 1.2 * month())", "no match"), ("enter(every(any_in(close > 5, 3), 2))", "no match"),
     ("target(where(close > 1, 0.5, 0))", "this target()"),
     ("enter_short(close < 1)", "need an enter()"),
     ("x = close\n" + "x = x + x\n" * 30 + "enter(x > 1)", "too long"),

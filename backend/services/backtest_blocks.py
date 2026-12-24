@@ -24,6 +24,7 @@ _MATH = {
 _RULES = ("enter", "exit", "enter_short", "exit_short")
 _STOPS = {"stop_loss": "loss", "trailing_stop": "trail", "take_profit": "gain"}
 _CLOSE = ("name", "close")
+_TURNED = {">": "<", ">=": "<=", "<": ">", "<=": ">="}
 
 
 class NoBlocks(Exception):
@@ -109,9 +110,14 @@ class _Form:
             (sign, apply), left, right = _MATH[type(node.op)], self.value(node.left), self.value(node.right)
             if left[0] == right[0] == "num" and not (sign == "/" and right[1] == 0):
                 return self.number(apply(left[1], right[1]))
+            if sign == "*" and right[0] in ("num", "hole") and left[0] not in ("num", "hole"):
+                left, right = right, left  # numbers first
             return self.make(sign, left, right)
         if isinstance(node, ast.Compare) and len(node.ops) == 1:
-            return self.make(_COMPARE[type(node.ops[0])], self.value(node.left), self.value(node.comparators[0]))
+            sign, left, right = _COMPARE[type(node.ops[0])], self.value(node.left), self.value(node.comparators[0])
+            if sign in _TURNED and _fixed(left) and not _fixed(right):  # 30 > rsi(x) is rsi(x) < 30
+                sign, left, right = _TURNED[sign], right, left
+            return self.make(sign, left, right)
         if isinstance(node, ast.Call):
             return self.call(node)
         raise NoBlocks(f'Blocks have no match for "{_short(ast.unparse(node))}".')
@@ -147,6 +153,11 @@ class _Form:
             elif values[i] is None and isinstance(default, (int, float)):
                 values[i] = self.number(default)
         return self.make("call", name, *(v for v in values if v is not None))
+
+
+def _fixed(node: tuple) -> bool:
+    """Whether this is what a value is compared with: a number, or a number of times something."""
+    return node[0] == "num" or (node[0] == "*" and node[1][0] == "num")
 
 
 def _short(text: str) -> str:
@@ -288,11 +299,19 @@ class _Blocks:
             op, left, right = node
         elif node[0] == "call" and node[1] in ("crosses_above", "crosses_below"):
             _, op, left, right = node
-        elif node[:2] == ("call", "every") and days is None:
-            return self.condition(node[2], _num(node[3]))
+        elif node[:2] in (("call", "every"), ("call", "any_in")) and days is None:
+            out = self.condition(node[2], _num(node[3]))
+            return {**out, "within": True} if node[1] == "any_in" and "days" in out else out
         else:
             _fail(node)
+        times = None
+        if right[0] == "*" and right[1][0] == "num" and right[2] not in (("call", "month"), ("call", "weekday")):
+            times, right = _num(right[1]), right[2]
+            if times <= 0:
+                raise NoBlocks("Blocks can only multiply by a number above 0.")
         out = {"id": self.id(), "type": "condition", "left": self.operand(left), "op": op, "right": self.operand(right)}
+        if times is not None:
+            out["times"] = times
         return {**out, "days": days} if days else out
 
     def group(self, node: tuple) -> dict[str, Any]:
