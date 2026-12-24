@@ -1,30 +1,72 @@
-"""Validate compiled block scripts from frontend/tests/fixtures/block-scripts.json."""
 import json
 from pathlib import Path
 
 import pytest
 
-from routers.params import check_ticker
-from services.backtest_lang import check
+from services.backtest_blocks import to_blocks
+from services.backtest_lang import ScriptError
 
-FIXTURE_FILE = (
-    Path(__file__).resolve().parents[2]
-    / "frontend"
-    / "tests"
-    / "fixtures"
-    / "block-scripts.json"
-)
+# What the blocks of the page's templates compile to.
+COMPILED = json.loads((Path(__file__).parent / "block_scripts.json").read_text())
 
 
-def _load_fixture() -> list[tuple[str, str]]:
-    data = json.loads(FIXTURE_FILE.read_text(encoding="utf-8"))
-    assert len(data) >= 25, f"Expected at least 25 block strategies, found {len(data)}"
-    return [(item["id"], item["script"]) for item in data]
+@pytest.mark.parametrize("item", COMPILED, ids=lambda item: item["name"])
+def test_every_compiled_template_becomes_blocks_again(item):
+    out = to_blocks(item["script"])
+    assert out["blocks"] and out["reason"] is None and not out["plots"]
 
 
-@pytest.mark.parametrize("case_id,script", _load_fixture())
-def test_compiled_block_script_is_valid(case_id: str, script: str):
-    program = check(script)
-    assert program is not None, f"Block script {case_id} did not return a Program"
-    for ticker in program.series:
-        check_ticker(ticker)
+def test_a_script_in_other_words_has_the_same_mark():
+    words = """
+days = param("Days", 50, 10, 200)
+mean = sma(x=close, n=days)
+trend = close > mean
+enter(trend and (rsi(close, 14) < 60 / 2))
+allocate("slots")
+rebalance("signal")
+plot(mean, "Mean")
+"""
+    plain = "enter(close > sma(close, 50) and rsi(close, 14) < 30)"
+    a, b = to_blocks(words), to_blocks(plain)
+    assert a["mark"] == b["mark"] and a["plots"] and not b["plots"]
+    assert to_blocks(words, {"Days": 60})["mark"] != a["mark"]
+    condition = a["blocks"]["enter"]["items"][0]
+    assert condition["left"] == {"kind": "price", "ticker": None}
+    assert condition["right"] == {"kind": "sma", "n": 50, "ticker": None}
+
+
+@pytest.mark.parametrize("change", [
+    "enter(close > sma(close, 51))\nstop_loss(0.1)", "enter(close >= sma(close, 50))\nstop_loss(0.1)",
+    "enter(close > ema(close, 50))\nstop_loss(0.1)", "enter(close > sma(close, 50))\nstop_loss(0.2)",
+    "enter(close > sma(close, 50))\ntrailing_stop(0.1)", "enter(not close > sma(close, 50))\nstop_loss(0.1)",
+    "enter(sma(close, 50) > close)\nstop_loss(0.1)", "enter(close > sma(series(\"SPY\"), 50))\nstop_loss(0.1)",
+    "enter(close > sma(close, 50))\nstop_loss(0.1)\nrebalance(\"weekly\")",
+])
+def test_another_strategy_has_another_mark(change):
+    assert to_blocks(change)["mark"] != to_blocks("enter(close > sma(close, 50))\nstop_loss(0.1)")["mark"]
+
+
+def test_several_rules_are_any_of_them():
+    twice = to_blocks("enter(close > 5)\nenter(volume > 9)")
+    assert twice["blocks"]["enter"]["join"] == "any"
+    assert twice["mark"] == to_blocks("enter(close > 5 or volume > 9)")["mark"]
+
+
+@pytest.mark.parametrize("script, reason", [
+    ("enter(close > highest(close, 20))", "lag(highest(x, n), 1)"),
+    ("enter(sma(returns(close), 5) > 0)", "prices only"),
+    ("enter(close > 1 if month() > 6 else close > 2)", "no match"),
+    ("def f(x):\n    return x\nenter(f(close) > 1)", "line 1"),
+    ("enter(close > 1.2 * sma(close, 5))", "no match"),
+    ("target(where(close > 1, 0.5, 0))", "this target()"),
+    ("enter_short(close < 1)", "need an enter()"),
+    ("x = close\n" + "x = x + x\n" * 30 + "enter(x > 1)", "too long"),
+])
+def test_what_blocks_cannot_say_is_refused_with_a_reason(script, reason):
+    out = to_blocks(script)
+    assert out["blocks"] is None and reason in out["reason"]
+
+
+def test_a_script_with_a_mistake_is_an_error():
+    with pytest.raises(ScriptError):
+        to_blocks("enter(close >")

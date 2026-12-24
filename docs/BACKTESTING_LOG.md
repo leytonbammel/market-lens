@@ -38,10 +38,10 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
   an error, where it used to be scaled down silently.
 
 ## In progress
-- Nothing. Take the next idea below.
+- Script to blocks. `POST /backtest/blocks` works (services/backtest_blocks.py); the page has no
+  button yet. The page must compile the blocks and compare `mark` before it uses them.
 
 ## Ideas, by value
-- Block editing of a script (script to blocks) for simple scripts.
 - Open, high and low prices: intraday stops and fills at the open. Needs a database change.
 
 ## Known limits

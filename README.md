@@ -148,6 +148,7 @@ FastAPI serves interactive OpenAPI docs at [localhost:8000/docs](http://localhos
 | `GET /macro/series?series_id=...&start=...&end=...` | Fetch a FRED macro series directly |
 | `POST /backtest` | Run a strategy script over past prices: value, weights, trades, statistics, comparison with holding, out-of-sample split and diagnostics. Body: `tickers`, `script`, `params`, `start`, `end`, `settings`, `benchmark`, `base`, `rf`. A test that cannot run answers 200 with a `reason` |
 | `POST /backtest/check` | Check a script without data: its first mistake with line and column, or its parameters and the series it needs |
+| `POST /backtest/blocks` | A script as blocks of the strategy builder, or why blocks cannot express it; scripts with equal `mark` ask for the same |
 | `POST /backtest/sweep` | As `/backtest` with `grid`: every combination of up to two parameters (144 at most), how likely the best is overfitted, and a walk-forward test |
 | `POST /backtest/stress` | The same strategy with other costs, delays and periods, and without each asset |
 

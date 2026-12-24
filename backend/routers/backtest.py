@@ -11,6 +11,7 @@ from routers.correlations import cached, price_key
 from routers.params import MAX_TICKERS, check_base, check_ticker
 from services import backtest_run
 from services.backtest import Settings
+from services.backtest_blocks import to_blocks
 from services.backtest_checks import MAX_COMBINATIONS
 from services.backtest_lang import MAX_SCRIPT_CHARS, Program, ScriptError, check
 
@@ -125,6 +126,20 @@ async def _run(mode: str, request: BacktestRequest) -> dict[str, Any]:
         )
     except ScriptError as error:
         return backtest_run.problem(error)
+
+
+@router.post("/blocks")
+def script_to_blocks(request: CheckRequest) -> dict[str, Any]:
+    """The script as blocks of the strategy builder, or the reason why blocks cannot say it.
+
+    Two scripts with the same `mark` ask for the same. Compile the blocks and compare the marks
+    before using them. `plots`: the script draws lines, which blocks leave out.
+    """
+    try:
+        _checked(request)
+        return {"ok": True, "error": None, **to_blocks(request.script, request.params)}
+    except ScriptError as error:
+        return {"ok": False, "error": error.as_dict()}
 
 
 @router.post("")
