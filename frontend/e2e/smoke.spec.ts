@@ -294,6 +294,15 @@ test.describe('MarketLens smoke suite', () => {
     await expect(holdout.getByRole('row', { name: /Max drawdown/ })).toHaveText(
       /-2\.1%\s*-4\.5%/
     )
+    await expect(holdout).toContainText('Beat equal weight on return in 1 of 2 tests')
+    const splits = holdout.getByRole('table', { name: 'Walk-forward tests' }).locator('tbody tr')
+    await expect(splits).toHaveCount(2)
+    await expect(splits.first()).toHaveText(
+      /2025-09-12 to 2025-10-21\s*\+1\.2%\s*\+0\.9%\s*7\.0%\s*11\.0%/
+    )
+    await page.setViewportSize({ width: 390, height: 844 })
+    expect(await holdout.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.setViewportSize({ width: 1280, height: 720 })
     await page.getByRole('button', { name: '1Y', exact: true }).click()
     await expect(holdout).toHaveCount(0) // about another range
 
@@ -318,6 +327,7 @@ test.describe('MarketLens smoke suite', () => {
             test: { start: '2025-11-21', end: '2025-12-01', observations: 6 },
             preset: null,
             equal_weight: null,
+            walk_forward: null,
           },
         },
       })

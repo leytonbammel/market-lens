@@ -2109,6 +2109,7 @@ button.insight-tile:hover {
 }
 
 .compact-table tbody th {
+  white-space: normal;
   font-weight: 400;
   color: var(--text-muted);
 }

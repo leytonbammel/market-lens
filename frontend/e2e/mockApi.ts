@@ -9,6 +9,25 @@ export const SAMPLE_DATES = [
   '2025-12-01',
 ]
 
+/** A walk-forward split; the pairs hold the preset's value, then equal weight's. */
+function sampleSplit(start: string, end: string, returns: number[], vols: number[]) {
+  const [preset, equal_weight] = returns.map((total_return, i) => ({
+    total_return,
+    ann_return: null,
+    ann_vol: vols[i],
+    sharpe: null,
+    max_drawdown: -0.01,
+  }))
+  return {
+    fit: { start: '2025-07-01', end: start, observations: 52 },
+    test: { start, end, observations: 26 },
+    weights: {},
+    excluded: [],
+    preset,
+    equal_weight,
+  }
+}
+
 export const SAMPLE_HOLDOUT = {
   reason: null,
   needed: null,
@@ -19,6 +38,17 @@ export const SAMPLE_HOLDOUT = {
   excluded: [],
   preset: { total_return: 0.013, ann_return: 0.104, ann_vol: 0.071, sharpe: 1.46, max_drawdown: -0.021 },
   equal_weight: { total_return: 0.017, ann_return: 0.133, ann_vol: 0.112, sharpe: 1.19, max_drawdown: -0.045 },
+  walk_forward: {
+    reason: null,
+    needed: null,
+    observations: 105,
+    splits: [
+      sampleSplit('2025-09-12', '2025-10-21', [0.012, 0.009], [0.07, 0.11]),
+      sampleSplit('2025-10-22', '2025-12-01', [-0.004, 0.008], [0.072, 0.114]),
+    ],
+    higher_return: 1,
+    lower_volatility: 2,
+  },
 }
 
 /** Monthly returns of a line on SAMPLE_DATES, whose first month holds only its base value. */

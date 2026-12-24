@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { CalendarReturn, PortfolioBenchmark, PresetHoldout, WeightPresetResponse } from '../src/api/marketApi.ts'
+import type { CalendarReturn, PortfolioBenchmark, PresetHoldout, WalkForward, WeightPresetResponse } from '../src/api/marketApi.ts'
 import {
   buildCalendarReturnRows,
   buildRiskContributionRows,
@@ -12,6 +12,7 @@ import {
   formatBenchmarkReason,
   formatHoldoutBasis,
   formatHoldoutReason,
+  formatWalkForward,
   formatPresetBasis,
   formatPresetReason,
   getPortfolioBenchmarkToLoad,
@@ -448,6 +449,7 @@ describe('holdout check', () => {
     excluded: [{ ticker: 'NEW', reason: 'no_variation' }],
     preset: null,
     equal_weight: null,
+    walk_forward: null,
   }
 
   it('names both spans and the assets left out', () => {
@@ -465,5 +467,39 @@ describe('holdout check', () => {
       'last 30% has 18 returns, and the test needs 10'
     )
     expect(formatHoldoutReason({ ...holdout, reason: 'no_assets' })).toContain('no asset has price')
+  })
+  const result = { total_return: 0.01, ann_return: 0.1, ann_vol: 0.1, sharpe: 1, max_drawdown: -0.02 }
+  const part = { start: '2024-01-01', end: '2024-02-01', observations: 20 }
+  const split = { fit: part, test: part, weights: {}, excluded: [], preset: result, equal_weight: result }
+  const walk: WalkForward = {
+    reason: null,
+    needed: null,
+    observations: 200,
+    splits: [split, split, split],
+    higher_return: 1,
+    lower_volatility: 3,
+  }
+
+  it('counts how often the preset beat equal weight', () => {
+    expect(formatWalkForward(walk)).toBe(
+      'Refitted before each test to all earlier returns. Beat equal weight on return in 1 of 3 tests, and had lower volatility in 3 of 3.'
+    )
+    expect(formatWalkForward({ ...walk, splits: [split], higher_return: 0, lower_volatility: 1 })).toBe(
+      'Refitted before each test to all earlier returns. Beat equal weight on return in 0 of 1 test, and had lower volatility in 1 of 1.'
+    )
+  })
+
+  it('names the assets that some of the splits left out', () => {
+    const late = { ...split, excluded: [{ ticker: 'NEW', reason: 'no_variation' as const }] }
+    expect(formatWalkForward({ ...walk, splits: [late, late, split] })).toContain(
+      ' Left out of tests before their first price change: NEW.'
+    )
+  })
+
+  it('says why there is no walk-forward result', () => {
+    expect(
+      formatWalkForward({ ...walk, reason: 'too_few_returns', needed: 39, observations: 35, splits: [] })
+    ).toBe('Not enough data for repeated tests: they need 39 returns, and the range has 35.')
+    expect(formatWalkForward({ ...walk, reason: 'no_assets', splits: [] })).toContain('no asset has price')
   })
 })

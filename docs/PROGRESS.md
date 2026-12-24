@@ -50,7 +50,7 @@ Judgment calls (cost if wrong):
 - `FRED:SP500`, monthly average prices and other index/level series cannot be held.
 - "X per Y" FRED units count as prices only for listed currencies (an unlisted one is treated as an index).
 - A non-price FRED series with any value <= 0 uses first differences (and shows as a rate).
-- The preset holdout is one 70/30 split (either mix can win by chance).
+- The preset holdout is one 70/30 split plus up to five walk-forward tests (either mix can still win by chance).
 
 ## Open items
 - Scanner returns the top 25 rows (`significant_total` counts all).
@@ -63,13 +63,13 @@ Judgment calls (cost if wrong):
 - `ALLOWED_HOSTS` cannot hold IPv6 addresses (Starlette splits the Host header at the first colon).
 - `/correlations/leadlag` is the slowest endpoint (about 1.1 s for 25 assets over 5Y when not cached), mostly in the per-lag correlations.
 - 25 new assets load in about 5 s into an empty database. Databases created before Task 18 get one-year chunks for new dates at startup, but keep the weekly `price_data` chunks they already have, so writes to those dates stay slower.
-- The holdout check is one 70/30 split; there is no walk-forward test.
+- Walk-forward tests share one history and overlap in what they fit to, so they are not independent.
 - Preset messages (what the weights were fitted to) are not kept over a reload; the weights are.
 
 ## Next steps
-Wave 9 (next): walk-forward holdout; server-side dedupe of in-flight ingest jobs; calendar "show all";
+Wave 9 (next): server-side dedupe of in-flight ingest jobs; calendar "show all";
 printable portfolio report. Then re-run the production check. Other ideas: weight holdings in the correlation "diversification" card; export a portfolio report;
-a second holdout split (walk-forward) so one split cannot win by chance; dedupe in-flight ingest jobs on the server.
+dedupe in-flight ingest jobs on the server.
 The branch is not merged or pushed.
 
 - [x] Task 13 fresh-data skip
@@ -91,6 +91,6 @@ The branch is not merged or pushed.
 - [x] Task 23 visual polish pass
 
 - [x] Task 24 FRED search
-- [ ] Task 25 walk-forward holdout
+- [x] Task 25 walk-forward holdout
 - [ ] Task 26 ingest dedupe
 - [ ] Task 27 calendar show-all, printable report

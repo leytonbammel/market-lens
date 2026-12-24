@@ -9,6 +9,7 @@ Conventions
 import hashlib
 import logging
 import math
+import operator
 import re
 from collections.abc import Callable, Iterable, Mapping
 from datetime import date
@@ -43,6 +44,7 @@ _FRED_PRICE_UNITS = re.compile(
 # Fear gauges: stress is a sharp rise, not a fall.
 STRESS_ON_RISE_TICKERS = frozenset({"FRED:BAMLH0A0HYM2", "^VIX"})
 MIN_OBSERVATIONS = 10
+WALK_FORWARD_SPLITS = 5
 FREQUENCIES = {"W": "weekly", "M": "monthly", "Q": "quarterly", "Y": "yearly"}
 # The only US exchange holidays that can be the last weekday of a month.
 _MONTH_END_HOLIDAYS = [GoodFriday, USMemorialDay]
@@ -1129,13 +1131,33 @@ def _needed_to_fit(assets: int, method: str) -> int:
     return max(MIN_OBSERVATIONS, 2 * assets if method == "min_variance" else 0)
 
 
+def _against_equal_weight(
+    fit: pd.DataFrame, test: pd.DataFrame, base: pd.Timestamp, method: str
+) -> dict[str, Any]:
+    """Weights fitted to `fit`, and their result on `test` beside equal weight in its assets."""
+    weights = _fit_weights(fit, method)
+    equal = np.full(len(weights), 1 / len(weights))
+    result: dict[str, Any] = {"weights": {t: _num(w, 6) for t, w in zip(fit.columns, weights)}}
+    for name, shares in (("preset", weights), ("equal_weight", equal)):
+        out = _performance((test * shares).sum(axis=1), base)
+        result[name] = {
+            "total_return": _num(out["growth"].iloc[-1] - 1, 6),
+            "ann_return": _num(out["ann_return"], 6),
+            "ann_vol": _num(out["ann_vol"], 6),
+            "sharpe": _num(out["sharpe"]),
+            "max_drawdown": _num(out["max_drawdown"], 6),
+        }
+    return result
+
+
 def _holdout(series: dict[str, pd.Series], method: str) -> dict[str, Any]:
     """Weights fitted to the first 70% of the common returns, and their result on the rest.
 
     Nothing after the split affects the weights: an asset that did not move before it is left
     out, even if it moved later. "equal_weight" holds the same assets over the same dates.
     With no result, "reason" is no_assets, no_common_dates, too_few_fit or too_few_test
-    ("needed" is then the least number of returns for that part).
+    ("needed" is then the least number of returns for that part). `preset_weights` adds
+    "walk_forward".
     """
     series, excluded = dict(series), []
     result: dict[str, Any] = {
@@ -1148,6 +1170,7 @@ def _holdout(series: dict[str, pd.Series], method: str) -> dict[str, Any]:
         "excluded": excluded,
         "preset": None,
         "equal_weight": None,
+        "walk_forward": None,
     }
     while series:
         levels = _align(series)
@@ -1176,18 +1199,66 @@ def _holdout(series: dict[str, pd.Series], method: str) -> dict[str, Any]:
     if len(test) < MIN_OBSERVATIONS:
         return {**result, "reason": "too_few_test", "needed": MIN_OBSERVATIONS}
 
-    weights = _fit_weights(fit, method)
-    result["weights"] = {t: _num(w, 6) for t, w in zip(series, weights)}
-    equal = np.full(len(series), 1 / len(series))
-    for name, shares in (("preset", weights), ("equal_weight", equal)):
-        out = _performance((test * shares).sum(axis=1), levels.index[split])
-        result[name] = {
-            "total_return": _num(out["growth"].iloc[-1] - 1, 6),
-            "ann_return": _num(out["ann_return"], 6),
-            "ann_vol": _num(out["ann_vol"], 6),
-            "sharpe": _num(out["sharpe"]),
-            "max_drawdown": _num(out["max_drawdown"], 6),
-        }
+    return {**result, **_against_equal_weight(fit, test, levels.index[split], method)}
+
+
+def _walk_forward(series: dict[str, pd.Series], method: str) -> dict[str, Any]:
+    """The holdout test repeated: each split fits to all returns before its test part.
+
+    The test parts follow each other without a gap or overlap, up to WALK_FORWARD_SPLITS of
+    them, from the middle of the common returns to their end. An asset that had not moved
+    before a split is left out of both mixes in that split only, and a split without any other
+    asset is left out. "higher_return" and "lower_volatility" count the splits in which the
+    preset beat equal weight as shown, so equal rounded values are not a win. With no splits,
+    "reason" is too_few_returns ("needed" is then the least number of returns) or no_assets.
+    """
+    levels = _align(series)
+    returns = (levels / levels.shift() - 1).iloc[1:]
+    needed = _needed_to_fit(len(series), method)
+    first = max(len(returns) // 2, needed)
+    rest = len(returns) - first
+    parts = min(WALK_FORWARD_SPLITS, rest // MIN_OBSERVATIONS)
+    result: dict[str, Any] = {
+        "reason": None,
+        "needed": None,
+        "observations": len(returns),
+        "splits": [],
+        "higher_return": 0,
+        "lower_volatility": 0,
+    }
+    if parts < 2:
+        # Half of the returns, rounded up, must hold two test parts.
+        least = max(4 * MIN_OBSERVATIONS - 1, needed + 2 * MIN_OBSERVATIONS)
+        return {**result, "reason": "too_few_returns", "needed": least}
+
+    days = _dates(levels.index)
+    edges = [first + rest * i // parts for i in range(parts + 1)]
+    for split, stop in zip(edges, edges[1:]):
+        fit, test = returns.iloc[:split], returns.iloc[split:stop]
+        moved = [t for t in series if fit[t].std() >= _EPS]
+        if not moved:
+            continue
+        result["splits"].append(
+            {
+                "fit": {"start": days[0], "end": days[split], "observations": len(fit)},
+                "test": {
+                    "start": days[split + 1], "end": days[stop], "observations": len(test)
+                },
+                "excluded": [
+                    {"ticker": t, "reason": "no_variation"} for t in series if t not in moved
+                ],
+                **_against_equal_weight(fit[moved], test[moved], levels.index[split], method),
+            }
+        )
+    if not result["splits"]:
+        return {**result, "reason": "no_assets"}
+
+    def count(key: str, beats: Callable[[float, float], bool]) -> int:
+        pairs = [(s["preset"][key], s["equal_weight"][key]) for s in result["splits"]]
+        return sum(None not in pair and beats(*pair) for pair in pairs)  # None: it overflowed
+
+    result["higher_return"] = count("total_return", operator.gt)
+    result["lower_volatility"] = count("ann_vol", operator.lt)
     return result
 
 
@@ -1277,6 +1348,8 @@ def preset_weights(
     weights = _fit_weights(returns, method)
     result["weights"] = {t: _num(w, 6) for t, w in zip(series, weights)}
     result["holdout"] = _holdout(series, method)
+    if not result["holdout"]["reason"]:
+        result["holdout"]["walk_forward"] = _walk_forward(series, method)
     return result
 
 

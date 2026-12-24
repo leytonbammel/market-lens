@@ -147,6 +147,109 @@ def test_monthly_holdout_uses_months():
     assert got["frequency"] == "monthly"
 
 
+# --- walk-forward ----------------------------------------------------------
+
+
+def walk_forward(columns, method="inverse_volatility"):
+    return holdout(columns, method)["walk_forward"]
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_walk_forward_matches_numpy(method):
+    columns = {"A": walk(DAYS, 1), "B": walk(DAYS, 2, vol=0.02)}
+    got = walk_forward(columns, method)
+    prices = np.column_stack(list(columns.values()))
+    r = prices[1:] / prices[:-1] - 1
+    edges = [199, 239, 279, 319, 359, 399]  # five equal parts of the later half of 399 returns
+    assert got["reason"] is None and len(got["splits"]) == 5
+    higher = lower = 0
+    for split, k, stop in zip(got["splits"], edges, edges[1:]):
+        fit, test, days = r[:k], r[k:stop], DAYS[k : stop + 1]
+        if method == "min_variance":
+            c = np.cov(fit.T)
+            first = np.clip((c[1, 1] - c[0, 1]) / (c[0, 0] + c[1, 1] - 2 * c[0, 1]), 0, 1)
+            w = np.array([first, 1 - first])
+        else:
+            w = 1 / fit.std(axis=0, ddof=1)
+            w = w / w.sum()
+        assert list(split["weights"].values()) == pytest.approx(w, abs=1e-6)
+        assert_result(split["preset"], test @ w, days)
+        assert_result(split["equal_weight"], test.mean(axis=1), days)
+        assert split["fit"] == {
+            "start": f"{DAYS[0]:%Y-%m-%d}", "end": f"{DAYS[k]:%Y-%m-%d}", "observations": k}
+        assert split["test"] == {
+            "start": f"{DAYS[k + 1]:%Y-%m-%d}", "end": f"{DAYS[stop]:%Y-%m-%d}",
+            "observations": stop - k}
+        higher += np.prod(1 + test @ w) > np.prod(1 + test.mean(axis=1))
+        lower += np.std(test @ w) < np.std(test.mean(axis=1))
+    assert (got["higher_return"], got["lower_volatility"]) == (higher, lower)
+    assert 0 < lower  # the volatile asset gets less weight
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_walk_forward_does_not_look_ahead(method):
+    a, b = walk(DAYS, 1), walk(DAYS, 2)
+    changed = a.copy()
+    changed.iloc[280:] = a.iloc[279] * np.linspace(1, 5, 120)  # the third split tests from here
+    before = walk_forward({"A": a, "B": b}, method)["splits"]
+    after = walk_forward({"A": changed, "B": b}, method)["splits"]
+    assert before[:2] == after[:2]
+    assert before[2]["weights"] == after[2]["weights"]
+    assert before[2]["preset"] != after[2]["preset"]
+    assert before[3]["weights"] != after[3]["weights"]
+
+
+def test_walk_forward_adds_an_asset_once_it_has_moved():
+    late = walk(DAYS, 3)
+    late.iloc[:300] = 50.0
+    columns = {"A": walk(DAYS, 1), "B": walk(DAYS, 2), "LATE": late}
+    splits = walk_forward(columns)["splits"]
+    assert [set(s["weights"]) == {"A", "B"} for s in splits] == [True] * 3 + [False] * 2
+    assert splits[2]["excluded"] == [{"ticker": "LATE", "reason": "no_variation"}]
+    assert splits[3]["excluded"] == []
+    without = walk_forward({k: columns[k] for k in "AB"})["splits"]
+    assert splits[:3] == [{**s, "excluded": splits[0]["excluded"]} for s in without[:3]]
+
+
+def test_walk_forward_leaves_out_splits_without_a_moving_asset():
+    late = walk(DAYS, 3)
+    late.iloc[:250] = 50.0
+    got = walk_forward({"LATE": late})
+    assert [s["fit"]["observations"] for s in got["splits"]] == [279, 319, 359]
+    # Alone, an asset has the same weight in both mixes: a tie is not a win.
+    assert (got["higher_return"], got["lower_volatility"]) == (0, 0)
+
+
+@pytest.mark.parametrize("returns, splits", [(38, 0), (39, 2), (59, 3), (99, 5), (300, 5)])
+def test_walk_forward_has_fewer_splits_for_short_histories(returns, splits):
+    days = DAYS[: returns + 1]
+    got = walk_forward({"A": walk(days, 1), "B": walk(days, 2)})
+    assert len(got["splits"]) == splits
+    assert all(s["test"]["observations"] >= 10 for s in got["splits"])
+    if splits:
+        assert got["reason"] is None and got["needed"] is None
+        assert got["splits"][-1]["test"]["end"] == f"{days[-1]:%Y-%m-%d}"
+    else:
+        assert (got["reason"], got["needed"]) == ("too_few_returns", 39)
+        assert got["observations"] == returns
+
+
+@pytest.mark.parametrize("returns, splits", [(59, 0), (60, 2)])
+def test_walk_forward_minimum_variance_fits_two_returns_per_asset(returns, splits):
+    days = DAYS[: returns + 1]
+    got = walk_forward({f"A{i}": walk(days, i) for i in range(20)}, "min_variance")
+    assert len(got["splits"]) == splits
+    if splits:
+        assert got["splits"][0]["fit"]["observations"] == 40
+    else:
+        assert got["needed"] == 60
+
+
+def test_walk_forward_is_absent_without_a_holdout_result():
+    days = DAYS[:31]
+    assert walk_forward({"A": walk(days, 1), "B": walk(days, 2)}) is None
+
+
 # --- calendar returns ------------------------------------------------------
 
 

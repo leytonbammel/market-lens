@@ -255,6 +255,30 @@ export interface PresetHoldout {
   excluded: PortfolioExcludedAsset[]
   preset: HoldoutResult | null
   equal_weight: HoldoutResult | null
+  /** Null when `reason` is set. */
+  walk_forward: WalkForward | null
+}
+
+/** One fit to all returns before the test part. */
+export interface WalkForwardSplit {
+  fit: HoldoutPart
+  test: HoldoutPart
+  weights: Record<string, number>
+  /** Left out of this split only, because they had not moved before it. */
+  excluded: PortfolioExcludedAsset[]
+  preset: HoldoutResult
+  equal_weight: HoldoutResult
+}
+
+export interface WalkForward {
+  reason: 'too_few_returns' | 'no_assets' | null
+  /** The least number of returns, with `too_few_returns`. */
+  needed: number | null
+  observations: number
+  splits: WalkForwardSplit[]
+  /** In how many splits the preset had the higher return, or the lower volatility. */
+  higher_return: number
+  lower_volatility: number
 }
 
 export interface WeightPresetResponse {

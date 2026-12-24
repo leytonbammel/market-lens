@@ -7,6 +7,7 @@ import type {
   PortfolioReason,
   PortfolioResponse,
   PresetHoldout,
+  WalkForward,
   WeightPresetMethod,
   WeightPresetResponse,
 } from '../api/marketApi.ts'
@@ -630,5 +631,21 @@ export function formatHoldoutBasis(holdout: PresetHoldout): string {
   return (
     `Refitted to the first ${fit.observations} returns (${span(fit)}), then tested on the next ${test.observations} (${span(test)}), rebalanced to the same weights every period.` +
     (left ? ` Left out of both mixes, no price change before the split: ${left}.` : '')
+  )
+}
+
+/** How often the preset beat equal weight over the walk-forward splits, or why there are none. */
+export function formatWalkForward(walk: WalkForward): string {
+  if (walk.reason === 'too_few_returns') {
+    return `Not enough data for repeated tests: they need ${walk.needed} returns, and the range has ${walk.observations}.`
+  }
+  if (walk.reason) return 'No repeated tests: no asset has price changes before them.'
+  const count = walk.splits.length
+  const late = new Set(walk.splits.flatMap((split) => split.excluded.map((item) => item.ticker)))
+  return (
+    `Refitted before each test to all earlier returns. Beat equal weight on return in ${walk.higher_return} of ${count} ${count === 1 ? 'test' : 'tests'}, and had lower volatility in ${walk.lower_volatility} of ${count}.` +
+    (late.size > 0
+      ? ` Left out of tests before their first price change: ${[...late].join(', ')}.`
+      : '')
   )
 }
