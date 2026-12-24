@@ -28,10 +28,14 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
   high money-weighted returns, limits on memory and on the time to check a sweep.
 - Comparing runs also shows how alike they moved and an equal mix of them. Running the same thing
   again refreshes its entry.
+- "When it worked": results by market condition (rising or falling, calm or turbulent), each day
+  sorted by what was known at the close before it.
+- Whole-branch review. Fixed: automatic updates retried a failed or cancelled run forever, limits that
+  differed between the page and the API, a wiped-out sub-period passed as "Held up", runs that started
+  before a new series had loaded, drafts lost without undo, and links in shared strategy names.
 
 ## In progress
-- Results by market condition (`conditions` in the response: rising or falling, calm or turbulent,
-  each day sorted by what was known at the close before it). The engine has it; the page does not.
+- Nothing. Take the next idea below.
 
 ## Ideas, by value
 - Block editing of a script (script to blocks) for simple scripts.
