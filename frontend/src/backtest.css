@@ -2851,7 +2851,8 @@
   .bt-print-only-pane {
     display: block !important;
   }
-  .bt-market-block {
+  .bt-market-block,
+  .bt-rules-panel {
     break-inside: avoid;
   }
   .bt-alpha-zero,
@@ -2950,4 +2951,57 @@
 
 .bt-convert-banner .btn {
   min-height: 44px;
+}
+
+/* ── How often each rule was true ────────────────────────────────────────── */
+
+.bt-rules-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+
+.bt-rules-table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.bt-rules-table thead th {
+  padding: 7px 8px;
+}
+
+.bt-rules-table .bt-rules-col-share {
+  width: 136px;
+}
+
+.bt-rules-table .bt-rule-name,
+.bt-rules-table .bt-rule-part {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.bt-rules-table .bt-rule-name {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.bt-rules-table .bt-rule-part {
+  padding-left: 24px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.bt-rules-table .bt-rule-share {
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.bt-rules-table tbody tr:last-child th,
+.bt-rules-table tbody tr:last-child td {
+  border-bottom: none;
 }

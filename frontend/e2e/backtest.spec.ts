@@ -1282,4 +1282,36 @@ test.describe('Backtest view', () => {
     expect(calls).toEqual(['stress', 'stress', 'sweep'])
     await expect(section.getByRole('list', { name: 'Robustness checklist' })).not.toContainText('Not run')
   })
+
+  test('Task 9: shows How often each rule was true in Statistics tab for a rules strategy without horizontal scroll at 390px', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=SPY,GLD&view=backtest')
+
+    await page.getByRole('button', { name: 'Run backtest' }).first().click()
+    await expect(page.getByRole('heading', { name: 'Summary' })).toBeVisible()
+
+    await page.getByRole('tab', { name: 'Statistics' }).click()
+    const rulesSection = page.getByRole('region', { name: 'How often each rule was true' })
+    await expect(page.getByRole('heading', { name: 'How often each rule was true' })).toBeVisible()
+    await expect(rulesSection.getByRole('columnheader', { name: 'Rule or condition' })).toBeVisible()
+    await expect(rulesSection.getByRole('columnheader', { name: 'Share of days true' })).toBeVisible()
+    await expect(rulesSection.getByRole('rowheader', { name: 'Enter: all of these' })).toBeVisible()
+    await expect(rulesSection.getByRole('rowheader', { name: 'close > sma(close, 200)' })).toBeVisible()
+    await expect(rulesSection.getByRole('rowheader', { name: 'Exit', exact: true })).toBeVisible()
+    await expect(rulesSection.getByRole('cell', { name: '42%' })).toBeVisible()
+    await expect(rulesSection.getByRole('cell', { name: 'under 1%' })).toBeVisible()
+    await expect(
+      page.getByText(
+        "Counted over every asset's trading days in the test. A rule can be true on days when nothing happens, for example while the asset is already held."
+      )
+    ).toBeVisible()
+
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    )
+    expect(overflow, '390px viewport must not scroll sideways with rules table').toBeLessThanOrEqual(1)
+  })
 })

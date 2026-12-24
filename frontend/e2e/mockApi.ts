@@ -688,6 +688,7 @@ export async function mockAllApiRoutes(page: Page) {
         benchmark?: string | null
       } | null
       const script = body?.script ?? ''
+      const isTargetStrategy = /\btarget\s*\(/.test(script) || /\btarget\s*=/.test(script)
       const tickers = (body?.tickers ?? ['SPY', 'GLD']).filter(isInvestableTicker)
       const isBust = Boolean(script.includes('MOCK_BUST'))
       const deposit = body?.settings?.deposit ?? 0
@@ -1027,6 +1028,25 @@ export async function mockAllApiRoutes(page: Page) {
                 ],
               },
             },
+        rules: isTargetStrategy
+          ? []
+          : [
+              {
+                rule: 'enter',
+                share: 0.42,
+                join: 'and',
+                parts: [
+                  { text: 'close > sma(close, 200)', share: 0.64 },
+                  { text: 'rsi(close, 14) < 35 and sma(close, 20) > sma(close, 50)', share: 0.58 },
+                ],
+              },
+              {
+                rule: 'exit',
+                share: 0.004,
+                join: null,
+                parts: [],
+              },
+            ],
         risk_free: null,
         plots: [
           {

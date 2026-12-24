@@ -22,6 +22,7 @@ import { triggerCsvDownload } from '../../utils/csv.ts'
 import Card from '../Card.tsx'
 import Plot from '../Plot.tsx'
 import PricePositionsChart from './PricePositionsChart.tsx'
+import RulesPanel from './RulesPanel.tsx'
 
 type DetailTab = 'months' | 'trades' | 'assets' | 'stats' | 'plots'
 type TradeSortKey = 'entry' | 'exit' | 'ticker' | 'side' | 'days' | 'return' | 'pnl' | 'costs'
@@ -655,6 +656,7 @@ export default function BacktestDetailTabs({
               </tbody>
             </table>
           </div>
+          <RulesPanel rules={result.rules} />
         </div>
       ) : null}
 
@@ -694,6 +696,7 @@ export default function BacktestDetailTabs({
               </tbody>
             </table>
           </div>
+          <RulesPanel rules={result.rules} />
         </div>
       ) : null}
 

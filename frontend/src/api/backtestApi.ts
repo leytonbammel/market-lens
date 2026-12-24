@@ -299,6 +299,21 @@ export interface PlotGroup {
   lines: PlotLine[]
 }
 
+export type RuleName = 'enter' | 'exit' | 'enter_short' | 'exit_short'
+export type RuleJoin = 'and' | 'or'
+
+export interface RulePartActivity {
+  text: string
+  share: number | null
+}
+
+export interface RuleActivity {
+  rule: RuleName
+  share: number | null
+  join: RuleJoin | null
+  parts: RulePartActivity[]
+}
+
 export interface BacktestSuccessResponse {
   reason: null
   start: string
@@ -332,6 +347,7 @@ export interface BacktestSuccessResponse {
   conditions?: MarketConditionRow[] | null
   timing?: TimingResult | null
   concentration?: ConcentrationResult | null
+  rules?: RuleActivity[]
   risk_free: RiskFreeRate | null
   plots: PlotGroup[]
 }
