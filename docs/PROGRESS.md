@@ -1,8 +1,8 @@
 # Progress
 
 ## Status
-Branch `improvements` (local, never pushed, not merged). Tasks 1-23 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23 at 4893c97: 501 backend tests, 208 frontend tests, 20 Playwright E2E tests, build.
+Branch `improvements` (local, never pushed, not merged). Tasks 1-26 of `docs/ROADMAP.md` are done.
+Verified 2026-12-23 at 911d67d: 546 backend tests, 212 frontend tests, 21 Playwright E2E tests, build, live stack.
 Production stack last checked at `e732d93`; upgrade from `main` at `c1af9ad` (both predate later waves).
 
 - [x] Task 1 statistics
