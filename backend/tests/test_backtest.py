@@ -273,6 +273,38 @@ def test_numbers_that_are_not_finite_are_refused(body):
     assert "finite" in json.dumps(answer.json()) or "less than" in json.dumps(answer.json())
 
 
+def test_results_by_market_condition():
+    days = pd.bdate_range("2010-01-01", periods=2000)
+    hold, line = walk(days, 5), walk(days, 6)
+    rows = {r["id"]: r for r in backtest_insight.conditions(line, hold)}
+    # Day by day, using only what came before each day.
+    sums = {k: [0.0, 0.0, 0.0, 0] for k in rows}
+    swings = []
+    for i in range(1, len(days)):
+        past = hold.iloc[:i]
+        change = [np.log(s.iloc[i] / s.iloc[i - 1]) for s in (line, hold)]
+        names = []
+        if i >= 200:
+            names.append("rising" if past.iloc[-1] > past.iloc[-200:].mean() else "falling")
+        if i >= 22:
+            swings.append(np.diff(np.log(past.iloc[-22:])).std(ddof=1))
+            if len(swings) >= 200:
+                names.append("calm" if swings[-1] <= np.median(swings) else "turbulent")
+        for name in names:
+            sums[name][0] += change[0]
+            sums[name][1] += change[1]
+            sums[name][2] += (days[i] - days[i - 1]).days / 365.25
+            sums[name][3] += 1
+    for name, (own, other, years, count) in sums.items():
+        assert rows[name]["days"] == count
+        assert rows[name]["strategy"] == pytest.approx(np.expm1(own / years), abs=1e-5)
+        assert rows[name]["hold"] == pytest.approx(np.expm1(other / years), abs=1e-5)
+    assert rows["rising"]["share"] + rows["falling"]["share"] == pytest.approx(1, abs=1e-3)
+    assert backtest_insight.conditions(line[:150], hold[:150]) is None
+    flat = pd.Series(100.0, days)
+    json.dumps(backtest_insight.conditions(line, flat), allow_nan=False)
+
+
 SCRIPTS = [
     "enter(close > sma(close, 20))",
     "enter(crosses_above(sma(close, 5), sma(close, 20)))\nexit(rsi(close, 5) > 70)\nallocate('held')",

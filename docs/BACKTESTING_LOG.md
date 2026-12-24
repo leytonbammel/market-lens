@@ -30,7 +30,8 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
   again refreshes its entry.
 
 ## In progress
-- Nothing. Take the next idea below.
+- Results by market condition (`conditions` in the response: rising or falling, calm or turbulent,
+  each day sorted by what was known at the close before it). The engine has it; the page does not.
 
 ## Ideas, by value
 - Block editing of a script (script to blocks) for simple scripts.

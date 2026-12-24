@@ -11,6 +11,9 @@ MIN_FALL = 0.05
 SHIFTS = 1000
 MIN_TIMING_DAYS = 250
 YEAR = pd.DateOffset(years=1)
+TREND_DAYS = 200
+CALM_DAYS = 21
+MIN_CONDITION_DAYS = 60
 
 
 def falls(hold: pd.Series, line: pd.Series) -> list[dict[str, Any]]:
@@ -73,6 +76,44 @@ def rolling_year(line: pd.Series, hold: pd.Series) -> dict[str, Any] | None:
         "summary": {"strategy": summary(own), "hold": summary(other)},
         "ahead_share": stats._num(float((own > other).mean())),
     }
+
+
+def conditions(line: pd.Series, hold: pd.Series) -> list[dict[str, Any]] | None:
+    """Results split by the state of the market, which is holding everything.
+
+    Each day is sorted by what was known at the close before it: whether holding stood above its
+    average of 200 days, and whether its last 21 days were calmer than usual until then.
+    """
+    if (line <= 0).any() or (hold <= 0).any():
+        return None
+    level = hold.to_numpy()
+    moves = pd.Series(np.log(level[1:] / level[:-1]), hold.index[1:])
+    own = np.log(line.to_numpy()[1:] / line.to_numpy()[:-1])
+    trend = (hold / hold.rolling(TREND_DAYS).mean() - 1).to_numpy()[:-1]
+    swing = moves.rolling(CALM_DAYS).std()
+    calm = (swing - swing.expanding(TREND_DAYS).median()).reindex(hold.index).to_numpy()[:-1]
+    days = np.diff(hold.index.to_numpy()) / np.timedelta64(1, "D")
+    result = []
+    for name, chosen in (
+        ("rising", trend > 0), ("falling", trend <= 0),
+        ("calm", calm <= 0), ("turbulent", calm > 0),
+    ):
+        count = int(chosen.sum())
+        years = days[chosen].sum() / 365.25
+        enough = count >= MIN_CONDITION_DAYS
+
+        def yearly(values: np.ndarray) -> float | None:
+            return stats._num(np.expm1(values[chosen].sum() / years), 6) if enough else None
+
+        known = ~np.isnan(trend if name in ("rising", "falling") else calm)
+        result.append(
+            {
+                "id": name, "days": count,
+                "share": stats._num(count / known.sum()) if known.any() else None,
+                "strategy": yearly(own), "hold": yearly(moves.to_numpy()),
+            }
+        )
+    return result if any(r["strategy"] is not None for r in result) else None
 
 
 def timing(

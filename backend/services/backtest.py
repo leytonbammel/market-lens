@@ -999,6 +999,7 @@ def report(
         "resampled": None if sim.bust else resample(returns),
         "falls": backtest_insight.falls(hold, line),
         "rolling_year": backtest_insight.rolling_year(line, hold),
+        "conditions": backtest_insight.conditions(line, hold),
         "timing": None if sim.bust
         else backtest_insight.timing(sim.weights, market.close.data[rows], years=years),
         "risk_free": risk_free.over(index[0], index[-1]),
