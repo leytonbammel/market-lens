@@ -715,6 +715,13 @@ test.describe('MarketLens smoke suite', () => {
     await page.getByRole('button', { name: /Inspect/i }).click()
     await expect(page.getByText(/In-sample residual; historical statistical measure/)).toBeVisible()
 
+    // Wider headers show the date controls themselves, so they have no Range toggle
+    for (const width of [1440, 768]) {
+      await page.setViewportSize({ width, height: 900 })
+      await expect(page.getByRole('button', { name: '1Y', exact: true })).toBeVisible()
+      await expect(page.locator('.header-range-toggle')).toBeHidden()
+    }
+
     // At 390px, header collapses date/window controls behind a keyboard-accessible Range toggle
     await page.setViewportSize({ width: 390, height: 844 })
     const headerBox = await page.locator('.app-header').boundingBox()

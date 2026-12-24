@@ -205,10 +205,6 @@ button {
   display: contents;
 }
 
-.header-range-toggle {
-  display: none;
-}
-
 .header-actions {
   display: flex;
   align-items: center;
@@ -287,6 +283,11 @@ button {
   line-height: 1.2;
   white-space: nowrap;
   transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+
+/* After .btn, whose display would win otherwise; shown again on narrow screens. */
+.header-range-toggle {
+  display: none;
 }
 
 .btn-active {
