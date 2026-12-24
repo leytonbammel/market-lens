@@ -5,7 +5,7 @@ Vite and Plotly in `frontend/`.
 
 ## Read first
 - `docs/PROGRESS.md`: status, past decisions, open items.
-- `docs/BACKTESTING.md`: the brief for the `backtesting` branch.
+- `docs/BACKTESTING.md`: backtesting design and script language; `docs/BACKTESTING_LOG.md`: its status.
 - `docs/NOTES.md` (how features work), `docs/DESIGN.md` (UI rules), `README.md` (API).
 
 ## Test

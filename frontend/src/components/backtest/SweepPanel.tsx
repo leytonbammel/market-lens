@@ -308,35 +308,36 @@ export default function SweepPanel({
       },
     ]
 
+    // Plotly reads an annotation's place on a category axis as a slot number, not a label.
+    const slot = (cell: SweepCell) => ({
+      x: xs.indexOf(cell.params[pX]),
+      y: ys.indexOf(cell.params[pY]),
+    })
     const annotations: Record<string, unknown>[] = []
     const currentCell = validSweep.cells.find((c) => isCellMatchingParams(c, currentParams))
     if (currentCell) {
       annotations.push({
-        x: String(currentCell.params[pX]),
-        y: String(currentCell.params[pY]),
+        ...slot(currentCell),
         xref: 'x',
         yref: 'y',
         text: '●',
         showarrow: false,
-        xanchor: 'left',
-        yanchor: 'top',
-        xshift: -12,
-        yshift: 10,
+        yanchor: 'bottom',
+        xshift: -6,
+        yshift: 4,
         font: { size: 11, color: tokens.statusWarning },
       })
     }
     if (bestCell) {
       annotations.push({
-        x: String(bestCell.params[pX]),
-        y: String(bestCell.params[pY]),
+        ...slot(bestCell),
         xref: 'x',
         yref: 'y',
         text: '★',
         showarrow: false,
-        xanchor: 'right',
-        yanchor: 'top',
-        xshift: 12,
-        yshift: 10,
+        yanchor: 'bottom',
+        xshift: 6,
+        yshift: 4,
         font: { size: 11, color: tokens.statusGood },
       })
     }

@@ -450,8 +450,11 @@ export function suggestSweepValues(
   const lo = rawLo < rawHi ? rawLo : hardMin
   const hi = rawLo < rawHi ? rawHi : hardMax
 
-  const baseStep =
-    param.step && param.step > 0 ? param.step : (hi - lo) / Math.max(1, targetCount - 1)
+  // Day counts are usually whole trading months (21 days).
+  const months = param.whole && current >= 63 && current % 21 === 0
+  const baseStep = months
+    ? 21
+    : param.step && param.step > 0 ? param.step : (hi - lo) / Math.max(1, targetCount - 1)
 
   // Pick a clean multiplier of baseStep so we get ~7-10 values
   const rawSteps = Math.max(1, Math.round((hi - lo) / baseStep))

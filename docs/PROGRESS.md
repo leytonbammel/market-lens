@@ -99,7 +99,8 @@ Judgment calls (cost if wrong):
 
 ## Next steps
 None in flight. Merging `improvements` into `main` is the user's call.
-Next work: backtesting, on branch `backtesting`; start from `docs/BACKTESTING.md`.
+Current work: backtesting, on branch `backtesting`. Design in `docs/BACKTESTING.md`; status and ideas
+in `docs/BACKTESTING_LOG.md`.
 
 - [x] Task 13 fresh-data skip
 - [x] Task 14 rate-kind CSV imports

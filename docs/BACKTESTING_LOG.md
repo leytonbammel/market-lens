@@ -13,15 +13,19 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
 - Block builder: rules, rotation and fixed mix, compiled to a script.
 - Drift bands for rebalancing, monthly deposits, price range of each trade.
 - Diagnostics: the market's worst falls, rolling years, timing against chance.
+- Side-by-side layout with automatic updates, volume and `is_asset()` in the language, stops that
+  follow volatility.
+- "Does it hold up?": changed assumptions (costs, delay, rebalancing day, periods, assets), sweep,
+  walk-forward, range of outcomes, timing, falls. Saved strategies, share links, run comparison.
+- Quiet days are simulated together: monthly strategies run about three times faster.
 
 ## In progress
-- Side-by-side layout with automatic updates.
-- "Does it hold up?" (sweep, walk-forward, assumptions), saved strategies, comparison, share links.
+- Nothing. Take the next idea below.
 
 ## Ideas, by value
 - Pairs and spread trades (long one, short another) as a block and a template.
-- Volume in the language (`volume` is stored for Yahoo tickers).
 - User functions (`def`) in scripts, if scripts grow long.
+- Volatility stops as a block (the script language has them).
 - Per-asset costs, for example higher for coins.
 - Block editing of a script (script to blocks) for simple scripts.
 - Open, high and low prices: intraday stops and fills at the open. Needs a database change.
