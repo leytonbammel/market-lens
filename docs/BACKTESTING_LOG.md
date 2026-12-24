@@ -51,6 +51,10 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
 - Review of the last changes. Fixed: unsaved work lost after two template picks in a row, a rule true on
   very few days called "never true", waiting after a stop counted while the position limit was reached.
 
+## In progress
+- How trades ended: `exits` and the unused `trade_summary` figures (profit factor, average gain and loss)
+  on the Trades tab. The API part is done.
+
 ## Ideas, by value
 - Open, high and low prices: intraday stops and fills at the open. Needs a database change.
 

@@ -107,3 +107,38 @@ def test_the_text_of_a_condition_means_the_same(rule):
     form = _Form({}).run(parse(f"enter({rule})"))
     again = f"enter({_text(form['enter'][0])})"
     assert to_blocks(again)["mark"] == to_blocks(f"enter({rule})")["mark"]
+
+
+def test_exits_are_grouped_by_reason_with_what_came_after():
+    script = "enter(close > sma(close, 10))\nexit(close < sma(close, 10))\nstop_loss(0.02)"
+    _, _, out, frame = run(script)
+    closed = [t for t in out["trades"] if t["exit"]]
+    assert sum(e["count"] for e in out["exits"]) == len(closed) == out["trade_summary"]["closed"]
+    assert {e["reason"] for e in out["exits"]} == {"rule", "stop_loss"}
+    assert sum(e["pnl"] for e in out["exits"]) == pytest.approx(sum(t["pnl"] for t in closed), abs=0.05)
+    test = frame.loc[out["start"]:]
+    for row in out["exits"]:
+        own = [t for t in closed if t["exit_reason"] == row["reason"]]
+        moves, usual = [], []
+        for t in own:
+            line = test[t["ticker"]]
+            at = line.index.get_loc(t["exit"])
+            if at + 20 < len(line):
+                moves.append(line.iloc[at + 20] / line.iloc[at] - 1)
+                usual.append(np.mean([line.iloc[k + 20] / line.iloc[k] - 1 for k in range(len(line) - 20)]))
+        assert row["after_count"] == len(moves)
+        assert row["after"] == pytest.approx(np.mean(moves), abs=1e-6)
+        assert row["usual"] == pytest.approx(np.mean(usual), abs=1e-6)
+        assert row["win_rate"] == pytest.approx(np.mean([t["pnl"] > 0 for t in own]), abs=1e-4)
+
+
+def test_what_came_after_a_short_is_seen_from_its_side():
+    values = np.full((len(DAYS), 1), 100.0) * 1.001 ** np.arange(len(DAYS))[:, None]
+    frame = pd.DataFrame(values, DAYS, ["A"])
+    cond = "weekday() == 0"
+    _, _, out, _ = run(f"enter_short({cond})\nexit_short(weekday() == 2)", frame=frame,
+                       settings=Settings(allow_short=True))
+    (row,) = out["exits"]
+    assert row["after"] == pytest.approx(-(1.001**20 - 1), abs=1e-6) == row["usual"]
+    assert run("target(1)")[2]["exits"] == []
+    assert run("enter(close > 0)\nexit(close < 0)")[2]["exits"] == []

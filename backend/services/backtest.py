@@ -1020,6 +1020,13 @@ def report(
         "rolling_year": backtest_insight.rolling_year(line, hold),
         "conditions": backtest_insight.conditions(line, hold),
         "concentration": backtest_insight.concentration(line, hold, sim.trades),
+        "exits": backtest_insight.exits(
+            sim.trades,
+            pd.DataFrame(
+                np.where(market.close.bars.mask[rows], market.close.data[rows], np.nan),
+                index, market.tickers,
+            ),
+        ),
         "timing": None if sim.bust
         else backtest_insight.timing(sim.weights, market.close.data[rows], years=years),
         "risk_free": risk_free.over(index[0], index[-1]),

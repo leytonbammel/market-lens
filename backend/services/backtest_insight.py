@@ -18,6 +18,8 @@ MIN_CONCENTRATION_DAYS = 500  # with fewer, 20 days are too large a part of the 
 FEW_DAYS = (5, 10, 20)
 FEW_TRADES = (1, 3, 5)
 MIN_TRADES = 20
+AFTER_BARS = 20
+MIN_AFTER = 5
 
 
 def falls(hold: pd.Series, line: pd.Series) -> list[dict[str, Any]]:
@@ -192,3 +194,45 @@ def timing(
         "low": stats._num(np.expm1(np.percentile(others, 5) / years), 6),
         "high": stats._num(np.expm1(np.percentile(others, 95) / years), 6),
     }
+
+
+def exits(trades: list[dict[str, Any]], prices: pd.DataFrame) -> list[dict[str, Any]]:
+    """Closed trades by how they ended, the most common first.
+
+    `after` is the average price move over the asset's next 20 bars, seen from the side of the trade:
+    above 0 the position would have gained had it stayed open. `usual` is the average of every 20-bar
+    move of the same assets in the test, to compare it with. `prices` has a value only on an asset's
+    own bars, and only for the days of the test. Exits too close to its end have no `after`.
+    """
+    later: dict[str, pd.Series] = {}
+    for ticker in {t["ticker"] for t in trades if t["exit"]}:
+        own = prices[ticker].dropna()
+        later[ticker] = (own.shift(-AFTER_BARS) / own - 1).dropna()
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for trade in trades:
+        if trade["exit"]:
+            groups.setdefault(trade["exit_reason"], []).append(trade)
+    result = []
+    for reason, group in groups.items():
+        after, usual = [], []
+        for trade in group:
+            moves, side = later[trade["ticker"]], 1 if trade["side"] == "long" else -1
+            move = moves.get(pd.Timestamp(trade["exit"]))
+            if move is not None:
+                after.append(side * move)
+                usual.append(side * moves.mean())
+        enough = len(after) >= MIN_AFTER
+        result.append(
+            {
+                "reason": reason,
+                "count": len(group),
+                "win_rate": stats._num(sum(t["pnl"] > 0 for t in group) / len(group)),
+                "avg_return": stats._num(np.mean([t["return"] for t in group]), 6),
+                "avg_days": stats._num(np.mean([t["days"] for t in group]), 1),
+                "pnl": stats._num(sum(t["pnl"] for t in group), 2),
+                "after_count": len(after),
+                "after": stats._num(np.mean(after), 6) if enough else None,
+                "usual": stats._num(np.mean(usual), 6) if enough else None,
+            }
+        )
+    return sorted(result, key=lambda r: (-r["count"], r["reason"]))
