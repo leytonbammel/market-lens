@@ -978,7 +978,6 @@ export default function CorrelationHeatmap({
                   ? 'heatmap-cell-readout is-focused mono'
                   : 'heatmap-cell-readout mono'
               }
-              aria-live="polite"
             >
               {cursorReadout}
             </div>

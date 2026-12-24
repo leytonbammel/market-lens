@@ -382,7 +382,9 @@ export function buildCcfAlt(
       note = 'Unavailable'
     } else if (threshold !== null && Math.abs(pt.corr) > threshold) {
       note = 'Exceeds multi-lag threshold'
-    } else if (bound !== null && Math.abs(pt.corr) >= bound) {
+    } else if (bound === null) {
+      note = '—'
+    } else if (Math.abs(pt.corr) >= bound) {
       note = 'Exceeds 95% bound'
     }
     return {

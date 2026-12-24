@@ -123,6 +123,14 @@ describe('chartAlt utilities', () => {
     expect(ccf.rows).toHaveLength(3)
     expect(ccf.rows[1].cells.note).toBe('Exceeds multi-lag threshold')
     expect(ccf.rows[2].cells.note).toBe('Exceeds 95% bound')
+    expect(ccf.rows[0].cells.note).toBe('Within 95% bound')
+
+    const unbounded = buildCcfAlt(
+      { a: 'SPY', b: 'GLD' },
+      { lags: [{ lag: 0, corr: 0.05 }, { lag: 1, corr: null }], n: 3, bound: null, threshold: null, best: null },
+      'trading day'
+    )
+    expect(unbounded.rows.map((row) => row.cells.note)).toEqual(['—', 'Unavailable'])
 
     const spread = buildSpreadAlt(
       { a: 'SPY', b: 'GLD' },

@@ -290,7 +290,10 @@ export function formatHeatmapCellReadout(details: HeatmapCellDetails): string {
       details.calmValue !== null && details.calmValue !== undefined
         ? formatFixed(details.calmValue, 2)
         : 'n/a'
-    return `${rowTicker} × ${colTicker} · Stress ${sStr} (n=${details.stressObs ?? 0}) · Calm ${cStr} (n=${details.calmObs ?? 0}) · Diff ${valText} · Enter to inspect`
+    // `value` is the stress or calm side itself unless the difference is shown.
+    const diff = (details.stressValue ?? NaN) - (details.calmValue ?? NaN)
+    const dStr = Number.isFinite(diff) ? formatSigned(diff, 2) : 'n/a'
+    return `${rowTicker} × ${colTicker} · Stress ${sStr} (n=${details.stressObs ?? 0}) · Calm ${cStr} (n=${details.calmObs ?? 0}) · Diff ${dStr} · Enter to inspect`
   }
   const parts = [`${rowTicker} × ${colTicker}`, `${mode === 'change' ? 'Δ' : 'ρ'} = ${valText}`]
   if (mode === 'corr' && details.delta !== null && details.delta !== undefined && Number.isFinite(details.delta)) {

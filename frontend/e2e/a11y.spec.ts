@@ -207,4 +207,68 @@ test.describe('Accessibility audit (axe)', () => {
     }
     await assertNoSeriousViolations(page, 'portfolio view with chart tables expanded')
   })
+
+  test('chart loading and load failures are not hidden inside an image', async ({ page }) => {
+    await mockAllApiRoutes(page)
+    let fail = () => {}
+    const held = new Promise<void>((resolve) => {
+      fail = resolve
+    })
+    await page.route('**/PlotlyChart*.js', async (route) => {
+      await held
+      await route.abort()
+    })
+    await page.goto('/?t=SPY,GLD,TLT&view=overview')
+    const hidden = '[role="img"] *, [aria-hidden="true"] *'
+    for (const card of ['#overview-matrix', '#overview-performance']) {
+      const loading = page.locator(card).getByRole('status').filter({ hasText: 'Loading chart…' })
+      await expect(loading).toBeVisible()
+      expect(await loading.evaluate((el, sel) => el.matches(sel), hidden)).toBe(false)
+    }
+    fail()
+    for (const card of ['#overview-matrix', '#overview-performance']) {
+      const alert = page.locator(card).getByRole('alert')
+      await expect(alert).toContainText('Chart failed to load')
+      await expect(alert.getByRole('button', { name: 'Reload page' })).toBeVisible()
+      expect(await alert.evaluate((el, sel) => el.matches(sel), hidden)).toBe(false)
+    }
+  })
+
+  test('the heatmap readout is not announced on top of the focused cell', async ({ page }) => {
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=SPY,GLD,TLT&view=overview')
+    await expect(page.locator('.heatmap-cell-readout')).toBeVisible()
+    await expect(page.locator('.heatmap-cell-readout')).not.toHaveAttribute('aria-live', /./)
+  })
+
+  test('390px scroll strips leave room for focus rings and fade where they overflow', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=SPY,GLD,TLT,BTC-USD,FRED:DGS10&view=portfolio')
+    for (const [strip, item] of [
+      ['.chips-list', '.ticker-chip'],
+      ['.portfolio-toolbar .section-nav-links', '.section-nav-link'],
+    ]) {
+      const list = page.locator(strip)
+      await expect(list.locator(item).nth(3)).toBeVisible()
+      const room = await list.evaluate((el, sel) => {
+        const items = el.querySelectorAll(sel)
+        const box = el.getBoundingClientRect()
+        const first = items[0].getBoundingClientRect()
+        const start = { top: first.top - box.top, bottom: box.bottom - first.bottom, left: first.left - box.left }
+        el.scrollLeft = el.scrollWidth
+        const last = items[items.length - 1].getBoundingClientRect()
+        const style = getComputedStyle(el)
+        return { ...start, right: box.right - last.right, mask: style.maskImage }
+      }, item)
+      for (const side of [room.top, room.bottom, room.left]) expect(side).toBeGreaterThanOrEqual(4)
+      expect(room.right).toBeGreaterThanOrEqual(24) // the last item clears the fade
+      expect(room.mask).toContain('linear-gradient')
+    }
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+    ).toBe(true)
+  })
 })

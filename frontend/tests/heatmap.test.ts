@@ -171,6 +171,22 @@ describe('heatmap utilities', () => {
     expect(stressReadout).toContain('Calm 0.30 (n=220)')
     expect(stressReadout).toContain('Diff +0.25')
 
+    // In the Stress and Calm regimes the active value is one side, not the difference.
+    const sides = {
+      rowTicker: 'SPY',
+      colTicker: 'TLT',
+      mode: 'corr' as const,
+      metricLabel: 'stress-day correlation',
+      stressObs: 25,
+      calmObs: 220,
+    }
+    const both = { ...sides, stressValue: 0.3, calmValue: 0.55 }
+    expect(formatHeatmapCellReadout({ ...both, value: 0.3 })).toContain('Diff -0.25')
+    expect(formatHeatmapCellReadout({ ...both, value: 0.55 })).toContain('Diff -0.25')
+    expect(
+      formatHeatmapCellReadout({ ...sides, value: 0.3, stressValue: 0.3, calmValue: null })
+    ).toContain('Diff n/a')
+
     const summary = describeHeatmapSummary(
       ['SPY', 'GLD', 'TLT'],
       {

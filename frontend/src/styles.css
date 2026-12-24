@@ -3162,6 +3162,16 @@ dialog.command-palette {
     flex: 1 1 auto;
   }
 
+  /* Scrolling clips focus rings, so the strips have room for them. The right edge fades to
+     show that there is more; the last item stops before the fade. */
+  .chips-list,
+  .section-nav-links {
+    padding: 4px 28px 4px 4px;
+    scroll-padding: 0 28px 0 4px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  }
+
   .section-nav-links::-webkit-scrollbar {
     display: none;
   }
@@ -3212,7 +3222,6 @@ dialog.command-palette {
     gap: 6px;
     min-width: 0;
     width: 100%;
-    padding-bottom: 2px;
   }
 
   .ticker-chip {

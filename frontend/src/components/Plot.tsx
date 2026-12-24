@@ -195,42 +195,45 @@ export default function Plot({
   const hideSvgTree = hasAccessibleImage || decorative
 
   return (
-    <div
-      className={className ? `ml-plot-wrap ${className}` : 'ml-plot-wrap'}
-      role={hasAccessibleImage ? 'img' : undefined}
-      aria-label={ariaLabel}
-      aria-describedby={ariaDescription ? descId : undefined}
-    >
-      {ariaDescription ? (
-        <span id={descId} className="sr-only">
-          {ariaDescription}
-        </span>
-      ) : null}
+    <div className={className ? `ml-plot-wrap ${className}` : 'ml-plot-wrap'}>
       <PlotErrorBoundary>
-        <div className="ml-plot-inner" aria-hidden={hideSvgTree || undefined}>
-          <Suspense
-            fallback={
-              <div className="ml-plot-loading" role="status" aria-live="polite">
-                Loading chart…
-              </div>
-            }
+        <Suspense
+          fallback={
+            <div className="ml-plot-loading" role="status" aria-live="polite">
+              Loading chart…
+            </div>
+          }
+        >
+          {/* Only the chart is an image: its children are hidden from screen readers. */}
+          <div
+            className="ml-plot-inner"
+            role={hasAccessibleImage ? 'img' : undefined}
+            aria-label={ariaLabel}
+            aria-describedby={ariaDescription ? descId : undefined}
           >
-            <LazyPlotlyChart
-              data={data}
-              layout={mergedLayout}
-              config={mergedConfig}
-              useResizeHandler={true}
-              className="ml-plot"
-              onClick={onClick}
-              onInitialized={(_figure: unknown, graphDiv: HTMLElement) => {
-                onGraphDiv?.(graphDiv)
-              }}
-              onUpdate={(_figure: unknown, graphDiv: HTMLElement) => {
-                onGraphDiv?.(graphDiv)
-              }}
-            />
-          </Suspense>
-        </div>
+            {ariaDescription ? (
+              <span id={descId} className="sr-only">
+                {ariaDescription}
+              </span>
+            ) : null}
+            <div className="ml-plot-inner" aria-hidden={hideSvgTree || undefined}>
+              <LazyPlotlyChart
+                data={data}
+                layout={mergedLayout}
+                config={mergedConfig}
+                useResizeHandler={true}
+                className="ml-plot"
+                onClick={onClick}
+                onInitialized={(_figure: unknown, graphDiv: HTMLElement) => {
+                  onGraphDiv?.(graphDiv)
+                }}
+                onUpdate={(_figure: unknown, graphDiv: HTMLElement) => {
+                  onGraphDiv?.(graphDiv)
+                }}
+              />
+            </div>
+          </div>
+        </Suspense>
       </PlotErrorBoundary>
     </div>
   )
