@@ -492,7 +492,7 @@ class _Interpreter:
         if isinstance(value, Val):
             self.fail(
                 "An if statement cannot depend on data that changes by day. "
-                "Use: x if condition else y.",
+                "Put the condition in the rule, as in enter(condition), or write: x if condition else y.",
                 test,
             )
         return bool(value) and value == value
@@ -567,7 +567,7 @@ class _Interpreter:
             if node.id in self.names:
                 return self.names[node.id]
             if node.id in self.known_names:
-                self.fail(f"{node.id} is a function: write {node.id}(...).")
+                self.fail(f"{node.id} is a function: write {_SIGNATURES.get(node.id, node.id + ('()' if node.id in _CALENDAR else '(...)'))}.")
             self.unknown(node.id)
         if isinstance(node, ast.BinOp):
             left, right = self.eval(node.left), self.eval(node.right)
@@ -616,6 +616,11 @@ class _Interpreter:
         if name in self.names or name in ("close", "volume"):
             self.fail(f'"{name}" is a value, not a function.')
         if name not in self.known_names:
+            if name.lower() in REBALANCE:
+                self.fail(
+                    f"{name} is not a function: every function counts daily bars, about 5 a week and 21 a "
+                    f'month. To act less often, add rebalance("{name.lower()}").'
+                )
             self.unknown(name)
         if any(isinstance(a, ast.Starred) for a in node.args) or any(
             k.arg is None for k in node.keywords
@@ -642,6 +647,8 @@ class _Interpreter:
         if name == "range":
             self.fail("range() can only be used in a for loop.")
         function = self.functions[name]
+        if name in ("enter", "enter_short") and {"size", "weight", "qty", "quantity", "percent"} & set(named):
+            self.fail(f"{name}() takes only a condition. How much each asset gets is set with allocate() or target().")
         if name in _CONDITIONS and node.keywords:
             self.fail("One = gives a name to a value. To compare, write ==, > or <.")
         try:
@@ -1125,6 +1132,37 @@ _HINTS = {
     "mean": "Write sma(x, n).", "avg": "Write sma(x, n).", "ma": "Write sma(x, n).",
     "std": "Write stdev(x, n).", "shift": "Write lag(x, n).", "ref": "Write lag(x, n).",
     "delay": "Write lag(x, n).", "true": "Write True.", "false": "Write False.",
+    "macd_hist": "Write macd(close) - macd_signal(close).",
+    "macd_histogram": "Write macd(close) - macd_signal(close).",
+    **dict.fromkeys(
+        ("lower_band", "bb_lower", "bollinger_lower", "lowerband"),
+        "Write bollinger(close, 20, -2) for the lower band.",
+    ),
+    **dict.fromkeys(
+        ("upper_band", "bb_upper", "bollinger_upper", "upperband"),
+        "Write bollinger(close, 20, 2) for the upper band.",
+    ),
+    "bbands": "Write bollinger(close, 20, 2) for the upper band and bollinger(close, 20, -2) for the lower one.",
+    **dict.fromkeys(("prev", "previous", "yesterday"), "Write lag(x, 1)."),
+    "adx": "It needs daily highs and lows, which are not stored. slope(close, n) measures a trend.",
+    **dict.fromkeys(
+        ("stoch", "stochastic", "stoch_k", "williams_r", "willr"),
+        "It needs daily highs and lows, which are not stored. On closing prices: "
+        "(close - lowest(close, 14)) / (highest(close, 14) - lowest(close, 14)), from 0 to 1.",
+    ),
+    **dict.fromkeys(
+        ("bars_held", "days_held", "holding_days", "bars_since_entry"),
+        "To close a position after n bars write max_hold(n).",
+    ),
+    **dict.fromkeys(
+        ("entry_price", "avg_price", "cost_basis", "position_avg_price"),
+        "Rules that follow the price paid are stop_loss(x), take_profit(x) and trailing_stop(x).",
+    ),
+    "cooldown": "To wait n bars after something happened, add: and bars_since(condition) > n.",
+    **dict.fromkeys(
+        ("position", "in_position", "holding"),
+        "Rules need not check it: enter(condition) does nothing while the asset is held.",
+    ),
 }
 # Mistakes that stop Python from reading a line, found in the line itself.
 _LINE_HINTS = (

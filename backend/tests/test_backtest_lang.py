@@ -322,11 +322,23 @@ def test_the_number_of_kept_tables_is_limited(script):
     ("enter(close.rolling(20).mean() > 1)", "dot"), ("enter(close > sma(20, close))", "sma(x, n)"),
     ("target(1)\nrebalance(monthly)", '"monthly"'), ("target(50)", "0.5 is 50%"),
     ("enter(atr(14) > 1)", "stdev"), ("enter(crossover(close, 5))", "crosses_above"),
+    ("enter(macd_hist(close) > 0)", "macd(close) - macd_signal(close)"),
+    ("enter(adx(14) > 25)", "not stored"), ("enter(close > 1)\nexit(bars_held > 5)", "max_hold(n)"),
+    ("enter(month > 10)", "write month()."), ("enter(close > sma)", "write sma"),
+    ("enter(close > weekly(sma(close, 10)))", "daily bars"), ("enter(close > 1, size=0.5)", "allocate()"),
+    ("if close > 5:\n    enter(True)", "enter(condition)"),
 ])
 def test_common_mistakes_get_a_hint(script, hint):
     with pytest.raises(ScriptError) as caught:
         check(script)
     assert hint in str(caught.value)
+
+
+def test_formulas_in_hints_run():
+    for formula in ("macd(close) - macd_signal(close)", "bollinger(close, 20, -2)",
+                    "(close - lowest(close, 14)) / (highest(close, 14) - lowest(close, 14))"):
+        assert any(formula in hint for hint in lang._HINTS.values()), formula
+        check(f"enter({formula} > 0)")
 
 
 def test_hints_never_name_something_unknown():

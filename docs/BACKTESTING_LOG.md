@@ -45,6 +45,8 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
   "Own weights" template opens as blocks.
 - A strategy that did nothing says why: the entry rule was never true (with how often each of its
   conditions was), exit always came first, or a stop kept assets waiting for the rule to restart.
+- More script errors name the fix: `macd_hist`, Bollinger bands, `stoch`, `adx`, `bars_held`,
+  `entry_price`, `cooldown`, `weekly(...)`, `enter(..., size=...)`, `if` on daily data.
 
 ## In progress
 - `rules` in the response has how often each rule and each of its conditions was true; the page does not
