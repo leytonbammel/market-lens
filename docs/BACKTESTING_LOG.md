@@ -53,6 +53,9 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
 - Trades tab: win rate, average gain and loss, profit factor, and how trades ended, with what prices did in
   the 20 days after compared with a usual 20 days (shows whether a stop helped).
 
+## In progress
+- Script editor: names completed while typing, a function's arguments shown, full highlighting.
+
 ## Ideas, by value
 - Open, high and low prices: intraday stops and fills at the open. Needs a database change.
 
