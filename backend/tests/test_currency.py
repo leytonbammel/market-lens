@@ -45,7 +45,11 @@ def test_quote_units(unit, major, divisor):
 @pytest.mark.parametrize("ticker, kinds, stored, units, reason, major", [
     ("^GSPC", {}, ("USD", "INDEX"), None, "index", "USD"),
     ("^STOXX50E", {}, (None, "INDEX"), None, "index", None),
-    ("JPY=X", {}, ("JPY", "CURRENCY"), None, "exchange_rate", "JPY"),
+    ("^VIX", {}, ("USD", "INDEX"), None, "gauge", None),
+    ("^VIX3M", {}, None, None, "gauge", None),
+    ("^INDIAVIX", {}, ("INR", "INDEX"), None, "gauge", None),
+    ("DX-Y.NYB", {}, ("USD", "INDEX"), None, "gauge", None),
+    ("JPY=X", {}, ("JPY", "CURRENCY"), None, "exchange_rate", None),
     ("^TNX", {}, ("USD", "INDEX"), None, "not_a_price", None),
     ("FRED:DGS10", {}, None, "Percent", "not_a_price", None),
     ("FRED:M2SL", {"FRED:M2SL": "index"}, None, "Billions of Dollars", "not_a_price", None),
@@ -59,8 +63,8 @@ def test_quote_units(unit, major, divisor):
     ("FRED:X", {"FRED:X": "price"}, None, "U.S. Dollars", None, "USD"),
     ("FRED:X", {"FRED:X": "price"}, None, "US Cents per Pound", None, "USD"),
     ("FRED:X", {"FRED:X": "price"}, None, "Euros per Metric Ton", None, "EUR"),
-    ("FRED:DEXUSEU", {}, None, None, "exchange_rate", "USD"),
-    ("FRED:X", {"FRED:X": "price"}, None, "Japanese Yen to One U.S. Dollar", "exchange_rate", "JPY"),
+    ("FRED:DEXUSEU", {}, None, None, "exchange_rate", None),
+    ("FRED:X", {"FRED:X": "price"}, None, "Japanese Yen to One U.S. Dollar", "exchange_rate", None),
     ("FRED:X", {"FRED:X": "price"}, None, "Canadian Dollars to One U.S. Dollar", "exchange_rate", None),
 ])
 def test_what_has_a_currency(ticker, kinds, stored, units, reason, major):
@@ -76,6 +80,9 @@ def test_mixed_compares_major_currencies():
     assert currency.is_mixed(_quotes("7203.T", "SPY"))
     assert currency.is_mixed(_quotes("^N225", "SPY"))  # returns in yen beside returns in dollars
     assert not currency.is_mixed(_quotes("SPY", "BTC-USD", "FRED:DGS10", "CSV:x"))
+    # A fear gauge or an exchange rate has no currency, whatever Yahoo calls it.
+    gauges = {t: quote_of(t, {}, ("USD", "INDEX")) for t in ("^VIX", "DX-Y.NYB")}
+    assert not currency.is_mixed({**_quotes("7203.T", "JPY=X", "FRED:DEXUSEU"), **gauges})
     pence = {"A": quote_of("A", {}, ("GBp", "EQUITY")), "B": quote_of("B", {}, ("GBP", "ETF"))}
     assert not currency.is_mixed(pence)
 
@@ -174,6 +181,62 @@ def test_isolated_bad_rates_are_dropped_but_steps_are_kept():
 def test_real_moves_of_exchange_rates_are_kept(values, dropped):
     rates = pd.Series(values, index=pd.bdate_range("2024-01-01", periods=len(values), tz="UTC"))
     assert currency.clean_rates(rates).index.equals(rates.index.delete(dropped))
+
+
+AUD_2008 = [0.7214, 0.7115, 0.67, 0.683, 0.6438, 0.7044, 0.7015, 0.6568, 0.6849]
+
+
+@pytest.mark.parametrize("values, dropped", [
+    # IDRUSD=X, 2013-11-26 to 12-12: two bad runs around two good days.
+    ([8.5e-5, 8.511e-5, 8.418e-5, 10.4e-5, 10.4e-5, 10.4e-5, 8.414e-5, 8.353e-5, 10.4e-5,
+      10.41e-5, 8.465e-5, 8.45e-5], [3, 4, 5, 8, 9]),
+    (AUD_2008, []),  # AUDUSD=X, October 2008: the Federal Reserve's rates moved the same way
+    ([0.0815, 0.08145, 0.07423, 0.0768, 0.08228, 0.08058], []),  # and MXNUSD=X
+    ([1.0, 1.0, 1.2, 1.2, 1.2, 1.2, 1.0, 1.0], []),  # four days are not a glitch
+    ([1.0, 1.0, 1.2, 1.2], []),  # nothing after them to judge by
+])
+def test_short_runs_of_bad_rates_are_dropped(values, dropped):
+    rates = pd.Series(values, index=pd.bdate_range("2024-01-01", periods=len(values), tz="UTC"))
+    assert currency.clean_rates(rates).index.equals(rates.index.delete(dropped))
+
+
+@pytest.fixture
+def yen_until_friday(monkeypatch):
+    """Returns the value in dollars on Friday 2024-11-15, given the rates from that day on."""
+    days = pd.bdate_range("2024-11-01", "2024-12-31", tz="UTC")
+
+    def value(*from_friday, end=date(2024, 11, 15)):
+        rates = pd.Series(0.0067, index=days)
+        rates.iloc[10:10 + len(from_friday)] = from_friday
+        frame = pd.DataFrame({"7203.T": 3000.0, "JPYUSD=X": rates})
+
+        async def load(tickers, start, end):
+            inside = [start <= day <= end for day in frame.index.date]
+            return frame.loc[inside, tickers], {}
+
+        async def quotes(tickers):
+            return _quotes(*tickers)
+
+        monkeypatch.setattr(correlation, "_load_prices", load)
+        monkeypatch.setattr(correlation, "load_quotes", quotes)
+        prices, _ = asyncio.run(
+            correlation._shared_prices(["7203.T"], date(2024, 11, 1), end, "USD"))
+        assert prices.index[-1].date() <= end
+        return prices["7203.T"][pd.Timestamp("2024-11-15", tz="UTC")]
+
+    return value
+
+
+@pytest.mark.parametrize("bad_days", [1, 2, 3])
+def test_a_bad_rate_on_the_last_day_is_judged_by_the_days_after_it(yen_until_friday, bad_days):
+    assert yen_until_friday(*[0.0081] * bad_days) == pytest.approx(3000 * 0.0067)
+
+
+def test_rates_after_the_range_never_become_its_values(yen_until_friday):
+    assert yen_until_friday(0.0067, 0.0070, 0.0071) == pytest.approx(3000 * 0.0067)
+    # A real step on the last day is kept.
+    assert yen_until_friday(*[0.0081] * 30) == pytest.approx(3000 * 0.0081)
+    assert yen_until_friday(0.0067, end=date.max) == pytest.approx(3000 * 0.0067)
 
 
 # --- endpoints --------------------------------------------------------------
@@ -306,7 +369,7 @@ def test_cache_keys_cover_the_base_and_the_versions_of_its_rates(market, use_pri
 # --- ingestion --------------------------------------------------------------
 
 
-def _yahoo(monkeypatch, meta, start_seen=None):
+def _yahoo(monkeypatch, meta, seen=None):
     index = pd.DatetimeIndex(["2024-01-02"], tz="Asia/Tokyo")
 
     class Ticker:
@@ -314,8 +377,8 @@ def _yahoo(monkeypatch, meta, start_seen=None):
             self.history_metadata = meta
 
         def history(self, start, end, auto_adjust):
-            if start_seen is not None:
-                start_seen.append(start)
+            if seen is not None:
+                seen.append((start, end - timedelta(days=1)))  # Yahoo's end is exclusive
             return pd.DataFrame({"Close": [3000.0], "Volume": [1]}, index=index)
 
     monkeypatch.setattr(data_fetch.yf, "Ticker", Ticker)
@@ -332,14 +395,17 @@ def test_fetch_prices_reports_the_currency(monkeypatch, meta, expected):
     assert df.attrs["quote"] == expected
 
 
-def _worker(monkeypatch, ticker, store):
+JPY_EQUITY = {"currency": "JPY", "instrumentType": "EQUITY"}
+
+
+def _worker(monkeypatch, ticker, store, meta=JPY_EQUITY, end="2024-01-05"):
     events, seen = [], []
-    _yahoo(monkeypatch, {"currency": "JPY", "instrumentType": "EQUITY"}, seen)
+    _yahoo(monkeypatch, meta, seen)
     monkeypatch.setattr(tasks, "_store_asset_quote", store(events))
     monkeypatch.setattr(tasks, "_upsert_rows", lambda rows: events.append("upsert"))
     monkeypatch.setattr(tasks, "bump_ticker_version", lambda t: events.append("bump"))
     monkeypatch.setattr(tasks, "_record_fetch_log", lambda t, s, e: events.append(("log", s, e)))
-    assert tasks.ingest_ticker.run(ticker, "2024-01-01", "2024-01-05")["status"] == "ok"
+    assert tasks.ingest_ticker.run(ticker, "2024-01-01", end)["status"] == "ok"
     return events, seen
 
 
@@ -347,7 +413,16 @@ def test_the_worker_stores_the_currency_before_the_version_changes(monkeypatch):
     events, seen = _worker(monkeypatch, "7203.T", lambda ev: lambda *a: ev.append(a))
     log = ("log", date(2024, 1, 1), date(2024, 1, 5))
     assert events == [("7203.T", "JPY", "EQUITY"), "upsert", "bump", log]
-    assert seen == [date(2024, 1, 1)]
+    assert seen == [(date(2024, 1, 1), date(2024, 1, 5))]
+
+
+@pytest.mark.parametrize("meta, stored", [
+    (None, []),  # so that the next load asks again
+    ({"currency": None, "instrumentType": "INDEX"}, [("X", None, "INDEX")]),
+])
+def test_an_answer_without_any_metadata_is_not_stored(monkeypatch, meta, stored):
+    events, _ = _worker(monkeypatch, "X", lambda ev: lambda *a: ev.append(a), meta)
+    assert events[:-1] == [*stored, "upsert", "bump"]
 
 
 def test_a_currency_that_is_not_stored_does_not_lose_the_prices(monkeypatch, caplog):
@@ -360,11 +435,14 @@ def test_a_currency_that_is_not_stored_does_not_lose_the_prices(monkeypatch, cap
     assert events[:2] == ["upsert", "bump"] and "secret" not in caplog.text
 
 
-def test_exchange_rates_are_fetched_from_before_the_range(monkeypatch):
-    """The range may start at a weekend, whose rate is Friday's."""
+def test_exchange_rates_are_fetched_around_the_range(monkeypatch):
+    """It may start at a weekend, whose rate is Friday's, or end with a bad quote."""
     events, seen = _worker(monkeypatch, "JPYUSD=X", lambda ev: lambda *a: None)
-    assert seen == [date(2024, 1, 1) - timedelta(days=currency.LEAD_DAYS)]
+    assert seen == [(date(2023, 12, 22), date(2024, 1, 12))]
     assert events[-1] == ("log", date(2024, 1, 1), date(2024, 1, 5))
+    today = datetime.now(timezone.utc).date()
+    _, seen = _worker(monkeypatch, "JPYUSD=X", lambda ev: lambda *a: None, end=today.isoformat())
+    assert seen[0][1] == today
 
 
 def test_a_database_from_before_currencies_fetches_each_ticker_once_more(monkeypatch):

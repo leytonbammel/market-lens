@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from services import ingest_lock
 from services.cache import bump_ticker_version
 from services.csv_import import is_csv_ticker
-from services.currency import LEAD_DAYS
+from services.currency import LEAD_DAYS, LOOKAHEAD_DAYS
 from services.data_fetch import FredNonRetryableError, sanitize_error_detail
 from services.fetch_log import REFRESH_ACTIVE_DAYS
 from workers.celery_app import celery_app
@@ -203,10 +203,15 @@ def ingest_ticker(self, ticker: str, start: str, end: str):
     start_date = date.fromisoformat(start)
     end_date = date.fromisoformat(end)
 
-    # A range can start at a weekend, whose exchange rate is the one from before it.
-    lead = timedelta(days=LEAD_DAYS if ticker.endswith("=X") else 0)
+    fetch_start, fetch_end = start_date, end_date
+    if ticker.endswith("=X"):
+        # A range can start at a weekend, whose exchange rate is the one from before it, and a
+        # bad rate at its end is recognised by the ones after it.
+        fetch_start -= timedelta(days=LEAD_DAYS)
+        today = datetime.now(timezone.utc).date()
+        fetch_end = max(end_date, min(end_date + timedelta(days=LOOKAHEAD_DAYS), today))
     try:
-        df = fetch_prices(ticker, start_date - lead, end_date)
+        df = fetch_prices(ticker, fetch_start, fetch_end)
     except Exception as exc:
         raise self.retry(exc=exc, countdown=30)
 
@@ -227,7 +232,9 @@ def ingest_ticker(self, ticker: str, start: str, end: str):
         # Before the version changes, so nothing is cached with the old currency under the new
         # one. If it is not stored, the next load fetches the ticker again.
         try:
-            _store_asset_quote(ticker, *df.attrs.get("quote", (None, None)))
+            quote = df.attrs.get("quote", (None, None))
+            if any(quote):  # an empty row would keep the next load from asking again
+                _store_asset_quote(ticker, *quote)
         except Exception as exc:  # the prices are useful without it
             logger.warning("Currency of %s not stored (%s).", ticker, type(exc).__name__)
         _upsert_rows(rows)

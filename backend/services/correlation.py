@@ -170,7 +170,10 @@ async def _shared_prices(
             rates = pd.DataFrame()
             if fx:
                 first = max(start, date(1900, 1, 1)) - timedelta(days=currency.LEAD_DAYS)
-                rates, _ = await _load_prices(fx, first, end)
+                # Rates after the range only help to recognise a bad quote at its end:
+                # convert() takes the rate on or before each date of the prices.
+                last = min(end, date.today()) + timedelta(days=currency.LOOKAHEAD_DAYS)
+                rates, _ = await _load_prices(fx, first, last)
             prices = await asyncio.to_thread(currency.convert, prices, quotes, base, rates)
         return prices, kinds
 

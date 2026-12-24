@@ -94,10 +94,13 @@ def plan_load(
 
 
 async def tickers_without_quote(tickers: list[str]) -> set[str]:
-    """Tickers fetched before currencies were stored."""
+    """Tickers whose fetch stored nothing about their currency, or came before that was stored."""
     async with AsyncSessionLocal() as session:
         result = await session.execute(
-            text("SELECT ticker FROM asset_quotes WHERE ticker = ANY(:tickers)"),
+            text(
+                "SELECT ticker FROM asset_quotes WHERE ticker = ANY(:tickers) "
+                "AND (currency IS NOT NULL OR instrument_type IS NOT NULL)"
+            ),
             {"tickers": tickers},
         )
         return set(tickers) - {ticker for (ticker,) in result.fetchall()}

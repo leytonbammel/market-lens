@@ -41,7 +41,8 @@ class FredSeries(Base):
 class AssetQuote(Base):
     """What Yahoo quotes a ticker in, from which services.currency derives its currency.
 
-    Both can be NULL when Yahoo does not say (^STOXX50E); a missing row was never fetched.
+    Yahoo can leave either out (^STOXX50E has no currency). Without a row, or with both NULL,
+    the next load fetches the ticker again.
     """
 
     __tablename__ = "asset_quotes"

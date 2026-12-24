@@ -44,6 +44,15 @@ MAX_RATE_AGE_DAYS = 7  # weekends and holidays; an older rate is no rate
 LEAD_DAYS = 10  # rates are needed from before a range that starts at a weekend or holiday
 BAD_RATE = 0.05  # log moves larger than this, to a value and back, mark it as a bad quote
 MAX_UNREVERSED = 0.3  # the share of the first move that may remain afterwards
+MAX_BAD_RUN = 3  # bad quotes can last a few days (IDRUSD=X, 2013-11-29 to 12-09)
+# Stricter, since real rates can move for two days and largely recover (AUDUSD=X, October 2008).
+MAX_UNREVERSED_RUN = 0.1
+LOOKAHEAD_DAYS = 7  # a bad quote is recognised by the rates after it
+
+# Yahoo calls these indices "USD" too, but they measure volatility or an exchange rate.
+_GAUGE = re.compile(
+    r"\^(?:VIX\w*|VVIX|VX\w{1,4}|RVX|OVX|GVZ|EVZ|SKEW|MOVE|INDIAVIX|XD[ABCENS])|DX-Y\.NYB"
+)
 
 
 @dataclass(frozen=True)
@@ -51,7 +60,8 @@ class Quote:
     """What a series is quoted in: `unit` as the provider writes it, `currency` its major one.
 
     `reason` says why it is not converted: "not_a_price" (rates and economic levels),
-    "index", "exchange_rate" or "unknown". The last two and "index" can still be held.
+    "index", "gauge", "exchange_rate" or "unknown". All but the first can still be held.
+    The returns of an index stay in its `currency`; gauges and exchange rates have none.
     """
 
     ticker: str
@@ -83,11 +93,13 @@ def quote_of(
         match = _FRED_UNIT.fullmatch(text)
         unit = _FRED_CURRENCIES.get(match[1].lower()) if match else None
         reason = "exchange_rate" if match and match[2] else None
+    elif _GAUGE.fullmatch(ticker):
+        reason = "gauge"
     elif instrument == "INDEX":
-        reason = "index"  # points: ^VIX and the dollar index are "USD" to Yahoo too
+        reason = "index"  # points; a gauge missing above would be ruined by a conversion
     elif instrument == "CURRENCY" or ticker.endswith("=X"):
         reason = "exchange_rate"  # in its own currency it would be a constant
-    major, divisor = _major(unit)
+    major, divisor = (None, 1) if reason in ("gauge", "exchange_rate") else _major(unit)
     return Quote(ticker, unit, major, divisor, reason or (None if major else "unknown"))
 
 
@@ -108,17 +120,40 @@ def fx_tickers(quotes: Mapping[str, Quote], base: str) -> list[str]:
 
 
 def clean_rates(rates: pd.Series) -> pd.Series:
-    """The rates without isolated bad quotes, which Yahoo has (ZARUSD=X +20% for one day).
+    """The rates without bad quotes, which Yahoo has (ZARUSD=X +20% for one day).
 
-    Only a jump that the next value takes back counts: in a crisis real rates also move by
-    more than 5% a day, in both directions. The newest value cannot be judged yet.
+    Only a jump that is taken back at once, or within MAX_BAD_RUN values, counts: in a crisis
+    real rates also move by more than 5% a day, in both directions. The newest values cannot
+    be judged yet.
     """
     s = rates.dropna().sort_index()
     s = s[s > 0]
     move = np.log(s).diff()
     back = move.shift(-1)
     jump = (move.abs() > BAD_RATE) & (back.abs() > BAD_RATE)
-    return s[~(jump & ((move + back).abs() < MAX_UNREVERSED * move.abs()))]
+    s = s[~(jump & ((move + back).abs() < MAX_UNREVERSED * move.abs()))]
+    return s[~_bad_runs(np.log(s).to_numpy())]
+
+
+def _bad_runs(logs: np.ndarray) -> np.ndarray:
+    """Marks runs of 2 to MAX_BAD_RUN values between a jump and a jump back.
+
+    One after the other, each against the last good value: the good days between two bad
+    runs would otherwise look like a bad run themselves.
+    """
+    bad = np.zeros(len(logs), dtype=bool)
+    i = 1
+    while i < len(logs):
+        good, jump = logs[i - 1], abs(logs[i] - logs[i - 1])
+        if jump > BAD_RATE:
+            for after in range(i + 2, min(i + MAX_BAD_RUN + 1, len(logs))):
+                is_back = abs(logs[after] - good) < MAX_UNREVERSED_RUN * jump
+                if is_back and abs(logs[after] - logs[after - 1]) > BAD_RATE:
+                    bad[i:after] = True
+                    i = after
+                    break
+        i += 1
+    return bad
 
 
 def convert(
