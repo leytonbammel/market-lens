@@ -52,6 +52,8 @@ export interface BacktestRunHistoryItem {
   equity: number[]
   strategy: Strategy | null
   pinned: boolean
+  /** What was run. The same run again refreshes this entry. */
+  variationKey?: string
 }
 
 export interface BacktestRunStoreState {
@@ -270,11 +272,12 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
       set((state) => {
         const nextSeq = state.runSeq + 1
         let nextSeen = state.seenVariations
+        let variationKey = ''
         if (response.reason === null) {
           const effectiveParamsForKey: Record<string, number> = {}
           for (const p of response.params) effectiveParamsForKey[p.name] = p.value
           Object.assign(effectiveParamsForKey, request.params)
-          const variationKey = buildRequestFingerprint({
+          variationKey = buildRequestFingerprint({
             ...request,
             params: effectiveParamsForKey,
             tickers: response.tickers,
@@ -299,15 +302,18 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
         }
 
         if (response.reason === null) {
-          const { name, baseName } = numberRunName(
-            snapshot.strategyName || `Run #${nextSeq}`,
-            state.history
+          const wantedName = (snapshot.strategyName || `Run #${nextSeq}`).trim() || 'Strategy'
+          const again = state.history.find(
+            (h) => h.variationKey === variationKey && h.baseName === wantedName
           )
+          const others = again ? state.history.filter((h) => h !== again) : state.history
+          const { name, baseName } = again ?? numberRunName(wantedName, state.history)
           const effectiveParams: Record<string, number> = {}
           for (const p of response.params) effectiveParams[p.name] = p.value
           Object.assign(effectiveParams, request.params)
 
-          const diffFromPrevious = describeRunDiff(
+          const isLatest = again !== undefined && again === state.history[0]
+          const diffFromPrevious = isLatest ? again.diffFromPrevious : describeRunDiff(
             state.history[0],
             effectiveParams,
             request.settings,
@@ -319,7 +325,8 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
 
           const holdComp = response.comparisons.find((c) => c.id === 'hold')
           const histItem: BacktestRunHistoryItem = {
-            id: runId,
+            id: again?.id ?? runId,
+            variationKey,
             name,
             baseName,
             diffFromPrevious,
@@ -348,9 +355,9 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
             strategy: snapshot.strategy
               ? (JSON.parse(JSON.stringify(snapshot.strategy)) as Strategy)
               : null,
-            pinned: false,
+            pinned: again?.pinned ?? false,
           }
-          nextHistory = appendRunHistory(state.history, histItem)
+          nextHistory = appendRunHistory(others, histItem)
         }
 
         return {

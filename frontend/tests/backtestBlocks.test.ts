@@ -1253,10 +1253,13 @@ describe('asset_costs & distinct variation counter (Fix round 1)', () => {
       // Identical rerun does NOT increment totalRunCount
       await useBacktestRunStore.getState().run(baseReq, snap, 'df1')
       expect(useBacktestRunStore.getState().totalRunCount).toBe(1)
+      // ...and refreshes the entry instead of adding "#2"
+      expect(useBacktestRunStore.getState().history).toHaveLength(1)
 
       // Changing a param DOES increment totalRunCount
       await useBacktestRunStore.getState().run({ ...baseReq, params: { Days: 150 } }, snap, 'df1')
       expect(useBacktestRunStore.getState().totalRunCount).toBe(2)
+      expect(useBacktestRunStore.getState().history).toHaveLength(2)
     } finally {
       globalThis.fetch = origFetch
     }

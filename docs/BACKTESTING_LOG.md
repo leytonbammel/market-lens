@@ -26,13 +26,13 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
 - Second audit (independent simulator, 699 random runs agree). Fixed: a deposit could undo a wipe-out
   or force a rebalance, statistics after a wipe-out, yearly timing figures on 7-day calendars, very
   high money-weighted returns, limits on memory and on the time to check a sweep.
-- Comparing runs also shows how alike they moved and an equal mix of them.
+- Comparing runs also shows how alike they moved and an equal mix of them. Running the same thing
+  again refreshes its entry.
 
 ## In progress
 - Nothing. Take the next idea below.
 
 ## Ideas, by value
-- An identical rerun adds a second entry ("#2") to the run list: replace the first instead.
 - Block editing of a script (script to blocks) for simple scripts.
 - Open, high and low prices: intraday stops and fills at the open. Needs a database change.
 
