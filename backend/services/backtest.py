@@ -35,6 +35,7 @@ class Settings:
     allow_short: bool = False
     borrow_rate: float = 0.03
     holdout: float = 0.3
+    deposit: float = 0.0  # money added on the first trading day of each month
 
 
 @dataclass
@@ -59,6 +60,16 @@ class Simulation:
     asset_pnl: np.ndarray
     warnings: list[str]
     bust: bool
+    deposits: np.ndarray  # money added at the end of the day, part of that day's equity
+
+    @property
+    def growth(self) -> np.ndarray:
+        """What the starting money alone would have become: deposits are not a return."""
+        if not self.deposits.any():
+            return self.equity
+        before = np.concatenate([[self.equity[0]], self.equity[:-1]])
+        steps = (self.equity - self.deposits) / np.where(before > 0, before, 1.0)
+        return self.equity[0] * np.cumprod(steps)
 
 
 # --- data ------------------------------------------------------------------
@@ -346,6 +357,8 @@ def simulate(
     equity = np.zeros(size)
     weights = np.zeros((size, count))
     traded, costs = np.zeros(size), np.zeros(size)
+    deposits = np.where(_new_periods(index, "monthly"), settings.deposit, 0.0)
+    deposits[-1] = 0.0  # it would never be invested
     stops = bool(
         program.stop_loss or program.trailing_stop or program.take_profit or program.max_hold
     )
@@ -390,7 +403,7 @@ def simulate(
         return bool((flat & wanted[i] | ~flat & left[i]).any() or blocked.any())
 
     def decide(i: int, freed: bool):
-        resize = resizes[i]
+        resize = resizes[i] or deposits[i] > 0  # new money is invested by the same weights
         if not (stops or resize or freed) and (target is not None or not may_act(i)):
             return  # most days: this only saves time
         can = trades_at[i]
@@ -500,6 +513,7 @@ def simulate(
             wait[trades_at[i]] -= 1
         if program.max_hold:
             bars_held[trades_at[i]] += 1
+        book.cash += deposits[i]
         if settings.fill == "same":
             decide(i, bool(gone.any()))
             fill(i)
@@ -511,11 +525,12 @@ def simulate(
         if equity[i] <= 0:
             equity[i:] = 0.0
             bust = True
+            deposits[i:] = 0.0
             warnings.append(f"The account was wiped out on {index[i]:%Y-%m-%d}. The test stops there.")
             break
         weights[i] = book.units * prices[i] / equity[i]
     book.mark_open(i if bust else size - 1, prices[i if bust else size - 1])
-    return Simulation(index, equity, weights, traded, costs, book.trades, book.pnl, warnings, bust)
+    return Simulation(index, equity, weights, traded, costs, book.trades, book.pnl, warnings, bust, deposits)
 
 
 def _volatility(market: Market, window: int) -> np.ndarray:
@@ -695,7 +710,34 @@ def prepare(
 
 
 def _line(simulation: Simulation) -> pd.Series:
-    return pd.Series(simulation.equity, index=simulation.index)
+    return pd.Series(simulation.growth, index=simulation.index)
+
+
+def _money_weighted(sim: Simulation, capital: float) -> float | None:
+    """The yearly rate at which the deposits would have grown to the final value."""
+    left = np.asarray((sim.index[-1] - sim.index).days) / 365.25
+    if left[0] * 365.25 < stats.MIN_ANNUALISE_DAYS or sim.equity[-1] <= 0:
+        return None
+    paid = sim.deposits.copy()
+    paid[0] += capital
+    low, high = -0.99, 10.0
+    for _ in range(80):
+        rate = (low + high) / 2
+        low, high = (rate, high) if (paid * (1 + rate) ** left).sum() < sim.equity[-1] else (low, rate)
+    return rate
+
+
+def _account(sim: Simulation, hold: Simulation, capital: float) -> dict[str, Any]:
+    """The money in the account when there are deposits."""
+    return {
+        "values": [stats._num(v, 2) for v in sim.equity],
+        "hold_values": [stats._num(v, 2) for v in hold.equity],
+        "paid_in": [stats._num(v, 2) for v in capital + np.cumsum(sim.deposits)],
+        "final_value": stats._num(sim.equity[-1], 2),
+        "hold_final_value": stats._num(hold.equity[-1], 2),
+        "total_paid_in": stats._num(capital + sim.deposits.sum(), 2),
+        "money_weighted_return": stats._num(_money_weighted(sim, capital), 6),
+    }
 
 
 HOLD_SCRIPT = "target(normalize(where(known(close), 1, 0)))"
@@ -714,8 +756,10 @@ def report(
     risk_free = stats.RiskFree(bills)
     line, index = _line(sim), sim.index
     hold_program = run(HOLD_SCRIPT, Context(market.index, market.close, {}))
-    hold = _line(simulate(market, hold_program, replace(settings, delay=0, max_leverage=1.0),
-                          prepared.first, prepared.last, bills))
+    held = simulate(market, hold_program, replace(settings, delay=0, max_leverage=1.0),
+                    prepared.first, prepared.last, bills)
+    hold = _line(held)
+    paid_in = settings.capital + sim.deposits.sum()
     gross = np.abs(sim.weights).sum(axis=1)
     years = max((index[-1] - index[0]).days / 365.25, 1e-9)
     mean_equity = float(sim.equity.mean())
@@ -727,7 +771,7 @@ def report(
         "turnover": stats._num(_ratio(sim.traded.sum() / 2 / years, mean_equity))
         if long_enough else None,
         "costs": stats._num(sim.costs.sum(), 2),
-        "costs_share": stats._num(sim.costs.sum() / settings.capital, 6),
+        "costs_share": stats._num(sim.costs.sum() / paid_in, 6),
     }
 
     lines: dict[str, pd.Series] = {}
@@ -763,7 +807,7 @@ def report(
             {
                 "ticker": ticker,
                 "pnl": stats._num(sim.asset_pnl[j], 2),
-                "contribution": stats._num(sim.asset_pnl[j] / settings.capital, 6),
+                "contribution": stats._num(sim.asset_pnl[j] / paid_in, 6),
                 "trades": len(own),
                 "held": stats._num(float((np.abs(sim.weights[:, j]) > 1e-6).mean())),
                 "average_weight": stats._num(sim.weights[:, j].mean()),
@@ -786,7 +830,8 @@ def report(
         "params": program.params,
         "warnings": warnings,
         "dates": dates,
-        "equity": [stats._num(v, 2) for v in sim.equity],
+        "equity": [stats._num(v, 2) for v in line],
+        "account": _account(sim, held, settings.capital) if settings.deposit else None,
         "gross": [stats._num(v) for v in gross],
         "weights": {
             t: [stats._num(v) for v in sim.weights[:, j]] for j, t in enumerate(market.tickers)

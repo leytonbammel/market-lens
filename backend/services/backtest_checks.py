@@ -154,7 +154,7 @@ def sweep(
         result = simulate(market, prepared.program, settings, first, last, bills)
         index = result.index
         cells.append({"params": combo, "error": None, **_summary(_line(result), result.trades, risk_free, settings.capital)})
-        equity = result.equity
+        equity = result.growth
         rows.append(equity[1:] / np.where(equity[:-1] > 0, equity[:-1], 1) - 1)
         rows[-1][equity[:-1] <= 0] = 0.0
     returns = np.array(rows)

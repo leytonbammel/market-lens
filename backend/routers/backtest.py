@@ -32,6 +32,7 @@ class Assumptions(BaseModel):
     max_leverage: float = Field(1, ge=0.1, le=5)
     allow_short: bool = False
     borrow_rate: float = Field(0.03, ge=0, le=1, description="Yearly, on loans and shorts")
+    deposit: float = Field(0, ge=0, le=1e9, description="Money added each month")
     holdout: float = Field(0.3, ge=0, le=0.8, description="Last share of the test, shown apart")
 
 

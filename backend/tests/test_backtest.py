@@ -311,6 +311,27 @@ def test_first_day_costs_count_when_filled_at_once():
     assert out["comparisons"][0]["metrics"]["total_return"] == out["metrics"]["total_return"]
 
 
+def test_deposits_are_not_a_return():
+    frame = pd.DataFrame({"A": walk(DAYS, 1)})
+    monthly = replace(FREE, deposit=500)
+    without = report(frame, "target(1)")
+    with_them = report(frame, "target(1)", monthly)
+    # The deposit waits one day for its fill, so a little cash drags at each one.
+    assert with_them["metrics"]["total_return"] == pytest.approx(
+        without["metrics"]["total_return"], abs=0.02)
+    account = with_them["account"]
+    months = len(set(DAYS.to_period("M"))) - 1
+    assert account["total_paid_in"] == 10000 + 500 * months == account["paid_in"][-1]
+    assert without["account"] is None
+    flat = report(pd.DataFrame({"A": pd.Series(100.0, DAYS)}), "target(1)", monthly)
+    assert flat["account"]["final_value"] == flat["account"]["total_paid_in"]
+    assert flat["account"]["money_weighted_return"] == pytest.approx(0, abs=1e-5)
+    assert flat["metrics"]["total_return"] == 0
+    rules = simulated({"A": frame["A"], "B": walk(DAYS, 2)}, SCRIPTS[0], monthly)
+    earned = rules.equity[-1] - 10000 - rules.deposits.sum()
+    assert rules.asset_pnl.sum() == pytest.approx(earned, abs=0.01)
+
+
 def test_a_wipe_out_is_measured_until_it_happens():
     growth = pd.Series([100.0, 110] * 20 + [0.0] * 200, DAYS[:240])
     assert backtest.measure(growth, stats.RiskFree(None))["end"] == DAYS[40].strftime("%Y-%m-%d")
