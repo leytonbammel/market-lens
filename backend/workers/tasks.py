@@ -250,8 +250,16 @@ def ingest_fred(self, series_id: str, start: str, end: str):
                 )
         _upsert_rows(rows)
         bump_ticker_version(series_id)
+        classified = stored
+        if not stored:
+            try:
+                classified = _has_fred_metadata(series_id)
+            except Exception as exc:  # unknown counts as not classified; the prices are stored
+                logger.warning(
+                    "FRED metadata for %s not looked up (%s).", series_id, type(exc).__name__
+                )
         # Without a log entry the next load fetches again, and so classifies the series.
-        if stored or _has_fred_metadata(series_id):
+        if classified:
             _record_fetch_log(series_id, start_date, end_date)
     except Exception as exc:
         raise self.retry(exc=exc, countdown=60)

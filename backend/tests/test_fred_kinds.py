@@ -210,7 +210,7 @@ def test_missing_metadata_is_not_an_error_and_never_logs_the_key(monkeypatch, ca
 # --- worker and storage -----------------------------------------------------
 
 
-def _run_worker(monkeypatch, answers, *, known=False, store_error=None):
+def _run_worker(monkeypatch, answers, *, known=False, store_error=None, lookup_error=None):
     """Run ingest_fred; `answers` are what successive metadata requests return."""
     events, answers = [], list(answers)
 
@@ -227,10 +227,15 @@ def _run_worker(monkeypatch, answers, *, known=False, store_error=None):
             raise store_error
         events.append((ticker, units, frequency))
 
+    def lookup(ticker):
+        if lookup_error:
+            raise lookup_error
+        return known
+
     monkeypatch.setattr(data_fetch, "fetch_fred_series", observations)
     monkeypatch.setattr(data_fetch, "fetch_fred_metadata", fetch_metadata)
     monkeypatch.setattr(tasks, "_store_fred_metadata", store)
-    monkeypatch.setattr(tasks, "_has_fred_metadata", lambda ticker: known)
+    monkeypatch.setattr(tasks, "_has_fred_metadata", lookup)
     monkeypatch.setattr(tasks, "_upsert_rows", lambda rows: events.append("upsert"))
     monkeypatch.setattr(tasks, "bump_ticker_version", lambda t: events.append("bump"))
     monkeypatch.setattr(tasks, "_record_fetch_log", lambda *a: events.append("log"))
@@ -268,6 +273,16 @@ def test_a_failed_metadata_write_does_not_block_prices(monkeypatch, caplog, know
         events = _run_worker(monkeypatch, [META], known=known, store_error=error)
     assert events == ["request", "upsert", "bump", *(["log"] if known else [])]
     assert "RuntimeError" in caplog.text
+    assert SECRET not in caplog.text and "api_key" not in caplog.text
+
+
+def test_an_unreachable_metadata_table_does_not_block_prices(monkeypatch, caplog):
+    """As when fred_series is missing: the write and the lookup both fail."""
+    error = RuntimeError(f"https://x.test/?api_key={SECRET}")
+    with caplog.at_level(logging.INFO):
+        events = _run_worker(monkeypatch, [META], store_error=error, lookup_error=error)
+    assert events == ["request", "upsert", "bump"]  # not logged, so the next load retries
+    assert "not looked up (RuntimeError)" in caplog.text
     assert SECRET not in caplog.text and "api_key" not in caplog.text
 
 
