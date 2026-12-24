@@ -1,0 +1,58 @@
+[
+ {
+  "name": "Equal-weight monthly rebalance",
+  "script": "# Fixed mix: hold every asset with chosen weights\ntarget(normalize(where(known(close), 1, 0)))"
+ },
+ {
+  "name": "Price above long average",
+  "script": "# Entry rules\nsma_days = param(\"Entry SMA days\", 200, 5, 300, 5)\nentry_sma = sma(close, sma_days)\nenter(close > entry_sma)"
+ },
+ {
+  "name": "Fast / slow average cross",
+  "script": "# Entry rules\nsma_days = param(\"Entry SMA days\", 50, 5, 300, 5)\nentry_sma = sma(close, sma_days)\nsma_days_2 = param(\"Entry SMA days 2\", 200, 5, 300, 5)\nentry_sma_2 = sma(close, sma_days_2)\nenter(crosses_above(entry_sma, entry_sma_2))\n\n# Exit rules\nsma_days_3 = param(\"Exit SMA days\", 50, 5, 300, 5)\nexit_sma = sma(close, sma_days_3)\nsma_days_4 = param(\"Exit SMA days 2\", 200, 5, 300, 5)\nexit_sma_2 = sma(close, sma_days_4)\nexit(crosses_below(exit_sma, exit_sma_2))"
+ },
+ {
+  "name": "RSI pullback in an uptrend",
+  "script": "# Entry rules\nsma_days = param(\"Entry SMA days\", 200, 5, 300, 5)\nentry_sma = sma(close, sma_days)\nentry_cond = close > entry_sma\nrsi_days = param(\"Entry RSI days\", 14, 2, 50, 1)\nentry_rsi = rsi(close, rsi_days)\nentry_level = param(\"Entry RSI level\", 35, 10, 90, 5)\nentry_cond_2 = entry_rsi < entry_level\nenter(entry_cond and entry_cond_2)\n\n# Exit rules\nrsi_days_2 = param(\"Exit RSI days\", 14, 2, 50, 1)\nexit_rsi = rsi(close, rsi_days_2)\nexit_level = param(\"Exit RSI level\", 65, 10, 90, 5)\nexit(exit_rsi > exit_level)\n\n# Position sizing & rebalance\nallocate(\"held\")"
+ },
+ {
+  "name": "N-day breakout channel",
+  "script": "# Entry rules\nhigh_days = param(\"Entry prior high days\", 55, 5, 250, 5)\nentry_high = lag(highest(close, high_days), 1)\nenter(close > entry_high)\n\n# Exit rules\nlow_days = param(\"Exit prior low days\", 20, 5, 250, 5)\nexit_low = lag(lowest(close, low_days), 1)\nexit(close < exit_low)"
+ },
+ {
+  "name": "Momentum rotation (top N)",
+  "script": "# Rotation: hold the strongest or weakest assets\nret_days = param(\"Score return days\", 126, 5, 252, 1)\nrot_score_ret = roc(close, ret_days)\nkeep_assets = param(\"Assets to hold\", 2, 1, 10, 1)\npicked = top(rot_score_ret, keep_assets)\ntarget(normalize(where(picked, 1, 0)))"
+ },
+ {
+  "name": "Dual momentum",
+  "script": "# Rotation: hold the strongest or weakest assets\nret_days = param(\"Score return days\", 126, 5, 252, 1)\nrot_score_ret = roc(close, ret_days)\nkeep_assets = param(\"Assets to hold\", 2, 1, 10, 1)\npicked = top(rot_score_ret, keep_assets)\n\n# Eligibility filter\nret_days_2 = param(\"Filter return days\", 126, 5, 252, 1)\nfilt_ret = roc(close, ret_days_2)\nfilt_level = param(\"Filter return level\", 0, -0.3, 0.5, 0.01)\nfilt_rule = filt_ret > filt_level\ntarget(where(picked and filt_rule, 1, 0) / keep_assets)"
+ },
+ {
+  "name": "Inverse volatility weights",
+  "script": "# Fixed mix: hold every asset with chosen weights\nvol_days = param(\"Volatility days\", 60, 10, 200, 5)\nvol = volatility(close, vol_days)\ninv_vol = where(vol > 0, 1 / vol, 0)\ntarget(normalize(inv_vol))"
+ },
+ {
+  "name": "Volatility target",
+  "script": "# Fixed mix: hold every asset with chosen weights\ntarget_vol = param(\"Target volatility\", 0.12, 0.04, 0.3, 0.01)\nvol_days = param(\"Volatility days\", 40, 10, 200, 5)\nvol = volatility(close, vol_days)\nscale = clip(where(vol > 0, target_vol / vol, 0), 0, 1)\ntarget(normalize(where(known(close), 1, 0)) * scale)"
+ },
+ {
+  "name": "Bollinger band reversion",
+  "script": "# Entry rules\nbb_lo_days = param(\"Entry lower Bollinger band days\", 20, 5, 100, 5)\nbb_width = param(\"Entry band width\", 2, 0.5, 4, 0.25)\nbb_lo = bollinger(close, bb_lo_days, -bb_width)\nenter(close < bb_lo)\n\n# Exit rules\nsma_days = param(\"Exit SMA days\", 20, 5, 300, 5)\nexit_sma = sma(close, sma_days)\nexit(close > exit_sma)"
+ },
+ {
+  "name": "Drawdown dip re-entry",
+  "script": "# Entry rules\ndd_days = param(\"Entry drawdown days\", 63, 10, 252, 1)\nentry_dd = drawdown(close, dd_days)\nentry_level = param(\"Entry drawdown level\", -0.08, -0.5, 0, 0.01)\nenter(entry_dd <= entry_level)\n\n# Exit rules\ndd_days_2 = param(\"Exit drawdown days\", 63, 10, 252, 1)\nexit_dd = drawdown(close, dd_days_2)\nexit_level = param(\"Exit drawdown level\", -0.02, -0.5, 0, 0.01)\nexit(exit_dd >= exit_level)\n\n# Risk protections\nstop_loss_pct = param(\"Stop loss\", 0.15, 0.02, 0.3, 0.01)\nstop_loss(stop_loss_pct)"
+ },
+ {
+  "name": "Yield-curve macro filter",
+  "script": "# Entry rules\nseries_fred_t10y2y = series(\"FRED:T10Y2Y\")\nentry_level = param(\"Entry price level\", 0, -10, 10, 0.1)\nenter(series_fred_t10y2y > entry_level)"
+ },
+ {
+  "name": "Pair trade",
+  "script": "# Pair trade: hold one asset against another when their spread stretches\n# Requires \"Short positions\" enabled in Assumptions.\nlookback = param(\"Spread days\", 120, 30, 252, 10)\nentry_z = param(\"Entry z-score\", 1.5, 0.5, 3, 0.25)\nexit_z = param(\"Exit z-score\", 0.2, 0.1, 1, 0.1)\nleg_pct = param(\"Size per leg (%)\", 50, 5, 100, 5)\nz = zscore(log(series(\"SPY\")) - log(series(\"QQQ\")), lookback)\nb_long = bars_since(z < -entry_z)\nb_short = bars_since(z > entry_z)\nb_exit = bars_since(abs(z) < exit_z)\nlong_age = where(known(b_long), b_long, 1000000)\nshort_age = where(known(b_short), b_short, 1000000)\nexit_age = where(known(b_exit), b_exit, 1000000)\nlong_a = known(b_long) and (long_age < exit_age) and (long_age < short_age)\nshort_a = known(b_short) and (short_age < exit_age) and (short_age < long_age)\nside_a = where(long_a, 1, where(short_a, -1, 0))\nleg = leg_pct / 100\nleg_a = where(is_asset(\"SPY\"), side_a * leg, 0)\nleg_b = where(is_asset(\"QQQ\"), -side_a * leg, 0)\ntarget(leg_a + leg_b)\nrebalance(\"daily\")"
+ },
+ {
+  "name": "Volume breakout",
+  "script": "# Entry rules\nhigh_days = param(\"Entry prior high days\", 20, 5, 250, 5)\nentry_high = lag(highest(close, high_days), 1)\nentry_cond = close > entry_high\nvol_avg_days = param(\"Entry volume average days\", 20, 2, 252, 1)\nentry_vol_avg = sma(volume, vol_avg_days)\nentry_mult = param(\"Entry volume average multiple\", 1.2, 0.5, 3, 0.05)\nentry_cond_2 = volume > entry_mult * entry_vol_avg\nenter(entry_cond and entry_cond_2)\n\n# Exit rules\nlow_days = param(\"Exit prior low days\", 10, 5, 250, 5)\nexit_low = lag(lowest(close, low_days), 1)\nexit(close < exit_low)"
+ }
+]

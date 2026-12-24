@@ -1,4 +1,7 @@
-export const DATE_PRESETS = ['1M', '6M', '1Y', '2Y', '5Y'] as const
+export const DATE_PRESETS = ['1M', '6M', '1Y', '2Y', '5Y', 'MAX'] as const
+
+/** The earliest date the app accepts, which stands for "everything the provider has". */
+export const EARLIEST_DATE = '1900-01-01'
 
 export type DatePreset = (typeof DATE_PRESETS)[number]
 export type DatePresetMode = DatePreset | 'custom'
@@ -52,7 +55,7 @@ function subtractMonthsFromIso(isoDate: string, months: number): string {
   return `${String(targetYear).padStart(4, '0')}-${String(targetMonth).padStart(2, '0')}-${String(targetDay).padStart(2, '0')}`
 }
 
-const PRESET_MONTHS: Record<DatePreset, number> = {
+const PRESET_MONTHS: Record<Exclude<DatePreset, 'MAX'>, number> = {
   '1M': 1,
   '6M': 6,
   '1Y': 12,
@@ -62,7 +65,7 @@ const PRESET_MONTHS: Record<DatePreset, number> = {
 
 export function resolvePresetRange(preset: DatePreset, today: string = todayIso()): DateRange {
   return {
-    start: subtractMonthsFromIso(today, PRESET_MONTHS[preset]),
+    start: preset === 'MAX' ? EARLIEST_DATE : subtractMonthsFromIso(today, PRESET_MONTHS[preset]),
     end: today,
   }
 }
@@ -119,11 +122,20 @@ export function inferPresetFromRange(
   return 'custom'
 }
 
+export function formatPresetLabel(preset: DatePreset): string {
+  return preset === 'MAX' ? 'Max' : preset
+}
+
+/** "2020-01-02 to 2026-12-24", or "all available data to 2026-12-24" for the longest range. */
+export function formatRequestedRange(start: string, end: string): string {
+  return start <= EARLIEST_DATE ? `all available data to ${end}` : `${start} to ${end}`
+}
+
 export function formatRangeToggleLabel(
   preset: DatePresetMode,
   range: DateRange,
   windowDays: number
 ): string {
-  const span = preset === 'custom' ? `${range.start}–${range.end}` : preset
+  const span = preset === 'custom' ? `${range.start}–${range.end}` : formatPresetLabel(preset)
   return `${span} · ${windowDays}d`
 }

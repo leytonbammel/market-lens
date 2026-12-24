@@ -1,6 +1,12 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
-import { DATE_PRESETS, isCommitableDateRange, todayIso } from '../utils/dates.ts'
+import {
+  DATE_PRESETS,
+  EARLIEST_DATE,
+  formatPresetLabel,
+  isCommitableDateRange,
+  todayIso,
+} from '../utils/dates.ts'
 
 const COMMIT_DELAY_MS = 500
 
@@ -84,12 +90,13 @@ export default function DateRangePicker() {
               type="button"
               className={active ? 'segmented-btn is-active' : 'segmented-btn'}
               aria-pressed={active}
+              title={preset === 'MAX' ? 'As far back as each asset has data' : undefined}
               onClick={() => {
                 cancelCommit()
                 setDatePreset(preset)
               }}
             >
-              {preset}
+              {formatPresetLabel(preset)}
             </button>
           )
         })}
@@ -103,7 +110,7 @@ export default function DateRangePicker() {
           id={startId}
           type="date"
           value={draftStart}
-          min="1900-01-01"
+          min={EARLIEST_DATE}
           max={draftEnd || today}
           onChange={(e) => handleStartChange(e.target.value)}
           onBlur={handleBlur}
@@ -117,7 +124,7 @@ export default function DateRangePicker() {
           id={endId}
           type="date"
           value={draftEnd}
-          min={draftStart || '1900-01-01'}
+          min={draftStart || EARLIEST_DATE}
           max={today}
           onChange={(e) => handleEndChange(e.target.value)}
           onBlur={handleBlur}

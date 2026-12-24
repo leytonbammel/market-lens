@@ -39,6 +39,10 @@ describe('command palette utilities', () => {
     expect(portfolio?.title).toBe('Switch to Portfolio')
     expect(portfolio?.shortcut).toBe('5')
 
+    const backtest = baseItems.find((i) => i.id === 'view:backtest')
+    expect(backtest?.title).toBe('Switch to Backtest')
+    expect(backtest?.shortcut).toBe('6')
+
     const theme = baseItems.find((i) => i.id === 'action:toggle-theme')
     expect(theme?.title).toBe('Switch to Light theme')
 

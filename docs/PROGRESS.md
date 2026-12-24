@@ -67,6 +67,7 @@ Judgment calls (cost if wrong):
 - The preset holdout is one 70/30 split plus up to five walk-forward tests (either mix can still win by chance).
 
 ## Open items
+- The printed Portfolio report sometimes keeps a chart at phone width (the smoke test "printable portfolio report" fails about 1 run in 12).
 - The currency of an imported CSV series is not asked for, so it is not converted; the notice names it beside a series of known currency.
 - The currency choice appears only when currencies mix or one is chosen; a basket in one currency can be converted with `cur=EUR` in the link.
 - Converted daily figures mix closing times (Tokyo closes hours before the daily exchange rate), which affects same-day correlations and lead/lag most.
@@ -99,6 +100,8 @@ Judgment calls (cost if wrong):
 
 ## Next steps
 None in flight. Merging `improvements` into `main` is the user's call.
+Current work: backtesting, on branch `backtesting`. Design in `docs/BACKTESTING.md`; status and ideas
+in `docs/BACKTESTING_LOG.md`.
 
 - [x] Task 13 fresh-data skip
 - [x] Task 14 rate-kind CSV imports

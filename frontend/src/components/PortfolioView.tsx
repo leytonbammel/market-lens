@@ -10,7 +10,14 @@ import {
 } from '../api/marketApi.ts'
 import { printPage } from '../hooks/useIsPrinting.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
+import { useBacktestStore } from '../store/useBacktestStore.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
+import {
+  buildPortfolioWeightStrategy,
+  formatPortfolioBacktestNote,
+  PORTFOLIO_WEIGHTS_UNDO_LABEL,
+  weightsToPercentages,
+} from '../utils/backtest/portfolioWeights.ts'
 import {
   formatPercent,
   formatSignedPercent,
@@ -65,7 +72,7 @@ import {
 } from '../utils/ingestion.ts'
 import { getStressBenchmarkOptions, getStressBenchmarkProblem } from '../utils/stress.ts'
 import { formatPrintCurrency } from '../utils/currency.ts'
-import { todayIso } from '../utils/dates.ts'
+import { EARLIEST_DATE, formatRequestedRange, todayIso } from '../utils/dates.ts'
 import { formatSharpeLabel } from '../utils/riskFree.ts'
 import { getPortfolioSections } from '../utils/sections.ts'
 import { buildPortfolioChartAlt, buildRiskContributionAlt } from '../utils/chartAlt.ts'
@@ -122,6 +129,7 @@ export default function PortfolioView({
   const setBenchmark = useMarketStore((s) => s.setPortfolioBenchmark)
   const appliedPreset = useMarketStore((s) => s.appliedWeightPreset)
   const setAppliedPreset = useMarketStore((s) => s.setAppliedWeightPreset)
+  const setActiveView = useMarketStore((s) => s.setActiveView)
   const baseCurrency = useMarketStore((s) => s.baseCurrency)
   const riskFree = useMarketStore((s) => s.riskFree)
   const dateRange = useResolvedDateRange()
@@ -365,6 +373,58 @@ export default function PortfolioView({
     () => computeNormalizedShares(selectedTickers, previewWeights, new Set(excludedMap.keys())),
     [selectedTickers, previewWeights, excludedMap]
   )
+
+  const hasUncommittedInput = useMemo(
+    () => previewWeights.some((w, i) => w !== committedWeights[i]),
+    [previewWeights, committedWeights]
+  )
+
+  const backtestPercentages = useMemo(() => {
+    if (hasAnyInvalidDraft) return null
+    const canUseAnswerWeights = Boolean(
+      data &&
+        !data.reason &&
+        !isPlaceholderData &&
+        !hasUncommittedInput &&
+        Object.keys(data.weights).length > 0
+    )
+    if (canUseAnswerWeights && data) {
+      return weightsToPercentages(selectedTickers, data.weights)
+    }
+    // As on the page, assets the portfolio cannot hold get nothing
+    return weightsToPercentages(
+      selectedTickers,
+      committedWeights.map((weight, i) => (excludedMap.has(selectedTickers[i]) ? 0 : weight))
+    )
+  }, [
+    hasAnyInvalidDraft,
+    data,
+    isPlaceholderData,
+    hasUncommittedInput,
+    selectedTickers,
+    committedWeights,
+    excludedMap,
+  ])
+
+  const backtestDisabledReason = hasAnyInvalidDraft
+    ? (invalidHint ?? 'Fix invalid weights before testing in Backtest.')
+    : isPlaceholderData && !hasUncommittedInput
+      ? 'Available once the portfolio has been updated.'
+      : previewTotal <= 0 || !hasValidPositiveWeights
+        ? 'Enter at least one positive weight to test in Backtest.'
+        : !backtestPercentages
+          ? 'None of the assets with a weight can be held in this range.'
+          : null
+
+  const handleTestInBacktest = () => {
+    if (backtestDisabledReason || !backtestPercentages) return
+    const nextStrategy = buildPortfolioWeightStrategy(backtestPercentages)
+    const { settings, benchmark: btBenchmark, loadDraft } = useBacktestStore.getState()
+    // Not marked as unsaved, like a template: the weights are still here, and a second click must not
+    // push the user's own unsaved work out of the undo.
+    loadDraft(nextStrategy, settings, btBenchmark, PORTFOLIO_WEIGHTS_UNDO_LABEL)
+    setActiveView('backtest')
+  }
 
   const periodLabels = getPortfolioPeriodLabels(data?.frequency)
   const hasSeries = Boolean(data && !data.reason && data.dates.length >= 2)
@@ -671,7 +731,7 @@ export default function PortfolioView({
   const valueSubtitle =
     hasSeries && actualStart && actualEnd && data
       ? `Actual period: ${actualStart} to ${actualEnd} (${data.dates.length} ${periodLabels.dates})`
-      : `Requested: ${dateRange.start} to ${dateRange.end}`
+      : `Requested: ${formatRequestedRange(dateRange.start, dateRange.end)}`
 
   const showHoldout = Boolean(
     activePreset && presetSampleStatus !== 'other_range' && activePreset.holdout
@@ -954,6 +1014,21 @@ export default function PortfolioView({
               <span>{formatWeightFooterStatus(previewTotal)}</span>
             </div>
 
+            <div className="weight-backtest-row">
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={backtestDisabledReason !== null}
+                title={backtestDisabledReason ?? undefined}
+                onClick={handleTestInBacktest}
+              >
+                Test in Backtest
+              </button>
+              <span className="descriptive-note">
+                {formatPortfolioBacktestNote(activePreset, presetSampleStatus)}
+              </span>
+            </div>
+
             <p className="descriptive-note">
               Inverse volatility and Minimum variance (long-only) are in-sample: they are fitted to
               the past returns of the selected range, so results over that same range look better
@@ -1016,7 +1091,12 @@ export default function PortfolioView({
                   <span className="notice-banner-tag">History Cut</span>
                   <span className="notice-banner-text">
                     Actual start is <span className="mono">{actualStart}</span> (requested{' '}
-                    <span className="mono">{dateRange.start}</span>) — limited by{' '}
+                    {dateRange.start <= EARLIEST_DATE ? (
+                      'all available data'
+                    ) : (
+                      <span className="mono">{dateRange.start}</span>
+                    )}
+                    ) — limited by{' '}
                     <span className="mono">{data.limited_by}</span>, whose data starts latest.
                   </span>
                 </div>

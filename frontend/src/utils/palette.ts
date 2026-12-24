@@ -1,20 +1,37 @@
 import type { UploadedSeries } from './csvImport.ts'
 import { CSV_SERIES_NAME, FRED_SERIES, MAX_TICKERS, PresetAsset, THEMED_PRESETS } from './presets.ts'
 import { keepShown } from './search.ts'
+import type { SavedStrategy } from './backtest/savedStrategies.ts'
+import { BACKTEST_TEMPLATES } from './backtest/templates.ts'
 import type { DashboardView } from './views.ts'
 import { VIEW_TABS } from './views.ts'
 import type { SavedWatchlist } from './watchlists.ts'
 
-export type PaletteGroup = 'view' | 'action' | 'preset' | 'watchlist' | 'asset'
+export type PaletteGroup =
+  | 'view'
+  | 'action'
+  | 'strategy'
+  | 'template'
+  | 'preset'
+  | 'watchlist'
+  | 'asset'
 
 export type PalettePayload =
   | { kind: 'view'; view: DashboardView }
   | { kind: 'preset'; presetId: string }
   | { kind: 'watchlist'; watchlistId: string }
+  | { kind: 'bt-template'; templateId: string }
+  | { kind: 'bt-strategy'; strategyId: string }
   | { kind: 'asset'; ticker: string; name: string }
   | {
       kind: 'action'
-      action: 'toggle-theme' | 'copy-link' | 'swap-pair' | 'open-shortcuts' | 'import-csv'
+      action:
+        | 'toggle-theme'
+        | 'copy-link'
+        | 'swap-pair'
+        | 'open-shortcuts'
+        | 'import-csv'
+        | 'run-backtest'
     }
 
 export interface PaletteItem {
@@ -50,12 +67,15 @@ export interface BuildStaticPaletteOptions {
   selectedTickers: string[]
   focusPair: { a: string; b: string } | null
   watchlists?: SavedWatchlist[]
+  savedStrategies?: SavedStrategy[]
   uploads?: readonly UploadedSeries[]
 }
 
 export const PALETTE_GROUP_ORDER: readonly PaletteGroup[] = [
   'view',
   'action',
+  'strategy',
+  'template',
   'preset',
   'watchlist',
   'asset',
@@ -64,14 +84,18 @@ export const PALETTE_GROUP_ORDER: readonly PaletteGroup[] = [
 export const PALETTE_GROUP_LABELS: Record<PaletteGroup, string> = {
   view: 'Switch View',
   action: 'Actions',
+  strategy: 'Saved Strategies',
+  template: 'Backtest Templates',
   preset: 'Apply Preset',
   watchlist: 'Saved Watchlists',
   asset: 'Add Asset',
 }
 
 const GROUP_RANK: Record<PaletteGroup, number> = {
-  view: 5,
-  action: 4,
+  view: 7,
+  action: 6,
+  strategy: 5,
+  template: 4,
   preset: 3,
   watchlist: 2,
   asset: 1,
@@ -102,6 +126,7 @@ export function buildStaticPaletteItems(
     selectedTickers,
     focusPair,
     watchlists = [],
+    savedStrategies = [],
     uploads = [],
   } = options
   const selectedSet = new Set(selectedTickers)
@@ -169,6 +194,17 @@ export function buildStaticPaletteItems(
   }
 
   items.push({
+    id: 'action:run-backtest',
+    group: 'action',
+    title: 'Run backtest',
+    subtitle: 'Open Backtest and run the current strategy',
+    keywords: ['run', 'backtest', 'strategy', 'simulate', 'test'],
+    showWhenEmpty: activeView === 'backtest',
+    disabled: selectedTickers.length === 0,
+    payload: { kind: 'action', action: 'run-backtest' },
+  })
+
+  items.push({
     id: 'action:open-shortcuts',
     group: 'action',
     title: 'Keyboard shortcuts',
@@ -178,6 +214,45 @@ export function buildStaticPaletteItems(
     showWhenEmpty: false,
     payload: { kind: 'action', action: 'open-shortcuts' },
   })
+
+  for (const strat of savedStrategies) {
+    items.push({
+      id: `bt-strategy:${strat.id}`,
+      group: 'strategy',
+      title: `Open strategy: ${strat.name}`,
+      subtitle: strat.kind === 'blocks' ? 'Saved Blocks strategy' : 'Saved Script strategy',
+      keywords: [
+        'strategy',
+        'saved',
+        'backtest',
+        'open',
+        strat.name.toLowerCase(),
+        strat.kind,
+      ],
+      showWhenEmpty: activeView === 'backtest',
+      payload: { kind: 'bt-strategy', strategyId: strat.id },
+    })
+  }
+
+  for (const tpl of BACKTEST_TEMPLATES) {
+    items.push({
+      id: `bt-template:${tpl.id}`,
+      group: 'template',
+      title: `Backtest template: ${tpl.name}`,
+      subtitle: tpl.summary,
+      keywords: [
+        'template',
+        'backtest',
+        'strategy',
+        tpl.id,
+        tpl.group.toLowerCase(),
+        tpl.name.toLowerCase(),
+        tpl.summary.toLowerCase(),
+      ],
+      showWhenEmpty: false,
+      payload: { kind: 'bt-template', templateId: tpl.id },
+    })
+  }
 
   for (const preset of THEMED_PRESETS) {
     const tickerList = preset.assets.map((a) => a.ticker)

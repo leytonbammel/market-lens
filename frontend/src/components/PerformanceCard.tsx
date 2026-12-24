@@ -1,3 +1,4 @@
+import { formatRequestedRange } from '../utils/dates.ts'
 import React, { useEffect, useMemo, useState } from 'react'
 import { useAssetSeries } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
@@ -12,6 +13,7 @@ import {
   toDrawdownPercent,
 } from '../utils/performance.ts'
 import { buildPerformanceAlt } from '../utils/chartAlt.ts'
+import { shouldDefaultLogScale } from '../utils/backtest/pricePositions.ts'
 import Card from './Card.tsx'
 import ChartDataTable from './ChartDataTable.tsx'
 import Plot from './Plot.tsx'
@@ -55,6 +57,8 @@ export default function PerformanceCard() {
 
     const hideWeekends = shouldHidePerformanceWeekends(series)
     const isDrawdown = mode === 'drawdown'
+    // Over decades a normal scale flattens every asset but the one that grew most.
+    const isLog = !isDrawdown && series.some((item) => shouldDefaultLogScale(item.index, 10))
 
     const traces = series.map((item, idx) => {
       const style = getSeriesLineStyle(idx, tokens.series)
@@ -99,9 +103,10 @@ export default function PerformanceCard() {
         }
       : {
           title: {
-            text: 'Base 100',
+            text: isLog ? 'Base 100 (log scale)' : 'Base 100',
             font: { size: 11, color: tokens.textMuted },
           },
+          type: isLog ? 'log' : 'linear',
           showgrid: true,
           zeroline: false,
         }
@@ -164,8 +169,8 @@ export default function PerformanceCard() {
   const subtitle =
     series.length > 0
       ? mode === 'drawdown'
-        ? `${series.length} price ${series.length === 1 ? 'asset' : 'assets'} · peak-to-trough decline · ${dateRange.start} to ${dateRange.end}`
-        : `${series.length} price ${series.length === 1 ? 'asset' : 'assets'} rebased to 100 at start · ${dateRange.start} to ${dateRange.end}`
+        ? `${series.length} price ${series.length === 1 ? 'asset' : 'assets'} · peak-to-trough decline · ${formatRequestedRange(dateRange.start, dateRange.end)}`
+        : `${series.length} price ${series.length === 1 ? 'asset' : 'assets'} rebased to 100 at start · ${formatRequestedRange(dateRange.start, dateRange.end)}`
       : undefined
 
   const chartAlt = useMemo(

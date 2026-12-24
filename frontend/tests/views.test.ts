@@ -8,7 +8,7 @@ import {
 } from '../src/utils/views.ts'
 
 describe('views utilities', () => {
-  it('validates dashboard views and exposes the five canonical tabs', () => {
+  it('validates dashboard views and exposes the six canonical tabs', () => {
     expect(DEFAULT_VIEW).toBe('overview')
     expect(VIEW_TABS.map((t) => t.id)).toEqual([
       'overview',
@@ -16,14 +16,16 @@ describe('views utilities', () => {
       'scanner',
       'stats',
       'portfolio',
+      'backtest',
     ])
-    expect(VIEW_TABS.map((t) => t.shortcut)).toEqual(['1', '2', '3', '4', '5'])
+    expect(VIEW_TABS.map((t) => t.shortcut)).toEqual(['1', '2', '3', '4', '5', '6'])
 
     expect(isDashboardView('overview')).toBe(true)
     expect(isDashboardView('pair')).toBe(true)
     expect(isDashboardView('scanner')).toBe(true)
     expect(isDashboardView('stats')).toBe(true)
     expect(isDashboardView('portfolio')).toBe(true)
+    expect(isDashboardView('backtest')).toBe(true)
     expect(isDashboardView('unknown')).toBe(false)
     expect(isDashboardView('')).toBe(false)
     expect(isDashboardView(null)).toBe(false)
@@ -36,6 +38,7 @@ describe('views utilities', () => {
     expect(parseViewParam('  Scanner  ')).toBe('scanner')
     expect(parseViewParam('Stats')).toBe('stats')
     expect(parseViewParam('Portfolio')).toBe('portfolio')
+    expect(parseViewParam('Backtest')).toBe('backtest')
     expect(parseViewParam('')).toBeUndefined()
     expect(parseViewParam('unknown')).toBeUndefined()
     expect(parseViewParam(null)).toBeUndefined()

@@ -1,3 +1,4 @@
+import { formatRequestedRange } from '../utils/dates.ts'
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useCorrelationMatrix, useStressCorrelations } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
@@ -575,9 +576,9 @@ export default function CorrelationHeatmap({
   )
 
   const cardSubtitle = isStressRegime
-    ? `${orderLabel} · ${dateRange.start} to ${dateRange.end}${canRenderPlot && !labelSpec.showLabels ? ' · hover cells for values' : ''}`
+    ? `${orderLabel} · ${formatRequestedRange(dateRange.start, dateRange.end)}${canRenderPlot && !labelSpec.showLabels ? ' · hover cells for values' : ''}`
     : orderedTickers.length >= 2
-      ? `${orderLabel} · ${viewLabel} · ${dateRange.start} to ${dateRange.end}${!labelSpec.showLabels ? ' · hover cells for values' : ''}`
+      ? `${orderLabel} · ${viewLabel} · ${formatRequestedRange(dateRange.start, dateRange.end)}${!labelSpec.showLabels ? ' · hover cells for values' : ''}`
       : undefined
 
   return (

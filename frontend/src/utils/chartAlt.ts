@@ -7,6 +7,7 @@ import type {
   RollingPairResponse,
 } from '../api/marketApi.ts'
 import { formatPercent, formatSignedPercent } from './assetStats.ts'
+import { EARLIEST_DATE, formatRequestedRange } from './dates.ts'
 import { formatFixed, formatSigned, formatSmall } from './numbers.ts'
 import type { PerformanceViewMode, PriceSeriesEntry } from './performance.ts'
 import {
@@ -119,6 +120,7 @@ export function buildPerformanceAlt(
   end: string
 ): ChartAlternativeData {
   const isDrawdown = mode === 'drawdown'
+  const period = start <= EARLIEST_DATE ? `over ${formatRequestedRange(start, end)}` : `from ${start} to ${end}`
   const columns: ChartTableColumn[] = isDrawdown
     ? [
         { key: 'ticker', label: 'Asset', mono: true },
@@ -185,7 +187,7 @@ export function buildPerformanceAlt(
   let summary: string
   if (isDrawdown) {
     summary =
-      `Drawdown comparison for ${assetLabel} from ${start} to ${end}.` +
+      `Drawdown comparison for ${assetLabel} ${period}.` +
       (worstTicker !== null && Number.isFinite(worstVal)
         ? ` Deepest drawdown: ${worstTicker} (${fmtPctFraction(worstVal)}).`
         : '')
@@ -196,7 +198,7 @@ export function buildPerformanceAlt(
         : bestTicker !== null
           ? ` Ending level: ${bestTicker} (${fmtLevel(bestVal)}).`
           : ''
-    summary = `Normalized performance (base 100) for ${assetLabel} from ${start} to ${end}.${leaderText}`
+    summary = `Normalized performance (base 100) for ${assetLabel} ${period}.${leaderText}`
   }
 
   return {
