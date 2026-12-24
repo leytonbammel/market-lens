@@ -138,3 +138,17 @@ Holdout check: fit a preset on the first 70% of common returns and report return
 
 ### Task 23: Visual and UX polish pass
 Screenshot every view (Overview, Pair, Scanner, Stats, Portfolio), import dialog, command palette, More menu and empty state at 1440, 768 and 390 px in light and dark (run `docker compose -p mlverify up -d --build -V`, `down` afterwards, never -v). List concrete problems against docs/DESIGN.md (hierarchy, density, overly long explanatory text - the Portfolio view in particular has accumulated many notices and footnotes: collapse secondary explanations behind "How this is calculated" disclosures without hiding warnings, long pages that need section navigation, alignment, contrast, touch targets), then fix them. No change to numbers or wording of warnings' meaning. Keep e2e green.
+
+## Wave 9
+
+### Task 24: FRED series search
+Server-side search via FRED's series search endpoint, cached, falling back to the six built-ins on any failure. Never log the request URL (contains the key). Ticker matches rank above loose FRED matches; a queued Enter never adds a loose FRED match.
+
+### Task 25: Walk-forward holdout
+Several expanding-window splits; report per-split results and how often the preset beat equal weight.
+
+### Task 26: In-flight ingest dedupe
+Expiring lock per ticker and range so duplicate loads return the existing job; a crashed worker must not block a ticker.
+
+### Task 27: Small items
+Calendar Returns "Show all" / clear scroll cue (390px hides that more rows exist); printable portfolio report keeping all caveats.

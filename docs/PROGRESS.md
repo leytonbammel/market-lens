@@ -88,3 +88,8 @@ The branch is not merged or pushed.
 - [x] Task 22 preset holdout, monthly returns, benchmark drawdown
 
 - [x] Task 23 visual polish pass
+
+- [ ] Task 24 FRED search
+- [ ] Task 25 walk-forward holdout
+- [ ] Task 26 ingest dedupe
+- [ ] Task 27 calendar show-all, printable report
