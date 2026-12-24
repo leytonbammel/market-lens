@@ -1,4 +1,5 @@
 """Asset search asks FRED as well as Yahoo, and neither may break the other."""
+import asyncio
 import json
 import logging
 
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 
 import routers.assets as assets_router
 from main import app
+from services.data_fetch import FredMatch
 
 SECRET = "secret_fred_search_key"
 UNRATE = {"id": "UNRATE", "title": "Unemployment Rate"}
@@ -23,7 +25,7 @@ def search(monkeypatch):
     monkeypatch.setattr(
         assets_router, "cache_set", lambda key, value, ttl: store.update({key: (value, ttl)}))
 
-    def run(query, yahoo=(), fred=(), ids=()):
+    def run(query, yahoo=(), fred=(), ids=(), params=None):
         run.requests = []
 
         def handler(request):
@@ -47,7 +49,7 @@ def search(monkeypatch):
         monkeypatch.setattr(
             httpx, "AsyncClient",
             lambda **kwargs: real(**{**kwargs, "transport": httpx.MockTransport(handler)}))
-        return TestClient(app).get("/assets/search", params={"q": query})
+        return TestClient(app).get("/assets/search", params={"q": query, **(params or {})})
 
     run.store = store
     return run
@@ -213,3 +215,85 @@ def test_search_query_max_length_and_blank_query(search):
     assert resp.json() == []
     assert search.requests == []
     assert search.store == {}
+
+
+def _series(series_id, title, popularity=0):
+    return {"id": series_id, "title": title, "popularity": popularity}
+
+
+def test_strong_title_matches_come_right_below_the_first_result(search):
+    fred = [
+        _series("LNS1", "Labor Force: Unemployment Rate", 99),
+        _series("CAUR", "Unemployment Rate in California", 60),
+        _series("UNRATENSA", "Unemployment Rate", 50),
+        _series("UNRATE", "Unemployment Rate", 95),
+        _series("X1", "Unemployment Rates Abroad", 99),
+        _series("TXUR", "Unemployment Rate in Texas", 61),
+    ]
+    # The first result stays what it was, because a queued Enter may add it. Three move up.
+    assert _tickers(search("unemployment rate", yahoo=["AAA", "BBB"], fred=fred)) == [
+        "AAA", "FRED:UNRATE", "FRED:UNRATENSA", "FRED:TXUR",
+        "BBB", "FRED:LNS1", "FRED:CAUR", "FRED:X1"]
+    assert _tickers(search("Unemployment Rate ", fred=fred))[:2] == [
+        "AAA", "FRED:UNRATE"]  # the same query, from the cache
+    # With nothing but FRED matches, their order is free.
+    search.store.clear()
+    assert _tickers(search("unemployment rate", fred=fred))[:2] == [
+        "FRED:UNRATE", "FRED:UNRATENSA"]
+
+
+def test_one_word_is_a_strong_match_only_for_a_whole_title(search):
+    fred = [_series("GOLDX", "Gold Volatility Index", 90), _series("G2", "Gold", None)]
+    assert _tickers(search("gold", yahoo=["GOLD", "GLD"], fred=fred)) == [
+        "GOLD", "FRED:G2", "GLD", "FRED:GOLDX"]
+
+
+def test_the_quick_search_does_not_ask_or_wait_for_fred(search):
+    def quick(query, **answers):
+        search.store.clear()
+        return search(query, params={"fred": "false"}, **answers)
+
+    assert _tickers(quick("treasury", yahoo=["TLT"], fred=[UNRATE])) == ["FRED:DGS10", "TLT"]
+    assert _fred_requests(search) == []
+    # Its answer must not pass for the complete one.
+    assert "FRED:UNRATE" in _tickers(search("treasury", yahoo=["TLT"], fred=[UNRATE]))
+    assert quick("toyota", yahoo=httpx.Response(502)).status_code == 503
+    assert search.store == {}
+
+
+def test_the_quick_search_uses_a_complete_answer_that_is_stored(search):
+    complete = search("unemployment", yahoo=["UNEM"], fred=[UNRATE]).json()
+    assert search("unemployment", params={"fred": "false"}).json() == complete
+    assert search.requests == []
+
+
+def test_overlapping_quick_and_complete_searches_ask_yahoo_once(monkeypatch):
+    monkeypatch.setenv("FRED_API_KEY", SECRET)
+    monkeypatch.setattr(assets_router, "cache_get", lambda key: None)
+    monkeypatch.setattr(assets_router, "cache_set", lambda key, value, ttl: None)
+    asked = []
+
+    async def run():
+        fred_may_answer = asyncio.Event()
+
+        async def yahoo(query):
+            asked.append(query)
+            await asyncio.sleep(0)
+            return [{"ticker": "UNEM", "name": "UNEM", "type": "stock"}], False
+
+        async def fred(query):
+            await fred_may_answer.wait()
+            return [FredMatch("UNRATE", "Unemployment Rate", 95)], False
+
+        monkeypatch.setattr(assets_router, "_search_yahoo", yahoo)
+        monkeypatch.setattr(assets_router, "search_fred_series", fred)
+        complete = asyncio.create_task(assets_router.search_assets(q="unemployment", fred=True))
+        quick = await asyncio.wait_for(assets_router.search_assets(q="unemployment", fred=False), 5)
+        assert not complete.done()
+        fred_may_answer.set()
+        return quick, await complete
+
+    quick, complete = asyncio.run(run())
+    assert [r["ticker"] for r in quick] == ["UNEM"]
+    assert [r["ticker"] for r in complete] == ["UNEM", "FRED:UNRATE"]
+    assert asked == ["unemployment"]

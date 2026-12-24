@@ -5,6 +5,7 @@ import re
 import tempfile
 import time
 from datetime import date, timedelta
+from typing import NamedTuple
 
 import httpx
 import pandas as pd
@@ -293,10 +294,21 @@ def has_fred_key() -> bool:
     return bool(os.getenv("FRED_API_KEY", "").strip())
 
 
-async def search_fred_series(query: str) -> tuple[list[tuple[str, str]] | None, bool]:
-    """((id, title) matches or None if FRED failed, partial_failure)."""
+def _popularity(series: dict) -> int:
+    value = series.get("popularity")
+    return value if isinstance(value, int) else 0
 
-    async def ask(client: httpx.AsyncClient, url: str, **params) -> list[tuple[str, str]] | None:
+
+class FredMatch(NamedTuple):
+    id: str
+    title: str
+    popularity: int  # 0 to 100
+
+
+async def search_fred_series(query: str) -> tuple[list[FredMatch] | None, bool]:
+    """(matches or None if FRED failed, partial_failure)."""
+
+    async def ask(client: httpx.AsyncClient, url: str, **params) -> list[FredMatch] | None:
         key = os.getenv("FRED_API_KEY", "").strip()
         resp = await client.get(url, params={**params, "api_key": key, "file_type": "json"})
         if resp.status_code == 400 and url == FRED_SERIES_URL:
@@ -305,7 +317,7 @@ async def search_fred_series(query: str) -> tuple[list[tuple[str, str]] | None, 
             logger.warning("FRED search answered HTTP %d.", resp.status_code)
             raise RuntimeError("FRED search")
         return [
-            (item["id"], item["title"])
+            FredMatch(item["id"], item["title"], _popularity(item))
             for item in resp.json()["seriess"]
             if isinstance(item.get("id"), str) and isinstance(item.get("title"), str)
         ]
@@ -318,7 +330,7 @@ async def search_fred_series(query: str) -> tuple[list[tuple[str, str]] | None, 
             requests.append(ask(client, FRED_SERIES_URL, series_id=query.upper()))
         answers = await asyncio.gather(*requests, return_exceptions=True)
 
-    succeeded: list[list[tuple[str, str]]] = []
+    succeeded: list[list[FredMatch]] = []
     any_failed = False
     for answer in answers:
         if isinstance(answer, Exception):

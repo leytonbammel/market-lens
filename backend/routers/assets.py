@@ -15,8 +15,9 @@ from services import ingest_lock
 from services.cache import cache_get, cache_set
 from services.correlation import asset_coverage, asset_currencies, asset_series, asset_stats
 from services.csv_import import is_csv_ticker
-from services.data_fetch import has_fred_key, sanitize_error_detail, search_fred_series
+from services.data_fetch import FredMatch, has_fred_key, sanitize_error_detail, search_fred_series
 from services.fetch_log import plan_load, tickers_without_quote, touch_and_get_fetch_logs
+from services.single_flight import share
 from workers.celery_app import celery_app
 
 router = APIRouter()
@@ -49,6 +50,7 @@ SHARE_CLASS_RE = re.compile(r"([A-Za-z]{1,5})\.([ABab])")  # BRK.B, which Yahoo 
 
 SEARCH_TTL_SECONDS = 86400
 PARTIAL_SEARCH_TTL_SECONDS = 120  # without FRED's answer, which may be back soon
+MAX_STRONG_TITLES = 3
 
 
 async def _search_yahoo(query: str) -> tuple[list[dict] | None, bool]:
@@ -83,17 +85,47 @@ async def _search_yahoo(query: str) -> tuple[list[dict] | None, bool]:
     return results, False
 
 
+def _words(text: str) -> list[str]:
+    return re.findall(r"\w+", text.lower())
+
+
+def _strong_title_matches(query: str, matches: list[FredMatch]) -> list[str]:
+    """Ids of series whose title is the query or, for several words, starts with it."""
+    wanted = _words(query)
+    if not wanted:
+        return []
+    strong = []
+    for match in matches:
+        title = _words(match.title)
+        if title == wanted or (len(wanted) > 1 and title[: len(wanted)] == wanted):
+            strong.append((title != wanted, -match.popularity, match.id))
+    # Stable: FRED's own order decides between equals.
+    strong.sort(key=lambda entry: entry[:2])
+    return [series_id for _, _, series_id in strong[:MAX_STRONG_TITLES]]
+
+
 @router.get("/search")
-async def search_assets(q: str = Query(..., min_length=1, max_length=100)):
+async def search_assets(
+    q: str = Query(..., min_length=1, max_length=100),
+    fred: bool = Query(
+        True, description="false answers without waiting for FRED, with its built-in series only"
+    ),
+):
     query = q.strip()
     if not query:
         return []
-    ask_fred = has_fred_key()
+    has_key = has_fred_key()
     # Whether there is a key is part of the cache key, so adding one takes effect at once.
-    cache_key = f"search:v4:{'fred' if ask_fred else 'no-fred'}:{query.lower()}"
+    cache_key = f"search:v5:{'fred' if has_key else 'no-fred'}:{query.lower()}"
     cached = cache_get(cache_key)
     if cached is not None:
         return cached
+    ask_fred = has_key and fred
+    if has_key and not fred:
+        cache_key = f"search:v5:quick:{query.lower()}"
+        cached = cache_get(cache_key)
+        if cached is not None:
+            return cached
 
     fred_only = query.lower().startswith("fred:")
     fred_query = query[len("fred:"):].strip() if fred_only else query
@@ -104,8 +136,10 @@ async def search_assets(q: str = Query(..., min_length=1, max_length=100)):
     async def no_fred() -> tuple[list, bool]:
         return [], False
 
-    (yahoo, yahoo_short_ttl), (fred, fred_short_ttl) = await asyncio.gather(
-        no_yahoo() if fred_only else _search_yahoo(query),
+    (yahoo, yahoo_short_ttl), (series, fred_short_ttl) = await asyncio.gather(
+        no_yahoo() if fred_only
+        # The browser asks for the quick and the complete answer at the same time.
+        else share(("yahoo-search", query), lambda: _search_yahoo(query)),
         # A single letter matches too much to be of use.
         search_fred_series(fred_query) if ask_fred and len(fred_query) > 1 else no_fred(),
     )
@@ -118,10 +152,10 @@ async def search_assets(q: str = Query(..., min_length=1, max_length=100)):
     ]
     names = {item["ticker"]: item for item in FRED_TICKERS}
     found = [
-        names.get(f"FRED:{series_id}")
-        or {"ticker": f"FRED:{series_id}", "name": title, "type": "macro"}
-        for series_id, title in fred or []
-        if is_valid_ticker(f"FRED:{series_id}")
+        names.get(f"FRED:{match.id}")
+        or {"ticker": f"FRED:{match.id}", "name": match.title, "type": "macro"}
+        for match in series or []
+        if is_valid_ticker(f"FRED:{match.id}")
     ]
 
     def rank(item: dict) -> int:
@@ -131,16 +165,27 @@ async def search_assets(q: str = Query(..., min_length=1, max_length=100)):
         return 1 if item["ticker"].lower() == f"fred:{fred_query.lower()}" else 2
 
     # Loose FRED matches come last (sorting keeps the order within a rank).
-    unique = {item["ticker"]: item for item in [*built_in, *(yahoo or []), *found]}
+    without_fred = [*built_in, *(yahoo or [])]
+    unique = {item["ticker"]: item for item in [*without_fred, *found]}
     results = sorted(unique.values(), key=rank)
+    # Strong title matches go below the first result, never above it: that one is what a
+    # queued Enter adds, and what the browser highlights before FRED answers.
+    exact = sum(rank(item) < 2 for item in results)
+    strong = [
+        unique[f"FRED:{series_id}"]
+        for series_id in _strong_title_matches(fred_query, series or [])
+        if f"FRED:{series_id}" in unique
+    ]
+    head = results[: max(exact, 1 if without_fred else 0)]
+    results = list({item["ticker"]: item for item in [*head, *strong, *results]}.values())
 
-    if not results and (yahoo is None or fred is None):
+    if not results and (yahoo is None or series is None):
         service = "Yahoo Finance" if yahoo is None else "FRED"
         raise HTTPException(status_code=503, detail=f"{service} search is unavailable.")
     if yahoo is not None:
         ttl = (
             PARTIAL_SEARCH_TTL_SECONDS
-            if fred is None or yahoo_short_ttl or fred_short_ttl
+            if series is None or yahoo_short_ttl or fred_short_ttl
             else SEARCH_TTL_SECONDS
         )
         cache_set(cache_key, results, ttl=ttl)
