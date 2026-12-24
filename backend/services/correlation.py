@@ -181,6 +181,18 @@ async def _shared_prices(
     return prices, stats.measured_kinds(prices, kinds)
 
 
+async def _bills(start: date, end: date, rf: str | None) -> pd.Series | None:
+    """The quotes for stats.RiskFree: None if `rf` is not chosen, empty if none are stored."""
+    if rf is None:
+        return None
+    # A range can start at a weekend, whose rate is the one from before it.
+    first = max(start, date(1900, 1, 1)) - timedelta(days=stats.RISK_FREE_MAX_AGE_DAYS)
+    prices, _ = await _shared_prices([stats.RISK_FREE_TICKER], first, end)
+    if stats.RISK_FREE_TICKER not in prices.columns:
+        return pd.Series(dtype=float, index=pd.DatetimeIndex([]))
+    return prices[stats.RISK_FREE_TICKER].dropna()
+
+
 async def rolling_correlation_matrix(
     tickers: list[str], start: date, end: date, window: int, base: str | None = None
 ) -> dict[str, Any]:
@@ -189,10 +201,11 @@ async def rolling_correlation_matrix(
 
 
 async def asset_stats(
-    tickers: list[str], start: date, end: date, base: str | None = None
+    tickers: list[str], start: date, end: date, base: str | None = None, rf: str | None = None
 ) -> list[dict[str, Any]]:
     prices, kinds = await _shared_prices(tickers, start, end, base)
-    rows = await asyncio.to_thread(stats.asset_stats, prices, tickers, kinds)
+    bills = await _bills(start, end, rf)
+    rows = await asyncio.to_thread(stats.asset_stats, prices, tickers, kinds, bills)
     quotes = await load_quotes(tickers)
     # The unit of "last" and "change". Index points and rates have none.
     for row in rows:
@@ -284,25 +297,36 @@ async def portfolio(
     end: date,
     benchmark: str,
     base: str | None = None,
+    rf: str | None = None,
 ) -> tuple[dict[str, Any], bool]:
     """The portfolio, and whether every ticker had data (so it is safe to cache)."""
     wanted = list(dict.fromkeys([*tickers, benchmark]))
     prices, kinds = await _shared_prices(wanted, start, end, base)
-    complete = all(t in prices.columns for t in wanted)
+    bills = await _bills(start, end, rf)
+    complete = all(t in prices.columns for t in wanted) and (bills is None or len(bills) > 0)
     known_until = min(end, date.today())
     result = await asyncio.to_thread(
-        stats.portfolio, prices, tickers, weights, kinds, known_until, benchmark
+        stats.portfolio, prices, tickers, weights, kinds, known_until, benchmark, bills
     )
     return result, complete
 
 
 async def preset_weights(
-    tickers: list[str], method: str, start: date, end: date, base: str | None = None
+    tickers: list[str],
+    method: str,
+    start: date,
+    end: date,
+    base: str | None = None,
+    rf: str | None = None,
 ) -> tuple[dict[str, Any], bool]:
     """The weights, and whether every ticker had data (so they are safe to cache)."""
     prices, kinds = await _shared_prices(tickers, start, end, base)
-    complete = all(t in prices.columns for t in tickers)
-    return await asyncio.to_thread(stats.preset_weights, prices, tickers, method, kinds), complete
+    bills = await _bills(start, end, rf)
+    complete = all(t in prices.columns for t in tickers) and (bills is None or len(bills) > 0)
+    result = await asyncio.to_thread(
+        stats.preset_weights, prices, tickers, method, kinds, bills
+    )
+    return result, complete
 
 
 async def _run_pair(

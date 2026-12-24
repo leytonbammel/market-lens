@@ -71,7 +71,7 @@ def test_asset_stats(client):
     assert [r["ticker"] for r in out] == ["GLD", "FRED:DGS10"]
     assert set(out[0]) == {
         "ticker", "kind", "investable", "observations", "start", "end", "last", "total_return",
-        "ann_return", "ann_vol", "sharpe", "max_drawdown", "change", "currency",
+        "ann_return", "ann_vol", "sharpe", "risk_free", "max_drawdown", "change", "currency",
     }
 
 

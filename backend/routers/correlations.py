@@ -8,6 +8,7 @@ from routers.params import Base, Ticker, parse_tickers
 from services import correlation
 from services.cache import cache_get, cache_set, get_ticker_versions
 from services.single_flight import share
+from services.stats import RISK_FREE_TICKER
 
 router = APIRouter()
 
@@ -18,9 +19,14 @@ def version_key(tickers: list[str]) -> str:
     return "|".join(f"{t}@{versions.get(t, 0)}" for t in tickers)
 
 
-async def price_key(tickers: list[str], base: str | None) -> str:
-    """version_key, which also changes with the base currency and with the rates it needs."""
+async def price_key(tickers: list[str], base: str | None, rf: str | None = None) -> str:
+    """version_key, which also changes with the base currency and with the rates it needs.
+
+    `rf` adds the risk-free rate in the same way.
+    """
     key = version_key(tickers)
+    if rf:
+        key = f"{key}|rf:{rf}|{version_key([RISK_FREE_TICKER])}"
     if base is None:
         return key
     return f"{key}|in:{base}|{version_key(await correlation.fx_tickers(tickers, base))}"

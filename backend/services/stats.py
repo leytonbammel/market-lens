@@ -64,6 +64,9 @@ PRESET_NOTE = (
     "portfolio shown for it looks better than anyone could have achieved at the time. "
     "Volatilities and correlations change. Historical calculation only, not investment advice."
 )
+RISK_FREE_TICKER = "FRED:DTB3"  # 3-month US Treasury bill, daily, percent, bank discount basis
+RISK_FREE_DAYS = 91  # the maturity the discount is quoted for, in years of 360 days
+RISK_FREE_MAX_AGE_DAYS = 10  # weekends, holidays and FRED's delay; an older rate is no rate
 MIN_ANNUALISE_DAYS = 30  # compounding a shorter span to a year is meaningless
 _EPS = 1e-10  # standard deviations below this are floating-point noise
 
@@ -678,11 +681,56 @@ def cointegration(a: pd.Series, b: pd.Series, kind_a: str, kind_b: str) -> dict[
     return result
 
 
+# --- risk-free rate ---------------------------------------------------------
+
+
+class RiskFree:
+    """The yield of a bill rolled over every calendar day, from the quotes of RISK_FREE_TICKER.
+
+    Without quotes (None) the rate is 0. An empty or too short series is not the same: then the
+    rate is not known, and neither is a Sharpe ratio.
+    """
+
+    def __init__(self, bills: pd.Series | None):
+        self._daily: pd.Series | None = None  # log growth from each day to the next
+        if bills is None:
+            return
+        quotes = _clean(bills)
+        if len(quotes):
+            age = pd.Timedelta(days=RISK_FREE_MAX_AGE_DAYS)
+            days = pd.date_range(quotes.index[0] - age, quotes.index[-1] + age)
+            first = quotes.iloc[0]
+            quotes = quotes.reindex(days).ffill(limit=RISK_FREE_MAX_AGE_DAYS)
+            # The first quote stands in for the days just before it, such as a weekend.
+            quotes.iloc[:RISK_FREE_MAX_AGE_DAYS] = first
+        # A bill bought at (1 - discount) pays 1 after 91 days.
+        self._daily = -np.log1p(-quotes / 100 * RISK_FREE_DAYS / 360) / RISK_FREE_DAYS
+
+    def over(self, first: pd.Timestamp, last: pd.Timestamp) -> dict[str, Any] | None:
+        """The annualised rate between two dates; its "rate" is None if any day has no quote."""
+        if self._daily is None:
+            return None
+        days = pd.date_range(first, last, inclusive="left")
+        # skipna=False: a day without a quote must not count as average.
+        mean = self._daily.reindex(days).mean(skipna=False) if len(days) else np.nan
+        rate = _num(math.expm1(mean * 365.25), 6)
+        return {"ticker": RISK_FREE_TICKER, "currency": "USD", "rate": rate}
+
+
+def _sharpe(ann_return: float, ann_vol: float, risk_free: dict[str, Any] | None) -> float | None:
+    """The annualised return over the risk-free rate, per unit of volatility."""
+    rate = risk_free["rate"] if risk_free else 0.0
+    return None if rate is None else (ann_return - rate) / ann_vol
+
+
 # --- single assets ---------------------------------------------------------
 
 
-def _asset_row(ticker: str, s: pd.Series, kinds: Kinds | None) -> dict[str, Any]:
+def _asset_row(
+    ticker: str, s: pd.Series, kinds: Kinds | None, risk_free: RiskFree
+) -> dict[str, Any]:
     kind, investable = kind_of(ticker, kinds), is_investable(ticker, kinds)
+    over = risk_free.over(s.index[0], s.index[-1]) if investable else None
     first, last, n = s.iloc[0], s.iloc[-1], len(s)
     span_days = (s.index[-1] - s.index[0]).days
     years = span_days / 365.25
@@ -706,7 +754,7 @@ def _asset_row(ticker: str, s: pd.Series, kinds: Kinds | None) -> dict[str, Any]
                 except OverflowError:  # an extreme move over a short span
                     pass
         if investable and None not in (ann_return, ann_vol) and ann_vol > _EPS:
-            sharpe = ann_return / ann_vol
+            sharpe = _sharpe(ann_return, ann_vol, over)
 
     return {
         "ticker": ticker,
@@ -720,21 +768,28 @@ def _asset_row(ticker: str, s: pd.Series, kinds: Kinds | None) -> dict[str, Any]
         "ann_return": _num(ann_return, 6),
         "ann_vol": _level(ann_vol) if kind == "rate" and ann_vol is not None else _num(ann_vol, 6),
         "sharpe": _num(sharpe),
+        "risk_free": over,
         "max_drawdown": _num(max_drawdown, 6),
         "change": _level(last - first),
     }
 
 
 def asset_stats(
-    prices: pd.DataFrame, tickers: list[str], kinds: Kinds | None = None
+    prices: pd.DataFrame,
+    tickers: list[str],
+    kinds: Kinds | None = None,
+    bills: pd.Series | None = None,
 ) -> list[dict[str, Any]]:
-    """Summary per ticker on its own calendar. Returns are fractions (0.1 = 10%)."""
-    rows = []
+    """Summary per ticker on its own calendar. Returns are fractions (0.1 = 10%).
+
+    "risk_free" is the rate in "sharpe" over the ticker's own dates; see `RiskFree` for `bills`.
+    """
+    rows, risk_free = [], RiskFree(bills)
     for ticker in dict.fromkeys(tickers):
         if ticker in prices.columns:
             s = _clean(prices[ticker])
             if len(s):
-                rows.append(_asset_row(ticker, s, kinds))
+                rows.append(_asset_row(ticker, s, kinds, risk_free))
     return rows
 
 
@@ -890,7 +945,9 @@ def _annualised(growth: float, days: int) -> float | None:
         return None
 
 
-def _performance(mix: pd.Series, base: pd.Timestamp) -> dict[str, Any]:
+def _performance(
+    mix: pd.Series, base: pd.Timestamp, risk_free: dict[str, Any] | None
+) -> dict[str, Any]:
     """Growth, drawdown and unrounded statistics of returns per period, starting from `base`."""
     growth = pd.concat([pd.Series([1.0], index=[base]), (1 + mix).cumprod()])
     drawdown = growth / growth.cummax() - 1
@@ -904,7 +961,7 @@ def _performance(mix: pd.Series, base: pd.Timestamp) -> dict[str, Any]:
         "drawdown": drawdown,
         "ann_return": ann_return,
         "ann_vol": ann_vol,
-        "sharpe": ann_return / ann_vol if measurable else None,
+        "sharpe": _sharpe(ann_return, ann_vol, risk_free) if measurable else None,
         "max_drawdown": drawdown.min(),
     }
 
@@ -1132,14 +1189,21 @@ def _needed_to_fit(assets: int, method: str) -> int:
 
 
 def _against_equal_weight(
-    fit: pd.DataFrame, test: pd.DataFrame, base: pd.Timestamp, method: str
+    fit: pd.DataFrame,
+    test: pd.DataFrame,
+    base: pd.Timestamp,
+    method: str,
+    risk_free: dict[str, Any] | None,
 ) -> dict[str, Any]:
     """Weights fitted to `fit`, and their result on `test` beside equal weight in its assets."""
     weights = _fit_weights(fit, method)
     equal = np.full(len(weights), 1 / len(weights))
-    result: dict[str, Any] = {"weights": {t: _num(w, 6) for t, w in zip(fit.columns, weights)}}
+    result: dict[str, Any] = {
+        "weights": {t: _num(w, 6) for t, w in zip(fit.columns, weights)},
+        "risk_free": risk_free,
+    }
     for name, shares in (("preset", weights), ("equal_weight", equal)):
-        out = _performance((test * shares).sum(axis=1), base)
+        out = _performance((test * shares).sum(axis=1), base, risk_free)
         result[name] = {
             "total_return": _num(out["growth"].iloc[-1] - 1, 6),
             "ann_return": _num(out["ann_return"], 6),
@@ -1150,7 +1214,9 @@ def _against_equal_weight(
     return result
 
 
-def _holdout(series: dict[str, pd.Series], method: str) -> dict[str, Any]:
+def _holdout(
+    series: dict[str, pd.Series], method: str, risk_free: RiskFree
+) -> dict[str, Any]:
     """Weights fitted to the first 70% of the common returns, and their result on the rest.
 
     Nothing after the split affects the weights: an asset that did not move before it is left
@@ -1168,6 +1234,7 @@ def _holdout(series: dict[str, pd.Series], method: str) -> dict[str, Any]:
         "test": None,
         "weights": {},
         "excluded": excluded,
+        "risk_free": None,
         "preset": None,
         "equal_weight": None,
         "walk_forward": None,
@@ -1199,10 +1266,14 @@ def _holdout(series: dict[str, pd.Series], method: str) -> dict[str, Any]:
     if len(test) < MIN_OBSERVATIONS:
         return {**result, "reason": "too_few_test", "needed": MIN_OBSERVATIONS}
 
-    return {**result, **_against_equal_weight(fit, test, levels.index[split], method)}
+    measured = _measured_days(levels.index, series, slowest[1] if slowest else None)
+    rate = risk_free.over(measured[split], measured[-1])
+    return {**result, **_against_equal_weight(fit, test, levels.index[split], method, rate)}
 
 
-def _walk_forward(series: dict[str, pd.Series], method: str) -> dict[str, Any]:
+def _walk_forward(
+    series: dict[str, pd.Series], method: str, risk_free: RiskFree
+) -> dict[str, Any]:
     """The holdout test repeated: each split fits to all returns before its test part.
 
     The test parts follow each other without a gap or overlap, up to WALK_FORWARD_SPLITS of
@@ -1239,6 +1310,7 @@ def _walk_forward(series: dict[str, pd.Series], method: str) -> dict[str, Any]:
         return {**result, "reason": "too_few_returns", "needed": least}
 
     days = _dates(levels.index)
+    measured = _measured_days(levels.index, series, slowest[1] if slowest else None)
     edges = [first + rest * i // parts for i in range(parts + 1)]
     for split, stop in zip(edges, edges[1:]):
         fit, test = returns.iloc[:split], returns.iloc[split:stop]
@@ -1254,7 +1326,13 @@ def _walk_forward(series: dict[str, pd.Series], method: str) -> dict[str, Any]:
                 "excluded": [
                     {"ticker": t, "reason": "no_variation"} for t in series if t not in moved
                 ],
-                **_against_equal_weight(fit[moved], test[moved], levels.index[split], method),
+                **_against_equal_weight(
+                    fit[moved],
+                    test[moved],
+                    levels.index[split],
+                    method,
+                    risk_free.over(measured[split], measured[stop]),
+                ),
             }
         )
     if not result["splits"]:
@@ -1301,7 +1379,11 @@ def _data_version(
 
 
 def preset_weights(
-    prices: pd.DataFrame, tickers: list[str], method: str, kinds: Kinds | None = None
+    prices: pd.DataFrame,
+    tickers: list[str],
+    method: str,
+    kinds: Kinds | None = None,
+    bills: pd.Series | None = None,
 ) -> dict[str, Any]:
     """Weights from the past returns of the assets a portfolio can hold, on common dates.
 
@@ -1309,6 +1391,7 @@ def preset_weights(
     that never moved in that time is left out ("no_variation"): it would take all the weight.
     With no result, "reason" is no_assets, no_common_dates or too_few_observations.
     "holdout" tests the method on returns it was not fitted to; it is None without weights.
+    Only the Sharpe ratios in it use `bills` (see `RiskFree`), never the weights.
     """
     series, excluded = {}, []
     for t in dict.fromkeys(tickers):
@@ -1359,9 +1442,10 @@ def preset_weights(
 
     weights = _fit_weights(returns, method)
     result["weights"] = {t: _num(w, 6) for t, w in zip(series, weights)}
-    result["holdout"] = _holdout(series, method)
+    risk_free = RiskFree(bills)
+    result["holdout"] = _holdout(series, method, risk_free)
     if not result["holdout"]["reason"]:
-        result["holdout"]["walk_forward"] = _walk_forward(series, method)
+        result["holdout"]["walk_forward"] = _walk_forward(series, method, risk_free)
     return result
 
 
@@ -1372,6 +1456,7 @@ def portfolio(
     kinds: Kinds | None = None,
     end: date | None = None,
     benchmark: str | None = None,
+    bills: pd.Series | None = None,
 ) -> dict[str, Any]:
     """Growth of 100 in a mix rebalanced every period, on the assets' common dates.
 
@@ -1385,6 +1470,7 @@ def portfolio(
     With no result, "reason" is no_assets or no_common_dates. "benchmark" compares the result
     with `benchmark`, which never changes the portfolio itself; it is None without a result.
     "calendar_returns" are the returns per month and year (see `_calendar_returns`).
+    "risk_free" is the rate in "sharpe" over the portfolio's dates; see `RiskFree` for `bills`.
     """
     series, raw, excluded = {}, {}, []
     for t, weight in zip(tickers, weights, strict=True):
@@ -1403,6 +1489,7 @@ def portfolio(
         "ann_return": None,
         "ann_vol": None,
         "sharpe": None,
+        "risk_free": None,
         "max_drawdown": None,
         "risk_contribution": {t: None for t in raw},
         "excluded": excluded,
@@ -1442,13 +1529,14 @@ def portfolio(
 
     returns = (levels / levels.shift() - 1).iloc[1:]
     mix = returns.mul(pd.Series(held)).sum(axis=1)
-    out = _performance(mix, levels.index[0])
+    period = slowest[1] if slowest else None
+    measured = _measured_days(levels.index, used, period)
+    rate = RiskFree(bills).over(measured[0], measured[-1])
+    out = _performance(mix, levels.index[0], rate)
     growth = out["growth"]
     if len(mix) >= 2 and mix.std() > _EPS:
         shares = {t: w * returns[t].cov(mix) / mix.var() for t, w in held.items()}
         result["risk_contribution"] = {t: _num(shares.get(t, 0.0), 6) for t in raw}
-    period = slowest[1] if slowest else None
-    measured = _measured_days(growth.index, used, period)
     calendar = _calendar_returns(pd.Series(growth.to_numpy(), measured), period, end)
     if benchmark:
         result["benchmark"] = _compare_with_benchmark(
@@ -1463,5 +1551,6 @@ def portfolio(
         "ann_return": _num(out["ann_return"], 6),
         "ann_vol": _num(out["ann_vol"], 6),
         "sharpe": _num(out["sharpe"]),
+        "risk_free": rate,
         "max_drawdown": _num(out["max_drawdown"], 6),
     }

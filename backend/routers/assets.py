@@ -10,7 +10,14 @@ from fastapi import APIRouter, HTTPException, Query
 import httpx
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from routers.params import MAX_TICKERS, Base, check_provider_ticker, is_valid_ticker, parse_tickers
+from routers.params import (
+    MAX_TICKERS,
+    Base,
+    RiskFreeRate,
+    check_provider_ticker,
+    is_valid_ticker,
+    parse_tickers,
+)
 from services import ingest_lock
 from services.cache import cache_get, cache_set
 from services.correlation import asset_coverage, asset_currencies, asset_series, asset_stats
@@ -198,8 +205,9 @@ async def get_asset_stats(
     start: date = Query(...),
     end: date = Query(...),
     base: Base = None,
+    rf: RiskFreeRate = None,
 ):
-    return await asset_stats(parse_tickers(tickers), start, end, base)
+    return await asset_stats(parse_tickers(tickers), start, end, base, rf)
 
 
 @router.get("/series")

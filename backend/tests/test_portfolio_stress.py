@@ -351,7 +351,7 @@ def get(client, path, **params):
 def test_portfolio_endpoint(client, cache):
     out = get(client, "/portfolio", tickers="SPY,GLD", weights="60,40", **RANGE)
     assert set(out) == {
-        "dates", "index", "drawdown", "ann_return", "ann_vol", "sharpe", "max_drawdown",
+        "dates", "index", "drawdown", "ann_return", "ann_vol", "sharpe", "risk_free", "max_drawdown",
         "risk_contribution", "excluded", "weights", "reason", "limited_by",
         "end_limited_by", "stale_in_last_period", "frequency", "frequency_limited_by", "benchmark",
         "data_version", "calendar_returns",

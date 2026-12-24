@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query
 
 from routers.correlations import cached, price_key
-from routers.params import Base, Ticker, parse_tickers
+from routers.params import Base, RiskFreeRate, Ticker, parse_tickers
 from services import correlation
 
 router = APIRouter()
@@ -41,13 +41,15 @@ async def get_portfolio(
     end: date = Query(...),
     benchmark: Ticker = "SPY",
     base: Base = None,
+    rf: RiskFreeRate = None,
 ):
     ticker_list, shares = _parse_weights(weights, tickers)
     share_key = ",".join(f"{w:.10g}" for w in shares)
-    versions = await price_key([*ticker_list, benchmark], base)  # the last ticker is the benchmark
-    cache_key = f"portfolio:v13:{versions}:{share_key}:{start}:{end}"
+    versions = await price_key([*ticker_list, benchmark], base, rf)  # the last ticker is the benchmark
+    cache_key = f"portfolio:v14:{versions}:{share_key}:{start}:{end}"
     return await cached(
-        cache_key, lambda: correlation.portfolio(ticker_list, shares, start, end, benchmark, base)
+        cache_key,
+        lambda: correlation.portfolio(ticker_list, shares, start, end, benchmark, base, rf),
     )
 
 
@@ -58,11 +60,12 @@ async def get_preset_weights(
     start: date = Query(...),
     end: date = Query(...),
     base: Base = None,
+    rf: RiskFreeRate = None,
 ):
     ticker_list = parse_tickers(tickers)
     if not ticker_list:
         raise HTTPException(status_code=422, detail="Enter at least one ticker.")
-    cache_key = f"preset:v8:{method}:{await price_key(ticker_list, base)}:{start}:{end}"
+    cache_key = f"preset:v9:{method}:{await price_key(ticker_list, base, rf)}:{start}:{end}"
     return await cached(
-        cache_key, lambda: correlation.preset_weights(ticker_list, method, start, end, base)
+        cache_key, lambda: correlation.preset_weights(ticker_list, method, start, end, base, rf)
     )

@@ -1,5 +1,5 @@
 import re
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import HTTPException, Query
 from pydantic import AfterValidator
@@ -49,6 +49,13 @@ Base = Annotated[
     str | None,
     AfterValidator(check_base),
     Query(description="Convert prices to this currency (e.g. USD); as quoted without it"),
+]
+
+
+# The name of the choice, not a number: the rate depends on the dates of each result.
+RiskFreeRate = Annotated[
+    Literal["tbill"] | None,
+    Query(description="Sharpe ratios over the 3-month US Treasury bill (FRED:DTB3); 0 without it"),
 ]
 
 
