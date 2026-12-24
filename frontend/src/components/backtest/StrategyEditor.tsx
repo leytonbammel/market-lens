@@ -61,6 +61,7 @@ type ConvertState =
   | { kind: 'undone'; forScript: string }
 
 export const CONVERTED_NOTICE = 'Converted to blocks. It asks for exactly the same as the script.'
+export const KEPT_NOTICE = 'Your script is kept.'
 export const PLOTS_NOTICE = 'The lines drawn by plot() are left out.'
 
 export const TEMPLATE_GROUPS: readonly TemplateGroup[] = [
@@ -359,7 +360,7 @@ export default function StrategyEditor({
       : convert.kind === 'refused'
         ? `Staying in the script. ${convert.reason}`
         : showConverted
-          ? `${CONVERTED_NOTICE}${convert.plots ? ` ${PLOTS_NOTICE}` : ''}`
+          ? `${CONVERTED_NOTICE} ${KEPT_NOTICE}${convert.plots ? ` ${PLOTS_NOTICE}` : ''}`
           : convert.kind === 'undone'
             ? 'Your script is back, as it was.'
             : ''
@@ -435,7 +436,7 @@ export default function StrategyEditor({
       {showConverted && convert.kind === 'converted' ? (
         <div className="bt-undo-toast bt-convert-banner">
           <span aria-hidden="true">
-            {CONVERTED_NOTICE}
+            {CONVERTED_NOTICE} {KEPT_NOTICE}
             {convert.plots ? ` ${PLOTS_NOTICE}` : ''}
           </span>
           <button
@@ -449,7 +450,7 @@ export default function StrategyEditor({
         </div>
       ) : null}
 
-      {strategyKind === 'blocks' && hasSavedScriptUndo ? (
+      {strategyKind === 'blocks' && hasSavedScriptUndo && !showConverted ? (
         <div className="bt-detach-banner">
           <div className="bt-detach-copy">
             <span>Your handwritten script is saved.</span>

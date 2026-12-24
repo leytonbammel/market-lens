@@ -1170,6 +1170,15 @@ test.describe('Backtest view', () => {
     await expect(page.getByRole('tab', { name: 'Script' })).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByLabel('Strategy script')).toHaveValue(script)
     await expect(live).toContainText('Your script is back, as it was.')
+
+    // Convert again, change a block, then restore the script: the text is identical
+    await page.getByRole('tab', { name: 'Blocks' }).click()
+    await expect(live).toContainText('Your script is kept.')
+    await expect(page.getByRole('button', { name: 'Restore my script' })).toHaveCount(0)
+    await page.getByRole('button', { name: /Delete condition 1|Duplicate condition 1/ }).first().click()
+    await expect(page.getByRole('button', { name: 'Undo conversion to blocks' })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Restore my script' }).click()
+    await expect(page.getByLabel('Strategy script')).toHaveValue(script)
   })
 
   test('Task 7: a refusal keeps the script, gives the reason and offers a fresh block strategy', async ({

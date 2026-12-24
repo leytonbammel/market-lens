@@ -121,4 +121,29 @@ describe('converting a script in the store', () => {
     expect(useBacktestStore.getState().undoConvertedScript()).toBe(false)
     expect(useBacktestStore.getState().strategy.kind).toBe('blocks')
   })
+
+  it('keeps the script as a saved script, also after a block edit, and clears it on undo', () => {
+    const s = useBacktestStore.getState().strategy
+    const from = { strategyId: s.id, script: s.script, params: { ...s.params } }
+    useBacktestStore.getState().applyConvertedBlocks(from, createDefaultBlockStrategy())
+    expect(useBacktestStore.getState().savedScriptUndo).toBe(from.script)
+    useBacktestStore.getState().setBlocks({ ...createDefaultBlockStrategy(), rebalance: 'monthly' })
+    expect(useBacktestStore.getState().savedScriptUndo).toBe(from.script)
+    useBacktestStore.getState().restoreSavedScript()
+    expect(useBacktestStore.getState().strategy.script).toBe(from.script)
+
+    useBacktestStore.getState().applyConvertedBlocks(from, createDefaultBlockStrategy())
+    useBacktestStore.getState().undoConvertedScript()
+    expect(useBacktestStore.getState().savedScriptUndo).toBeNull()
+  })
+
+  it('starts the block history afresh on conversion', () => {
+    const s = useBacktestStore.getState().strategy
+    useBacktestStore.setState({
+      blockHistory: { [s.id]: { past: [createDefaultBlockStrategy()], future: [createDefaultBlockStrategy()] } },
+    })
+    const from = { strategyId: s.id, script: s.script, params: { ...s.params } }
+    useBacktestStore.getState().applyConvertedBlocks(from, createDefaultBlockStrategy())
+    expect(useBacktestStore.getState().blockHistory[s.id]).toEqual({ past: [], future: [] })
+  })
 })

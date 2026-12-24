@@ -461,7 +461,8 @@ export const useBacktestStore = create<BacktestState>()(
             params: { ...cur.params },
             blocksScript,
           },
-          savedScriptUndo: null,
+          savedScriptUndo: cur.script,
+          blockHistory: { ...get().blockHistory, [cur.id]: { past: [], future: [] } },
           blockParamBaseline: extractBlockParamValues(next),
           strategy: { ...cur, kind: 'blocks', blocks: next, script: blocksScript, params: {} },
           lastSliderEdit: null,
@@ -485,6 +486,7 @@ export const useBacktestStore = create<BacktestState>()(
         set({
           dirty: true,
           convertedScriptUndo: null,
+          savedScriptUndo: null,
           strategy: {
             ...cur,
             kind: 'script',
