@@ -2,8 +2,10 @@
 
 ## Status
 Branch `improvements` (local, never pushed, not merged). Tasks 1-32 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23 after the review fixes for Tasks 28-32: 674 backend tests, 261 frontend tests, 60 Playwright E2E tests, and the build. The PDF print pagination check was last run after Tasks 31 and 32, the production stack at 83198ac.
-Upgrade from `main` last checked at `1e01459` (before FRED search and ingest locks).
+Verified 2026-12-23 at `40d331f`: 674 backend tests, 261 frontend tests, 60 Playwright E2E tests, build, production stack.
+Upgrade from `main` last checked at `1e01459` (before FRED search, ingest locks and currency support).
+Not reviewed: `8d36b4d` and `7bea6f8` (last fix round). Not re-run since: PDF pagination sweep.
+Work was stopped here at the user's request.
 
 - [x] Task 1 statistics
 - [x] Task 2 ingestion/backend
@@ -92,7 +94,7 @@ Judgment calls (cost if wrong):
 - Test leftovers safe to remove by hand: `mlverify_pgdata` volume, `mlverify`/`mlfresh`/`mlprod` images, some unlabelled dangling volumes (check before removing; do not `docker volume prune` blindly).
 
 ## Next steps
-All planned tasks in `docs/ROADMAP.md` are complete. Re-run the production stack check when ready.
+None in flight. Before merging: review the two commits above and repeat the upgrade test from `main`.
 
 - [x] Task 13 fresh-data skip
 - [x] Task 14 rate-kind CSV imports
