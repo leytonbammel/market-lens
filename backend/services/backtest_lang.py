@@ -281,10 +281,21 @@ def _is_shared_daily(ticker: str) -> bool:
 # --- the interpreter -------------------------------------------------------
 
 
+class _Return(Exception):
+    """Carries the value of a script's own function out of its body."""
+
+    def __init__(self, value: Any):
+        self.value = value
+
+
 class _Interpreter:
     def __init__(self, context: Context):
         self.context = context
         self.names: dict[str, Any] = {}
+        self.main = self.names  # `names` is another dict while a script's own function runs
+        self.own: dict[str, ast.FunctionDef] = {}
+        self.defaults: dict[str, list[Any]] = {}
+        self.calls: list[str] = []
         self.program = Program()
         self.steps = 0
         self.depth = 0
@@ -370,6 +381,12 @@ class _Interpreter:
                 self.block(statement.body if self.decide(statement.test) else statement.orelse)
             elif isinstance(statement, ast.For):
                 self.loop(statement)
+            elif isinstance(statement, ast.FunctionDef):
+                self.define(statement)
+            elif isinstance(statement, ast.Return) and self.calls:
+                if statement.value is None:
+                    self.fail("Write what the function gives: return value.")
+                raise _Return(self.eval(statement.value))
             elif not isinstance(statement, ast.Pass):
                 self.fail(f"{_describe(statement)} cannot be used in a strategy.")
         self.depth -= 1
@@ -384,6 +401,8 @@ class _Interpreter:
     def assign(self, target: ast.AST, value: Any):
         if not isinstance(target, ast.Name):
             self.fail("Only a plain name can be set.", target)
+        if target.id in self.own:
+            self.fail(f'"{target.id}" is one of your functions. Choose another name.', target)
         if target.id in self.known_names:
             self.fail(f'"{target.id}" is built in. Choose another name.', target)
         if value is None:
@@ -391,6 +410,56 @@ class _Interpreter:
         if target.id not in self.names and len(self.names) >= MAX_NAMES:
             self.fail(f"A script can set at most {MAX_NAMES} names.")
         self.names[target.id] = value
+
+    def define(self, statement: ast.FunctionDef):
+        name, given = statement.name, statement.args
+        if self.depth > 1 or self.calls:
+            self.fail("Define functions at the top level of the script.")
+        if name in self.known_names or name in self.names:
+            self.fail(f'"{name}" is already in use. Choose another name.')
+        if (
+            given.vararg or given.kwarg or given.kwonlyargs or given.posonlyargs
+            or statement.decorator_list or statement.returns
+            or any(a.annotation for a in given.args)
+        ):
+            self.fail("Write a function as: def name(a, b=20):")
+        order = [a.arg for a in given.args]
+        if len(set(order)) != len(order):
+            self.fail("Two inputs of this function have the same name.")
+        for argument in order:
+            if argument in self.known_names or argument == name:
+                self.fail(f'"{argument}" is already in use. Choose another name.')
+        self.defaults[name] = [self.eval(value) for value in given.defaults]
+        self.own[name] = statement
+        self.known_names.add(name)
+
+    def call_own(self, name: str, node: ast.Call) -> Any:
+        """Works out a function of the script. It sees its inputs and the main script's names."""
+        if name in self.calls:
+            self.fail(f"{name}() cannot call itself.")
+        args = [self.eval(a) for a in node.args]
+        named = {k.arg: self.eval(k.value) for k in node.keywords}
+        self.node = node
+        order = [a.arg for a in self.own[name].args.args]
+        defaults = self.defaults[name]
+        spare = dict(zip(order[len(order) - len(defaults):], defaults))
+        taken = {*order[: len(args)], *named}
+        for argument, value in spare.items():
+            if argument not in taken:
+                named[argument] = value
+        inputs = dict(zip(order, self.positional(name, args, named, order)))
+        before, depth = self.names, self.depth
+        self.names = {**self.main, **inputs}
+        self.calls.append(name)
+        try:
+            self.block(self.own[name].body)
+        except _Return as result:
+            return result.value
+        finally:
+            self.names, self.depth = before, depth
+            self.calls.pop()
+        self.node = node
+        self.fail(f"{name}() ended without a return line.")
 
     def decide(self, test: ast.expr) -> bool:
         value = self.eval(test)
@@ -520,6 +589,10 @@ class _Interpreter:
             k.arg is None for k in node.keywords
         ):
             self.fail("* and ** cannot be used.")
+        if name in self.own:
+            return self.call_own(name, node)
+        if self.calls and name in _MAIN_ONLY:
+            self.fail(f"{name}() belongs in the main script, not inside a function.")
         args = [self.argument(a) for a in node.args]
         named = {k.arg: self.argument(k.value) for k in node.keywords}
         self.node = node
@@ -989,6 +1062,13 @@ _SIGNATURES = {
     "max_positions": "max_positions(n) or max_positions(n, by)", "rebalance": 'rebalance("monthly") or rebalance("monthly", 0.05)',
     "stop_loss": "stop_loss(0.1)", "trailing_stop": "trailing_stop(0.1)",
     "take_profit": "take_profit(0.2)", "max_hold": "max_hold(20)", "plot": 'plot(x, "Name")',
+}
+
+
+# What a script asks for is set in one place; its own functions only work out values.
+_MAIN_ONLY = {
+    "param", "enter", "exit", "enter_short", "exit_short", "target", "allocate", "max_positions",
+    "rebalance", "stop_loss", "trailing_stop", "take_profit", "max_hold", "plot",
 }
 
 

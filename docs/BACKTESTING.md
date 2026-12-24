@@ -48,6 +48,10 @@ negative shift, and `test_backtest_lang.py` checks each one by changing later da
 Python syntax. Every value is a number, a yes/no, or a series per asset and day. `and`, `or`, `not`,
 `a if cond else b`, chained comparisons, `for x in range(n)` / lists of constants, and `#` comments.
 
+Scripts can define functions at the top level, for formulas used more than once:
+`def gap(x, n=20):` with a `return` line. They only work out values: `param`, `plot` and the
+statements below stay in the main script. A function cannot call itself.
+
 Data: `close`, `volume` (Yahoo tickers only; unknown elsewhere). `series("FRED:T10Y2Y")` is another ticker, the same for every asset
 (`series("SPY")` too). `is_asset("SPY")` is a yes/no that holds for that asset alone, for pair trades and own weights.
 `param("Name", default, min, max[, step])` is a number the user can change.

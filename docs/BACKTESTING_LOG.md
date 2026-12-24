@@ -18,15 +18,13 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
 - "Does it hold up?": changed assumptions (costs, delay, rebalancing day, periods, assets), sweep,
   walk-forward, range of outcomes, timing, falls. Saved strategies, share links, run comparison.
 - Quiet days are simulated together: monthly strategies run about three times faster.
+- Trading costs per asset (`settings.asset_costs`) and functions (`def`) in scripts.
 
 ## In progress
-- Nothing. Take the next idea below.
+- Phone layout (results near the top after a run), volatility stops and pairs as blocks.
+- Controls for costs per asset, and functions in the script reference.
 
 ## Ideas, by value
-- Pairs and spread trades (long one, short another) as a block and a template.
-- User functions (`def`) in scripts, if scripts grow long.
-- Volatility stops as a block (the script language has them).
-- Per-asset costs, for example higher for coins.
 - Block editing of a script (script to blocks) for simple scripts.
 - Open, high and low prices: intraday stops and fills at the open. Needs a database change.
 

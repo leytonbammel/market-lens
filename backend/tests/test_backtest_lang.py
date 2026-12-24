@@ -173,7 +173,7 @@ def test_needed_series_are_found():
 @pytest.mark.parametrize("script", [
     "import os", "__import__('os')", "open('/etc/passwd')", "close.data", "(lambda: 1)()",
     "eval('1')", "x = [i for i in range(9)]", "enter.__globals__", "x = close[0]",
-    "while True: pass", "def f(): pass", "f'{close}'", "x = {}", "print(close)", "x = 'a' * 9",
+    "while True: pass", "f'{close}'", "x = {}", "print(close)", "x = 'a' * 9",
     "enter(*[close])", "enter(**{'a': 1})", "global x", "del close", "x: int = 1", "x = y = 1",
     "x = (n := 3)", "close = 1", "sma = 2", "enter = 1", "x = __builtins__", "x = b'1'",
     "x = 1j", "x = ...", "x = None", "async def f(): pass", "class A: pass",
@@ -237,3 +237,61 @@ def test_is_asset_and_volume():
     with pytest.raises(ScriptError, match="no traded volumes"):
         run("enter(volume > 1)", Context(DAYS, bars_of(FRAME), {}))
     assert check("enter(volume > sma(volume, 20) and is_asset('Z'))").volume
+
+
+def test_a_script_can_define_functions():
+    own = """
+fast = 3
+def gap(x, n=5):
+    """ + "\"\"\"Distance from the average, in deviations.\"\"\"" + """
+    middle = sma(x, n)
+    if n > 100:
+        return x
+    return (x - middle) / stdev(x, n)
+def both(x):
+    fast = 9
+    return gap(x) + gap(x, n=fast)
+target(both(close) / 100 + fast)
+"""
+    plain = """
+target(((close - sma(close, 5)) / stdev(close, 5) + (close - sma(close, 9)) / stdev(close, 9)) / 100 + 3)
+"""
+    context = lambda: Context(FRAME.index, bars_of(FRAME), {})  # noqa: E731
+    a, b = run(own, context()), run(plain, context())
+    np.testing.assert_allclose(a.target.data, b.target.data)
+    assert a.lookback_days == b.lookback_days
+
+
+@pytest.mark.parametrize("script, message", [
+    ("def f(x):\n    return f(x)\ntarget(f(close))", "cannot call itself"),
+    ("def f(x):\n    return g(x)\ndef g(x):\n    return f(x)\ntarget(f(close))", "cannot call itself"),
+    ("def f(x):\n    y = x\ntarget(f(close))", "without a return"),
+    ("def f(x):\n    return\ntarget(f(close))", "return value"),
+    ("def f(x):\n    return x\ntarget(f())", "Write f(x)"),
+    ("def f(x):\n    return x\ntarget(f(1, x=2))", "Write f(x)"),
+    ("def f(x):\n    return x\ntarget(f('a'))", "Text can only"),
+    ("def f(x, x):\n    return x\ntarget(f(1, 2))", "same name"),
+    ("def f(*x):\n    return 1\ntarget(f(1))", "Write a function as"),
+    ("def f(x: int):\n    return 1\ntarget(f(1))", "Write a function as"),
+    ("@sma\ndef f(x):\n    return 1\ntarget(f(1))", "Write a function as"),
+    ("def sma(x):\n    return 1\ntarget(1)", "already in use"),
+    ("def f(close):\n    return 1\ntarget(1)", "already in use"),
+    ("def f(x):\n    return 1\nf = 2\ntarget(1)", "one of your functions"),
+    ("def f(x):\n    return 1\ntarget(f)", "is a function"),
+    ("def f(x):\n    enter(x > 1)\n    return 1\ntarget(f(close))", "belongs in the main script"),
+    ("def f(x):\n    def g(y):\n        return y\n    return g(x)\ntarget(f(1))", "top level"),
+    ("def f(x):\n    y = 1\n    return y\nz = f(1)\ntarget(y)", "not known"),
+    ("return 1", "return"),
+    ("def f(x):\n    return x + 1\nf(1)\ntarget(1)", "not used"),
+])
+def test_mistakes_in_functions_are_explained(script, message):
+    with pytest.raises(ScriptError) as caught:
+        check(script)
+    assert message in str(caught.value)
+
+
+def test_functions_cannot_multiply_the_work():
+    lines = ["def f0(x):\n    return x + 1"]
+    lines += [f"def f{i}(x):\n    return f{i-1}(x) + f{i-1}(x)" for i in range(1, 25)]
+    with pytest.raises(ScriptError):
+        check("\n".join([*lines, "target(f24(1))"]))
