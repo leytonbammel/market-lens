@@ -1,49 +1,76 @@
-# Backtesting: starting brief
+# Backtesting: design
 
-No backtesting work has started and nothing is designed. The user has not yet said what they
-want to test.
+Decisions were delegated to the agent on 2026-12-23. Progress and ideas: `BACKTESTING_LOG.md`.
 
-## Branch
-`backtesting` starts from `improvements` (code as of `236ac69`), which is not merged into `main`.
-`main` has none of the code below. If `improvements` is squash-merged, move this branch with
-`git rebase --onto main 236ac69 backtesting`.
+## Shape
+One engine, one language. A strategy is a **script** plus **settings**. Blocks are a form that
+writes a script (`frontend/src/utils/backtest/blocks.ts`), so both give the same result. A script
+that was edited by hand is not turned back into blocks.
 
-## What exists
-The closest thing to a backtest is the portfolio and its preset tests, in
-`backend/services/stats.py`:
-- `portfolio`: growth of a fixed mix, rebalanced to its weights every period.
-- `preset_weights`, `_holdout`, `_walk_forward`, `_against_equal_weight`: weights fitted to past
-  returns (inverse volatility or long-only minimum variance) and tested on later ones. Nothing
-  after a split reaches that split's weights.
-- `_performance`: growth, drawdown, annualised return and volatility, Sharpe.
-- `_usable`, `is_investable`: what can be held. `_align`, `_slowest`: common dates and
-  frequency. `_measured_days`, `_calendar_returns`, `RiskFree`.
-- No costs, slippage, turnover, cash, shorting, signals or orders are modelled.
+- `services/backtest_lang.py`: the language. Parses with `ast`, walks a whitelist of nodes and
+  never calls `eval`, `exec` or `compile` to bytecode. No attributes, subscripts of data, imports,
+  or names outside the reference. Length, nodes, windows, loops and time are capped.
+- `services/backtest.py`: the simulator and the report. Pure functions.
+- `services/backtest_run.py`: loads prices and runs them off the event loop.
+- `routers/backtest.py`: the routes. Strategies are stored in the browser: no new tables.
 
-Data comes through `_shared_prices` and `_bills` in `backend/services/correlation.py`
-(currency conversion happens there). Routes: `GET /portfolio`, `GET /portfolio/preset` in
-`backend/routers/portfolio.py`; bump the version in a cache key when a response changes.
-UI: `frontend/src/components/PortfolioView.tsx`, `HoldoutCheck.tsx`; views are listed in
-`frontend/src/utils/views.ts`. Tests: `backend/tests/test_holdout_and_periods.py`,
-`test_portfolio_stress.py`, `test_portfolio_benchmark.py`, `test_risk_free.py`.
+No look-ahead by construction: every function sees only the current and earlier bars, there is no
+negative shift, and `test_backtest_lang.py` checks each one by changing later data.
 
-## Data traps
-- Only `close` and `volume` are stored: no open, high or low to simulate fills.
-- Yahoo closes are adjusted (`auto_adjust=True`). A dividend or split rewrites history, so a
-  run is not reproducible without a snapshot, and price-level rules or share counts would be off.
-- `currency.clean_rates` uses later days to judge a bad exchange rate: look-ahead.
-- FRED values are stored by observation date, with no release date or revision history. Using
-  CPI on its own date is look-ahead.
-- Only tickers that exist today can be searched: survivorship bias.
-- Common-date alignment lets the newest asset shorten the whole test.
-- Exchange rates and foreign closes are from different times of day.
+## Timing and data
+- The calendar is every date on which a traded asset has a price. An asset that starts later joins
+  later: it does not shorten the test. Indicators count an asset's own bars; between them the last
+  value holds, and the asset cannot be traded.
+- A decision uses the close of day t. It is filled at the asset's next close (`fill: "next"`,
+  default) or the same one (`"same"`, optimistic; the result says so).
+- Prices before `start` warm up the indicators and are never traded.
+- Series that cannot be held (rates, economic levels) are for signals only. FRED data is delayed to
+  a conservative release date: daily 1 day, weekly 7, monthly 30, quarterly 60, yearly 90 days
+  after the period ends. Revisions are not modelled.
+- Closes are adjusted for dividends and splits, so absolute price levels in a rule are not the ones
+  seen at the time. Stops are checked at the close: there is no intraday data.
+- Survivorship: only tickers that exist today can be tested.
+- With a base currency, a bad exchange rate is recognised from later days (`currency.clean_rates`).
 
-## Open decisions (ask the user)
-1. What to test: allocation and rebalancing schemes, rule-based signals, or pairs trades.
-2. Rebalancing schedule, costs and slippage.
-3. When a decision is filled: same close or the next one.
-4. Cash, leverage and shorting.
-5. Whether to store open, high and low prices.
-6. How to word trades, given the rule against "buy" and "sell" signals.
+## Accounting
+- Fractional units. Weights drift between trades. Fees and slippage are a share of the traded
+  value, taken from equity at the fill; a full position is sized so that cash does not go negative.
+- Cash earns the T-bill yield when the risk-free setting is on, otherwise nothing. Borrowed cash and
+  short positions pay `borrow_rate`. Gross exposure is capped by `max_leverage` (1 by default).
+- Shorts need `allow_short`. If equity reaches 0 the test stops there.
+- Wording: enter, exit, hold, increase, reduce. Never "buy" or "sell".
 
-Next step: settle these with the user, then write a spec before code.
+## Language
+Python syntax. Every value is a number, a yes/no, or a series per asset and day. `and`, `or`, `not`,
+`a if cond else b`, chained comparisons, `for x in range(n)` / lists of constants, and `#` comments.
+
+Data: `close`. `series("FRED:T10Y2Y")` is another ticker, the same for every asset
+(`series("SPY")` too). `param("Name", default, min, max[, step])` is a number the user can change.
+
+| Group | Functions |
+|---|---|
+| Averages | `sma(x, n)`, `ema(x, n)`, `wma(x, n)`, `median(x, n)` |
+| Range | `highest(x, n)`, `lowest(x, n)`, `sum(x, n)`, `count(cond, n)` |
+| Change | `lag(x, n)`, `change(x, n)`, `roc(x, n)` (0.05 is 5%), `returns(x)` |
+| Risk | `stdev(x, n)`, `volatility(x, n)` (yearly), `drawdown(x)`, `drawdown(x, n)`, `zscore(x, n)`, `correlation(x, y, n)`, `beta(x, y, n)`, `slope(x, n)` (log trend per year) |
+| Oscillators | `rsi(x, n)`, `macd(x, fast, slow)`, `macd_signal(x, fast, slow, n)`, `percentile(x, n)` (0-1), `bollinger(x, n, k)` |
+| Events | `crosses_above(a, b)`, `crosses_below(a, b)`, `bars_since(cond)`, `every(cond, n)`, `any_in(cond, n)` |
+| Across assets | `rank(x)` (1 is the highest), `top(x, n)`, `bottom(x, n)`, `average(x)`, `normalize(x)` (sums to 1) |
+| Calendar | `month()`, `weekday()` (Monday 0), `day()`, `year()` |
+| Maths | `abs`, `min`, `max`, `sqrt`, `log`, `exp`, `sign`, `clip(x, lo, hi)`, `where(cond, a, b)`, `known(x)` |
+
+A comparison with an unknown value (a warm-up) is false.
+
+Statements, two styles that cannot be mixed:
+- Rules: `enter(cond)`, `exit(cond)` (without it, a position ends when the enter rule stops
+  holding), `enter_short(cond)`, `exit_short(cond)`, `allocate("slots" | "held" | "inverse_volatility"[, n])`,
+  `max_positions(n[, by])`.
+- Targets: `target(weight)`: the share of equity per asset, negative for short.
+
+Both: `rebalance("signal" | "daily" | "weekly" | "monthly" | "quarterly" | "yearly")`,
+`stop_loss(x)`, `trailing_stop(x)`, `take_profit(x)`, `max_hold(bars)`, `plot(x, "name")`.
+
+Meaning: `slots` gives each asset 1/N of equity, `held` divides equity between the positions held.
+`rebalance` is when held weights return to target: with rules the default `signal` trades only on
+entries and exits; targets default to `monthly`, decided on the first day of the new period.
+After a stop, a position reopens only once the enter rule has been false and is true again.
