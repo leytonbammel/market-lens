@@ -42,7 +42,8 @@ _FRED_DEFAULT_UNITS = {
 
 MAX_RATE_AGE_DAYS = 7  # weekends and holidays; an older rate is no rate
 LEAD_DAYS = 10  # rates are needed from before a range that starts at a weekend or holiday
-BAD_RATE = 0.05  # a single day further than this from its neighbours is a bad quote
+BAD_RATE = 0.05  # log moves larger than this, to a value and back, mark it as a bad quote
+MAX_UNREVERSED = 0.3  # the share of the first move that may remain afterwards
 
 
 @dataclass(frozen=True)
@@ -109,13 +110,15 @@ def fx_tickers(quotes: Mapping[str, Quote], base: str) -> list[str]:
 def clean_rates(rates: pd.Series) -> pd.Series:
     """The rates without isolated bad quotes, which Yahoo has (ZARUSD=X +20% for one day).
 
-    A real step moves the median of the five days around it as well, so it stays. The first
-    and last two values cannot be judged.
+    Only a jump that the next value takes back counts: in a crisis real rates also move by
+    more than 5% a day, in both directions. The newest value cannot be judged yet.
     """
     s = rates.dropna().sort_index()
     s = s[s > 0]
-    middle = s.rolling(5, center=True).median()
-    return s[~(np.log(s / middle).abs() > BAD_RATE)]
+    move = np.log(s).diff()
+    back = move.shift(-1)
+    jump = (move.abs() > BAD_RATE) & (back.abs() > BAD_RATE)
+    return s[~(jump & ((move + back).abs() < MAX_UNREVERSED * move.abs()))]
 
 
 def convert(

@@ -2,7 +2,7 @@
 
 ## Status
 Branch `improvements` (local, never pushed, not merged). Tasks 1-28 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23 after Task 28: 626 backend tests, 230 frontend tests, 26 Playwright E2E tests, build, live development stack. The production stack was last checked at 83198ac.
+Verified 2026-12-23 after Task 28: 630 backend tests, 230 frontend tests, 26 Playwright E2E tests, build, live development stack. The production stack was last checked at 83198ac.
 Upgrade from `main` last checked at `1e01459` (before FRED search and ingest locks).
 
 - [x] Task 1 statistics
@@ -55,7 +55,7 @@ Judgment calls (cost if wrong):
 - "X per Y" FRED units count as prices only for listed currencies (an unlisted one is treated as an index).
 - A non-price FRED series with any value <= 0 uses first differences (and shows as a rate).
 - Index points (`^N225`) and exchange rates are never converted to the base currency, only named in the notice (a portfolio that holds them still mixes; use an ETF).
-- One-day exchange-rate outliers over 5% are treated as bad quotes (a real one-day spike that reverses would be ignored).
+- An exchange-rate jump over 5% that reverses the next day is treated as a bad quote (a real one would be ignored; one on the newest day still counts).
 - The preset holdout is one 70/30 split plus up to five walk-forward tests (either mix can still win by chance).
 
 ## Open items

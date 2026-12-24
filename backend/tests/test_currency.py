@@ -165,6 +165,17 @@ def test_isolated_bad_rates_are_dropped_but_steps_are_kept():
     pd.testing.assert_series_equal(currency.clean_rates(newest), newest, check_freq=False)
 
 
+@pytest.mark.parametrize("values, dropped", [
+    ([0.0695, 0.0675, 0.06385, 0.06021, 0.07421, 0.08149], []),  # TRYUSD=X, December 2021
+    ([0.1884, 0.1801, 0.1467, 0.1438, 0.1569, 0.1679], []),  # and August 2018
+    ([0.09643, 0.09277, 0.1293, 0.08503, 0.08713], [2]),  # NOKUSD=X, 2020-03-20
+    ([0.05238, 0.05267, 0.06061, 0.05331, 0.06481, 0.05339, 0.05407], [2, 4]),  # ZARUSD=X
+])
+def test_real_moves_of_exchange_rates_are_kept(values, dropped):
+    rates = pd.Series(values, index=pd.bdate_range("2024-01-01", periods=len(values), tz="UTC"))
+    assert currency.clean_rates(rates).index.equals(rates.index.delete(dropped))
+
+
 # --- endpoints --------------------------------------------------------------
 
 
