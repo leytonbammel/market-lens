@@ -2,7 +2,7 @@
 
 ## Status
 Branch `improvements` (local, never pushed, not merged). Tasks 1-23 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23: 501 backend tests, 205 frontend tests, 20 Playwright E2E tests, build; all views, dialogs, More menu and empty state audited and verified live at 1440/768/390px in light and dark themes.
+Verified 2026-12-23 at 4893c97: 501 backend tests, 208 frontend tests, 20 Playwright E2E tests, build.
 
 - [x] Task 1 statistics
 - [x] Task 2 ingestion/backend
@@ -61,7 +61,8 @@ Judgment calls (cost if wrong):
 - Preset messages (what the weights were fitted to) are not kept over a reload; the weights are.
 
 ## Next steps
-In flight (wave 7): final integration review; upgrade test from `main`.
+No wave is in flight. Ideas not started: weight holdings in the correlation "diversification" card; export a portfolio report;
+a second holdout split (walk-forward) so one split cannot win by chance; dedupe in-flight ingest jobs on the server.
 The branch is not merged or pushed.
 
 - [x] Task 13 fresh-data skip
