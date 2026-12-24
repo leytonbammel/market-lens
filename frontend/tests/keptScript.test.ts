@@ -154,7 +154,11 @@ describe('the kept script', () => {
     const script = store.getState().strategy.script
     store.getState().setParam('Days', 60)
     store.getState().switchToBlocksFromScript()
-    expect(store.getState().strategy.keptScript).toEqual({ script, params: { Days: 60 } })
+    expect(store.getState().strategy.keptScript).toEqual({ script, params: { Days: 60 }, generated: true })
+    store.getState().convertBlocksToScript()
+    store.getState().setParam('Days', 90)
+    store.getState().switchToBlocksFromScript()
+    expect(store.getState().strategy.keptScript?.params).toEqual({ Days: 90 })
     const second = (await converted()).store
     second.getState().convertBlocksToScript()
     second.getState().setParam('Days', 60)

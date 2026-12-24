@@ -40,6 +40,8 @@ export type StrategyKind = 'script' | 'blocks'
 export interface KeptScript {
   script: string
   params: Record<string, number>
+  /** Written by the blocks and only tuned by the user: a newer tuned one may take its place. */
+  generated?: true
 }
 
 export interface Strategy {
@@ -199,7 +201,11 @@ export function sanitizeKeptScript(raw: unknown): KeptScript | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const rec = raw as Record<string, unknown>
   if (typeof rec.script !== 'string' || rec.script.length === 0) return null
-  return { script: rec.script.slice(0, MAX_SCRIPT_LENGTH), params: sanitizeParams(rec.params) }
+  return {
+    script: rec.script.slice(0, MAX_SCRIPT_LENGTH),
+    params: sanitizeParams(rec.params),
+    ...(rec.generated === true ? { generated: true as const } : {}),
+  }
 }
 
 export function sanitizeStrategy(raw: unknown, fallback: Strategy): Strategy {

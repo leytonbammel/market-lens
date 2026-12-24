@@ -100,10 +100,10 @@ function sameParams(a: Record<string, number>, b: Record<string, number>): boole
 function scriptToKeep(cur: Strategy): KeptScript | null {
   const earlier = cur.keptScript ?? null
   if (cur.kind !== 'script' || !cur.script.trim()) return earlier
-  // Parameters the user tuned on a generated script count as theirs, but never replace a script of their own.
-  const tuned = !earlier && Object.keys(cur.params).length > 0
-  if (cur.script === cur.generatedScript && !tuned) return earlier
-  return { script: cur.script, params: { ...cur.params } }
+  if (cur.script !== cur.generatedScript) return { script: cur.script, params: { ...cur.params } }
+  // Parameters the user tuned on a generated script are worth keeping, but never in place of their own script.
+  if (Object.keys(cur.params).length === 0 || (earlier && !earlier.generated)) return earlier
+  return { script: cur.script, params: { ...cur.params }, generated: true }
 }
 
 /** Loading a second template straight after the first must not drop the way back to unsaved work. */
