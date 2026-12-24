@@ -149,6 +149,19 @@ def test_the_books_balance(script):
     assert np.abs(result.weights).sum(axis=1).max() < 2.2
 
 
+@pytest.mark.parametrize("script", [s for s in SCRIPTS if "stop" not in s and "hold(" not in s])
+def test_quiet_days_worked_out_together_change_nothing(script):
+    bills = pd.Series(4.0, pd.bdate_range("2019-12-01", periods=700))
+    how = {"others": {"X": walk(DAYS, 4)}, "bills": bills}
+    for settings in (Settings(deposit=100), HARSH, replace(FREE, fill="same")):
+        fast = simulated(three(), script, settings, **how)
+        # A stop that is never reached makes the simulator look at every day.
+        slow = simulated(three(), script + "\ntake_profit(90)", settings, **how)
+        np.testing.assert_allclose(fast.equity, slow.equity, rtol=1e-10)
+        np.testing.assert_allclose(fast.weights, slow.weights, atol=1e-10)
+        assert fast.trades == slow.trades
+
+
 def test_long_only_never_borrows():
     for script in SCRIPTS:
         result = simulated(three(), script, Settings(), others={"X": walk(DAYS, 4)})

@@ -392,6 +392,7 @@ def simulate(
         program.stop_loss or program.trailing_stop or program.take_profit or program.max_hold
     )
     lag = 0 if settings.fill == "same" else 1
+    jumps = not stops  # stops look at every day
     bust = False
 
     def allocation(i: int) -> np.ndarray:
@@ -525,7 +526,38 @@ def simulate(
                 rank = -order_by[i][new] * state[new]  # argsort puts unknown values last
             state[new[np.argsort(rank, kind="stable")][max(spare, 0):]] = 0
 
-    for i in range(size):
+    # Days on which something happens whatever is held. Between them, and while no rule applies,
+    # the units stay as they are, so those days are worked out together.
+    events = resizes | (deposits > 0)
+    events[1:] |= (ended[1:] != ended[:-1]).any(axis=1)
+    cash_growth = np.cumsum(yields)
+
+    def coast(i: int) -> int:
+        """Fills in the quiet days after day `i` and returns the next one to look at."""
+        borrows = book.cash < -1e-9 * settings.capital  # less is rounding
+        if borrows or not np.isnan(pending).all() or (book.units < 0).any():
+            return i + 1
+        end = i + 1
+        while end < size:
+            ahead = slice(end, min(end + 64, size))
+            busy = events[ahead]
+            if target is None:
+                busy = busy | np.where(state == 0, wanted[ahead], left[ahead]).any(axis=1)
+            if busy.any():
+                end += int(np.argmax(busy))
+                break
+            end = ahead.stop
+        days = slice(i + 1, end)
+        if end > i + 1:
+            cash = book.cash * np.exp(cash_growth[days] - cash_growth[i])
+            held = prices[days] * book.units
+            equity[days] = cash + held.sum(axis=1)
+            weights[days] = held / equity[days][:, None]
+            book.cash = float(cash[-1])
+        return end
+
+    i = 0
+    while i < size:
         if i:
             # The proceeds of shorts are held as security: they neither earn nor fund anything.
             value = book.units * prices[i - 1]
@@ -564,7 +596,9 @@ def simulate(
             warnings.append(f"The account was wiped out on {index[i]:%Y-%m-%d}. The test stops there.")
             break
         weights[i] = book.units * prices[i] / equity[i]
-    book.mark_open(i if bust else size - 1, prices[i if bust else size - 1])
+        i = coast(i) if jumps else i + 1
+    final = i if bust else size - 1
+    book.mark_open(final, prices[final])
     return Simulation(index, equity, weights, traded, costs, book.trades, book.pnl, warnings, bust, deposits)
 
 
