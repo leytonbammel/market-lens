@@ -3,6 +3,7 @@ import { useChartTokens } from '../../hooks/useTheme.ts'
 import type { BacktestRunHistoryItem } from '../../store/useBacktestRunStore.ts'
 import { getSignedTone } from '../../utils/assetStats.ts'
 import { rebaseRunsToCommonDate } from '../../utils/backtest/compare.ts'
+import { mixRuns } from '../../utils/backtest/mix.ts'
 import {
   formatAssetCostsSummary,
   formatBacktestMoney,
@@ -11,6 +12,7 @@ import {
 } from '../../utils/backtest/results.ts'
 import Card from '../Card.tsx'
 import Plot from '../Plot.tsx'
+import RunMixPanel from './RunMixPanel.tsx'
 
 export interface BacktestCompareProps {
   history: readonly BacktestRunHistoryItem[]
@@ -69,9 +71,16 @@ export default function BacktestCompare({
 
   const rebased = useMemo(() => rebaseRunsToCommonDate(selectedRuns), [selectedRuns])
 
+  // Runs in different currencies cannot share one account.
+  const sameCurrency = new Set(selectedRuns.map((r) => r.baseCurrency)).size === 1
+  const mix = useMemo(
+    () => (sameCurrency ? mixRuns(selectedRuns) : null),
+    [selectedRuns, sameCurrency]
+  )
+
   const traces = useMemo(() => {
     const palette = tokens.series
-    return rebased.series.map((s, idx) => ({
+    const lines: Record<string, unknown>[] = rebased.series.map((s, idx) => ({
       type: 'scatter',
       mode: 'lines',
       name: s.name,
@@ -80,7 +89,19 @@ export default function BacktestCompare({
       line: { color: palette[idx % palette.length], width: 2 },
       hovertemplate: `%{x}<br>${s.name}: %{y:.1f}<extra></extra>`,
     }))
-  }, [rebased, tokens])
+    if (mix && mix.start === rebased.commonStart) {
+      lines.push({
+        type: 'scatter',
+        mode: 'lines',
+        name: mix.mix.name,
+        x: mix.dates,
+        y: mix.values,
+        line: { color: tokens.textMuted, width: 2, dash: 'dash' },
+        hovertemplate: `%{x}<br>${mix.mix.name}: %{y:.1f}<extra></extra>`,
+      })
+    }
+    return lines
+  }, [rebased, tokens, mix])
 
   const layout = useMemo(
     () => ({
@@ -423,6 +444,16 @@ export default function BacktestCompare({
                     </tbody>
                   </table>
                 </div>
+                {mix ? (
+                  <RunMixPanel mix={mix} />
+                ) : (
+                  <p className="bt-empty-note">
+                    A mix of these runs is not shown:{' '}
+                    {sameCurrency
+                      ? 'they share fewer than 60 days, or one of them lost everything.'
+                      : 'they use different base currencies.'}
+                  </p>
+                )}
               </div>
             ) : (
               <p className="bt-empty-note">Tick two or more runs above to overlay and compare them.</p>
