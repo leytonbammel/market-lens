@@ -36,12 +36,14 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
 - Script errors name the fix for common habits from other tools: `buy`, `open`, `&&`, `10%`, a bare
   ticker, capitals, `close.rolling(20)`, swapped arguments. A fixed `target()` above 5 (500%) is now
   an error, where it used to be scaled down silently.
+- Script to blocks: choosing Blocks on a script converts it when blocks can say exactly the same
+  (1,300 random strategies came back identical), else the page says why not. The user's script is kept
+  with the strategy, through edits, reloads and saving; share links and exported files leave it out.
+- "A few days or trades": the yearly return without the best or worst 5, 10 and 20 days, and the share
+  of the profit made by the best trades.
 
 ## In progress
-- Script to blocks. `POST /backtest/blocks` works (services/backtest_blocks.py); the page has no
-  button yet. The page must compile the blocks and compare `mark` before it uses them.
-- "A few lucky days?": `concentration` in the response has the yearly return without the best or worst
-  5, 10 and 20 days, and the profit of the best trades. The page does not show it yet.
+- Nothing. Take the next idea below.
 
 ## Ideas, by value
 - Open, high and low prices: intraday stops and fills at the open. Needs a database change.

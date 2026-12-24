@@ -12,6 +12,8 @@ import {
   sanitizeParams,
   type Strategy,
   type StrategyKind,
+  sanitizeKeptScript,
+  type KeptScript,
 } from './storage.ts'
 
 export const SAVED_STRATEGIES_STORAGE_KEY = 'marketlens-strategies-v1'
@@ -29,6 +31,8 @@ export interface SavedStrategy {
   settings: BacktestSettings
   benchmark: string | null
   savedAt: string
+  /** The user's own script from before it became blocks. Never exported. */
+  keptScript?: KeptScript
 }
 
 export interface SavedStrategyMutationResult {
@@ -105,6 +109,7 @@ export function sanitizeSavedStrategy(raw: unknown): SavedStrategy | null {
   const savedAt =
     typeof rec.savedAt === 'string' && rec.savedAt ? rec.savedAt : new Date(0).toISOString()
 
+  const kept = sanitizeKeptScript(rec.keptScript)
   return {
     id,
     name,
@@ -115,6 +120,7 @@ export function sanitizeSavedStrategy(raw: unknown): SavedStrategy | null {
     settings,
     benchmark,
     savedAt,
+    ...(kept ? { keptScript: kept } : {}),
   }
 }
 
@@ -165,6 +171,7 @@ export function toSavedStrategy(
   nowIso = new Date().toISOString(),
   idOverride?: string
 ): SavedStrategy {
+  const kept = sanitizeKeptScript(strategy.keptScript)
   return {
     id: idOverride ?? strategy.id,
     name: normalizeStrategyName(strategy.name) || 'Untitled strategy',
@@ -175,6 +182,7 @@ export function toSavedStrategy(
     settings: sanitizeBacktestSettings(settings),
     benchmark: sanitizeBenchmark(benchmark),
     savedAt: nowIso,
+    ...(kept ? { keptScript: kept } : {}),
   }
 }
 
@@ -191,6 +199,7 @@ export function savedStrategyToDraft(saved: SavedStrategy): {
       script: saved.script,
       blocks: saved.blocks ? (JSON.parse(JSON.stringify(saved.blocks)) as BlockStrategy) : null,
       params: { ...saved.params },
+      ...(saved.keptScript ? { keptScript: saved.keptScript } : {}),
     },
     settings: { ...saved.settings },
     benchmark: saved.benchmark,
@@ -332,7 +341,8 @@ export function exportStrategiesJson(strategies: readonly SavedStrategy[]): stri
       format: 'marketlens-strategies',
       version: 1,
       exportedAt: new Date().toISOString(),
-      strategies,
+      // These files are for sharing: leave out an earlier script that the page no longer shows.
+      strategies: strategies.map((strategy) => ({ ...strategy, keptScript: undefined })),
     },
     null,
     2

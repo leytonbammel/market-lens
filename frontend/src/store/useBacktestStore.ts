@@ -22,6 +22,7 @@ import {
   sanitizeBenchmark,
   type PersistedBacktestState,
   type Strategy,
+  type KeptScript,
 } from '../utils/backtest/storage.ts'
 import {
   getDefaultTemplate,
@@ -90,6 +91,15 @@ export interface ConvertedFrom {
 function sameParams(a: Record<string, number>, b: Record<string, number>): boolean {
   const ak = Object.keys(a)
   return ak.length === Object.keys(b).length && ak.every((k) => k in b && Object.is(a[k], b[k]))
+}
+
+/** The script to offer back once blocks take over. A script that the blocks themselves wrote is not
+ * worth keeping, and must not push out the one the user wrote. */
+function scriptToKeep(cur: Strategy, detached: BlockStrategy | null): KeptScript | null {
+  const earlier = cur.keptScript ?? null
+  if (cur.kind !== 'script') return earlier
+  if (earlier && detached && cur.script === compileBlocks(detached)) return earlier
+  return { script: cur.script, params: { ...cur.params } }
 }
 
 export interface BacktestState {
@@ -388,10 +398,7 @@ export const useBacktestStore = create<BacktestState>()(
               blocks: restored,
               script: compileBlocks(restored),
               params: {},
-              keptScript:
-                cur.kind === 'script'
-                  ? { script: cur.script, params: { ...cur.params } }
-                  : (cur.keptScript ?? null),
+              keptScript: scriptToKeep(cur, state.detachedBlocksUndo),
             },
             lastSliderEdit: null,
           }
@@ -412,10 +419,7 @@ export const useBacktestStore = create<BacktestState>()(
               blocks: nextBlocks,
               script: compileBlocks(nextBlocks),
               params: {},
-              keptScript:
-                cur.kind === 'script'
-                  ? { script: cur.script, params: { ...cur.params } }
-                  : (cur.keptScript ?? null),
+              keptScript: scriptToKeep(cur, state.detachedBlocksUndo),
             },
             lastSliderEdit: null,
           }

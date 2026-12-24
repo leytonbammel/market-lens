@@ -70,4 +70,27 @@ describe('the kept script', () => {
     store.getState().restoreSavedScript()
     expect(store.getState().strategy).toMatchObject({ kind: 'script', script: SCRIPT, params: { Days: 7 } })
   })
+
+  it('is not pushed out by the script the blocks wrote', async () => {
+    const { store } = await converted()
+    store.getState().convertBlocksToScript()
+    store.getState().restoreBlocksFromUndo()
+    expect(store.getState().strategy.keptScript).toEqual({ script: SCRIPT, params: { Days: 7 } })
+  })
+
+  it('is saved with the strategy and opened again, but not exported', async () => {
+    const { store } = await converted()
+    const saved = await import('../src/utils/backtest/savedStrategies.ts')
+    const { strategy, settings, benchmark } = store.getState()
+    const entry = saved.toSavedStrategy(strategy, settings, benchmark)
+    const read = saved.parseSavedStrategies(
+      JSON.stringify({ format: 'marketlens-strategies', version: 1, strategies: [entry] })
+    )
+    const again = read[0] ?? saved.sanitizeSavedStrategy(JSON.parse(JSON.stringify(entry)))
+    const draft = saved.savedStrategyToDraft(again!)
+    store.getState().loadDraft(draft.strategy, draft.settings, draft.benchmark)
+    store.getState().restoreSavedScript()
+    expect(store.getState().strategy).toMatchObject({ script: SCRIPT, params: { Days: 7 } })
+    expect(saved.exportStrategiesJson([entry])).not.toContain('# mine')
+  })
 })
