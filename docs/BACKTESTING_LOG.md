@@ -40,6 +40,8 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
 ## In progress
 - Script to blocks. `POST /backtest/blocks` works (services/backtest_blocks.py); the page has no
   button yet. The page must compile the blocks and compare `mark` before it uses them.
+- "A few lucky days?": `concentration` in the response has the yearly return without the best or worst
+  5, 10 and 20 days, and the profit of the best trades. The page does not show it yet.
 
 ## Ideas, by value
 - Open, high and low prices: intraday stops and fills at the open. Needs a database change.

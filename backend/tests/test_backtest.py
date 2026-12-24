@@ -273,6 +273,30 @@ def test_numbers_that_are_not_finite_are_refused(body):
     assert "finite" in json.dumps(answer.json()) or "less than" in json.dumps(answer.json())
 
 
+def test_how_much_came_from_a_few_days_and_trades():
+    days = pd.bdate_range("2010-01-01", periods=900)
+    line, hold = walk(days, 5), walk(days, 6)
+    trades = [{"pnl": p} for p in [100.0, 50, 25, 10, 5, *[-4.0] * 20]]
+    out = backtest_insight.concentration(line, hold, trades)
+    years = (days[-1] - days[0]).days / 365.25
+    for name, values in (("strategy", line), ("hold", hold)):
+        change = values.pct_change()
+        for row in out["days"]:
+            best = change.drop(change.nlargest(row["count"]).index)
+            worst = change.drop(change.nsmallest(row["count"]).index)
+            for key, kept in (("without_best", best), ("without_worst", worst)):
+                assert row[key][name] == pytest.approx((1 + kept).prod() ** (1 / years) - 1, abs=2e-6)
+    assert [row["count"] for row in out["days"]] == [0, 5, 10, 20]
+    assert out["trades"] == {
+        "count": 25, "profit": 110,
+        "best": [{"count": 1, "profit": 100}, {"count": 3, "profit": 175}, {"count": 5, "profit": 190}],
+    }
+    assert backtest_insight.concentration(line, hold, trades[:19])["trades"] is None
+    assert backtest_insight.concentration(line[:400], hold[:400], trades) is None
+    line.iloc[-1] = 0
+    assert backtest_insight.concentration(line, hold, trades) is None
+
+
 def test_results_by_market_condition():
     days = pd.bdate_range("2010-01-01", periods=2000)
     hold, line = walk(days, 5), walk(days, 6)

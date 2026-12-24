@@ -14,6 +14,10 @@ YEAR = pd.DateOffset(years=1)
 TREND_DAYS = 200
 CALM_DAYS = 21
 MIN_CONDITION_DAYS = 60
+MIN_CONCENTRATION_DAYS = 500  # with fewer, 20 days are too large a part of the test
+FEW_DAYS = (5, 10, 20)
+FEW_TRADES = (1, 3, 5)
+MIN_TRADES = 20
 
 
 def falls(hold: pd.Series, line: pd.Series) -> list[dict[str, Any]]:
@@ -114,6 +118,41 @@ def conditions(line: pd.Series, hold: pd.Series) -> list[dict[str, Any]] | None:
             }
         )
     return result if any(r["strategy"] is not None for r in result) else None
+
+
+def concentration(
+    line: pd.Series, hold: pd.Series, trades: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """How much of the result came from a few days and a few trades.
+
+    `days`: yearly returns as if the best, or the worst, days had not moved. Each line leaves out
+    its own days. `trades`: the profit of all trades, open ones too, and of the best few.
+    """
+    if (line <= 0).any() or (hold <= 0).any() or len(line) <= MIN_CONCENTRATION_DAYS:
+        return None
+    years = (line.index[-1] - line.index[0]).days / 365.25
+    moves = [np.sort(np.diff(np.log(s.to_numpy()))) for s in (line, hold)]
+
+    def yearly(change: np.ndarray, best: int = 0, worst: int = 0) -> float | None:
+        return stats._num(np.expm1(change[worst : len(change) - best].sum() / years), 6)
+
+    names = ("strategy", "hold")
+    rows = [
+        {
+            "count": count,
+            "without_best": {name: yearly(m, best=count) for name, m in zip(names, moves)},
+            "without_worst": {name: yearly(m, worst=count) for name, m in zip(names, moves)},
+        }
+        for count in (0, *FEW_DAYS)
+    ]
+    profits = sorted((t["pnl"] for t in trades), reverse=True)
+    few = None
+    if len(profits) >= MIN_TRADES:
+        few = {
+            "count": len(profits), "profit": stats._num(sum(profits), 2),
+            "best": [{"count": n, "profit": stats._num(sum(profits[:n]), 2)} for n in FEW_TRADES],
+        }
+    return {"days": rows, "trades": few}
 
 
 def timing(

@@ -5,7 +5,8 @@ Decisions were delegated to the agent on 2026-12-23. Progress and ideas: `BACKTE
 ## Shape
 One engine, one language. A strategy is a **script** plus **settings**. Blocks are a form that
 writes a script (`frontend/src/utils/backtest/blocks.ts`), so both give the same result. A script
-that was edited by hand is not turned back into blocks.
+becomes blocks again only where blocks can say exactly the same (`services/backtest_blocks.py`): both
+are reduced to one normal form, and the page compares the marks of the two before it uses the blocks.
 
 - `services/backtest_lang.py`: the language. Parses with `ast`, walks a whitelist of nodes and
   never calls `eval`, `exec` or `compile` to bytecode. No attributes, subscripts of data, imports,
