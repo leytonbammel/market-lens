@@ -259,6 +259,7 @@ export const useBacktestStore = create<BacktestState>()(
           },
           settings: sanitizeBacktestSettings(settings),
           benchmark: sanitizeBenchmark(benchmark),
+          blockHistory: { ...state.blockHistory, [strategy.id]: { past: [], future: [] } },
           detachedBlocksUndo: null,
           blockParamBaseline: strategy.blocks ? extractBlockParamValues(strategy.blocks) : {},
           lastSliderEdit: null,
@@ -278,6 +279,7 @@ export const useBacktestStore = create<BacktestState>()(
             },
             settings: { ...prev.settings },
             benchmark: prev.benchmark,
+            blockHistory: { ...state.blockHistory, [prev.strategy.id]: { past: [], future: [] } },
             detachedBlocksUndo: null,
             blockParamBaseline: prev.strategy.blocks
               ? extractBlockParamValues(prev.strategy.blocks)
@@ -660,6 +662,7 @@ export const useBacktestStore = create<BacktestState>()(
                   }
                 : stillUndoable(state.replacedDraftUndo, undoLabel ?? `Loaded template "${template.name}"`),
             dirty: false,
+            blockHistory: { ...state.blockHistory, [template.id]: { past: [], future: [] } },
             detachedBlocksUndo: null,
             blockParamBaseline: blocks ? extractBlockParamValues(blocks) : {},
             lastSliderEdit: null,

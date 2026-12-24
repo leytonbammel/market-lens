@@ -391,7 +391,11 @@ export default function PortfolioView({
     if (canUseAnswerWeights && data) {
       return weightsToPercentages(selectedTickers, data.weights)
     }
-    return weightsToPercentages(selectedTickers, committedWeights)
+    // As on the page, assets the portfolio cannot hold get nothing
+    return weightsToPercentages(
+      selectedTickers,
+      committedWeights.map((weight, i) => (excludedMap.has(selectedTickers[i]) ? 0 : weight))
+    )
   }, [
     hasAnyInvalidDraft,
     data,
@@ -399,6 +403,7 @@ export default function PortfolioView({
     hasUncommittedInput,
     selectedTickers,
     committedWeights,
+    excludedMap,
   ])
 
   const backtestDisabledReason = hasAnyInvalidDraft
@@ -411,9 +416,9 @@ export default function PortfolioView({
     if (backtestDisabledReason || !backtestPercentages) return
     const nextStrategy = buildPortfolioWeightStrategy(backtestPercentages)
     const { settings, benchmark: btBenchmark, loadDraft } = useBacktestStore.getState()
-    loadDraft(nextStrategy, settings, btBenchmark, PORTFOLIO_WEIGHTS_UNDO_LABEL, {
-      markDirty: true,
-    })
+    // Not marked as unsaved, like a template: the weights are still here, and a second click must not
+    // push the user's own unsaved work out of the undo.
+    loadDraft(nextStrategy, settings, btBenchmark, PORTFOLIO_WEIGHTS_UNDO_LABEL)
     setActiveView('backtest')
   }
 

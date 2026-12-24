@@ -147,6 +147,23 @@ describe('the kept script', () => {
     expect(store.getState().dirty).toBe(true)
   })
 
+  it('survives two handoffs from Portfolio, and block undo stays within the last one', async () => {
+    const { store } = await loadStore(null)
+    const { buildPortfolioWeightStrategy } = await import('../src/utils/backtest/portfolioWeights.ts')
+    store.getState().setScript(SCRIPT)
+    const hand = (a: number) => {
+      const { settings, benchmark, loadDraft } = store.getState()
+      loadDraft(buildPortfolioWeightStrategy({ A: a, B: 100 - a }), settings, benchmark, 'Loaded weights')
+    }
+    hand(70)
+    hand(60)
+    expect(store.getState().replacedDraftUndo?.strategy.script).toBe(SCRIPT)
+    store.getState().setBlocks({ ...store.getState().strategy.blocks!, rebalance: 'weekly' })
+    hand(50)
+    store.getState().undoBlocks()
+    expect(store.getState().strategy.blocks?.mix.weights).toEqual({ A: 50, B: 50 })
+  })
+
   it('keeps a generated script whose parameters the user tuned, unless there is one of their own', async () => {
     const { store } = await loadStore(null)
     store.getState().setBlocks(createDefaultBlockStrategy())

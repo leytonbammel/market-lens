@@ -506,7 +506,7 @@ const ScriptCodeEditor = forwardRef<ScriptCodeEditorHandle, ScriptCodeEditorProp
     const handleSelect = (event: React.SyntheticEvent<HTMLTextAreaElement>) => {
       const pos = event.currentTarget.selectionStart ?? 0
       setCaret(pos)
-      if (assist.open && pos !== assist.caret) {
+      if (assist.open && (pos !== assist.caret || event.currentTarget.selectionEnd !== pos)) {
         closeAssist()
       }
     }
