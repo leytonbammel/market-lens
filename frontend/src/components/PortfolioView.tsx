@@ -650,22 +650,31 @@ export default function PortfolioView({
             emptyMessage="Add assets above to configure portfolio weights."
           >
             <div className="weight-presets" role="group" aria-label="Weight presets">
-              <button type="button" className="btn btn-sm" onClick={handleEqualWeight}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-pressed={!activePreset && Object.keys(portfolioWeights).length === 0}
+                onClick={handleEqualWeight}
+              >
                 Equal weight
               </button>
-              {WEIGHT_PRESETS.map(({ method, label, hint }) => (
-                <button
-                  key={method}
-                  type="button"
-                  className={activePreset?.method === method ? 'btn btn-sm btn-active' : 'btn btn-sm'}
-                  title={isAnyLoading ? 'Available once all price history has loaded' : hint}
-                  disabled={isAnyLoading || presetLoading !== null}
-                  aria-busy={presetLoading === method || undefined}
-                  onClick={() => void handlePreset(method)}
-                >
-                  {presetLoading === method ? 'Calculating…' : label}
-                </button>
-              ))}
+              {WEIGHT_PRESETS.map(({ method, label, hint }) => {
+                const isActive = activePreset?.method === method
+                return (
+                  <button
+                    key={method}
+                    type="button"
+                    className={isActive ? 'btn btn-sm btn-active' : 'btn btn-sm'}
+                    aria-pressed={isActive}
+                    title={isAnyLoading ? 'Available once all price history has loaded' : hint}
+                    disabled={isAnyLoading || presetLoading !== null}
+                    aria-busy={presetLoading === method || undefined}
+                    onClick={() => void handlePreset(method)}
+                  >
+                    {presetLoading === method ? 'Calculating…' : label}
+                  </button>
+                )
+              })}
             </div>
 
             {presetProblem && (
@@ -788,15 +797,12 @@ export default function PortfolioView({
             </div>
 
             <p className="descriptive-note">
-              Historical calculation, not investment advice.
+              Inverse volatility and Minimum variance (long-only) are in-sample: they are fitted to
+              the past returns of the selected range, so results over that same range look better
+              than anyone could have achieved. Historical calculation, not investment advice.
             </p>
 
             <MethodDisclosure>
-              <p>
-                Inverse volatility and Minimum variance (long-only) are in-sample: they are fitted
-                to the past returns of the selected range, so results over that same range look
-                better than anyone could have achieved.
-              </p>
               <p>
                 Zero-weight assets do not shorten the common history. Weights persist locally and
                 sync to the URL (<span className="mono">w_p=</span>).
@@ -1073,7 +1079,8 @@ export default function PortfolioView({
                 />
 
                 <p className="descriptive-note">
-                  Analytical summary only, not investment advice.
+                  Before trading costs, financing, or cash. Analytical summary only, not investment
+                  advice.
                   {presetSampleStatus ? getPresetSampleFootnote(presetSampleStatus) : ''}
                   {hasComparison && comparison
                     ? chartMode === 'drawdown'
@@ -1084,8 +1091,8 @@ export default function PortfolioView({
 
                 <MethodDisclosure>
                   <p>
-                    {periodLabels.adverb} rebalanced historical simulation on common dates, before
-                    trading costs, financing, or cash; Sharpe uses rf = 0.
+                    {periodLabels.adverb} rebalanced historical simulation on common dates; Sharpe
+                    uses rf = 0.
                   </p>
                 </MethodDisclosure>
               </>

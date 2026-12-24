@@ -34,3 +34,23 @@ export function getOverviewSections(): SectionLink[] {
     { id: 'overview-performance', label: 'Performance' },
   ]
 }
+
+export interface SectionClickEventLike {
+  button: number
+  ctrlKey: boolean
+  metaKey: boolean
+  shiftKey: boolean
+  altKey: boolean
+  defaultPrevented: boolean
+}
+
+export function shouldHandleSectionJump(event: SectionClickEventLike): boolean {
+  if (event.defaultPrevented) return false
+  if (event.button !== 0) return false
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return false
+  return true
+}
+
+export function getSectionScrollBehavior(prefersReducedMotion: boolean): ScrollBehavior {
+  return prefersReducedMotion ? 'auto' : 'smooth'
+}

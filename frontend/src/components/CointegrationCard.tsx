@@ -209,12 +209,12 @@ export default function CointegrationCard() {
                 revision={`spread-${focusPair?.a ?? ''}-${focusPair?.b ?? ''}-${data.spread.dates.length}`}
               />
               <p className="descriptive-note">
-                Historical statistical measure only, not a trading signal.
+                In-sample residual; historical statistical measure only, not a trading signal.
               </p>
               <MethodDisclosure>
                 <p>
-                  In-sample standardized residual from OLS fit on log prices (raw levels for rate
-                  series): y<sub>A</sub> − (intercept + hedge × y<sub>B</sub>).
+                  Standardized residual from OLS fit on log prices (raw levels for rate series):
+                  y<sub>A</sub> − (intercept + hedge × y<sub>B</sub>).
                 </p>
               </MethodDisclosure>
             </div>

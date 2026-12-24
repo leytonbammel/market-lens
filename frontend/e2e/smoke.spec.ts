@@ -664,18 +664,61 @@ test.describe('MarketLens smoke suite', () => {
     const weightsCard = page.locator('#portfolio-weights')
     const disclosure = weightsCard.locator('details.method-disclosure')
     await expect(disclosure).not.toHaveAttribute('open', '')
-    await expect(weightsCard.getByText('Historical calculation, not investment advice.')).toBeVisible()
+    await expect(
+      weightsCard.getByText(/Inverse volatility and Minimum variance \(long-only\) are in-sample/)
+    ).toBeVisible()
+    await expect(page.getByText(/Before trading costs, financing, or cash\./)).toBeVisible()
     await disclosure.locator('summary').click()
     await expect(disclosure).toHaveAttribute('open', '')
     await expect(disclosure).toContainText('Zero-weight assets do not shorten the common history.')
 
-    // Applying a preset adds the Holdout link and renders Holdout check card below weights
-    await page.getByRole('button', { name: 'Minimum variance' }).click()
+    // Section jump moves focus to the target card
+    await nav.getByRole('link', { name: 'Risk' }).click()
+    await expect(page.locator('#portfolio-risk')).toBeFocused()
+
+    // Applying a preset sets aria-pressed, adds the Holdout link, and renders Holdout check card
+    const minVarBtn = page.getByRole('button', { name: 'Minimum variance' })
+    await minVarBtn.click()
+    await expect(minVarBtn).toHaveAttribute('aria-pressed', 'true')
     await expect(nav.getByRole('link', { name: 'Holdout' })).toBeVisible()
     await expect(page.locator('#portfolio-holdout')).toBeVisible()
 
-    // More menu popover stays inside the 390px viewport
+    // Scanner and Cointegration caveats stay visible outside disclosures
+    await page.getByRole('tab', { name: /Scanner/i }).click()
+    await expect(
+      page.getByText(/1-obs leads can reflect differing market close times/)
+    ).toBeVisible()
+    await page.getByRole('tab', { name: /Pair/i }).click()
+    await page.getByRole('button', { name: /Inspect/i }).click()
+    await expect(page.getByText(/In-sample residual; historical statistical measure/)).toBeVisible()
+
+    // At 390px, header collapses date/window controls behind a keyboard-accessible Range toggle
     await page.setViewportSize({ width: 390, height: 844 })
+    const headerBox = await page.locator('.app-header').boundingBox()
+    expect(headerBox).not.toBeNull()
+    expect(headerBox!.height).toBeLessThanOrEqual(160)
+
+    const rangeToggle = page.locator('.header-range-toggle')
+    await expect(rangeToggle).toBeVisible()
+    await expect(rangeToggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(rangeToggle).toContainText('2Y · 90d')
+    await expect(page.getByRole('button', { name: '1Y', exact: true })).toBeHidden()
+
+    await rangeToggle.focus()
+    await page.keyboard.press('Enter')
+    await expect(rangeToggle).toHaveAttribute('aria-expanded', 'true')
+    const oneYearBtn = page.getByRole('button', { name: '1Y', exact: true })
+    await expect(oneYearBtn).toBeVisible()
+    await oneYearBtn.click()
+    await expect(rangeToggle).toContainText('1Y · 90d')
+
+    await oneYearBtn.focus()
+    await page.keyboard.press('Escape')
+    await expect(rangeToggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(rangeToggle).toBeFocused()
+    await expect(oneYearBtn).toBeHidden()
+
+    // More menu popover stays inside the 390px viewport
     await page.getByRole('button', { name: 'More actions' }).click()
     const popover = page.locator('.more-menu-popover')
     await expect(popover).toBeVisible()

@@ -11,6 +11,7 @@
   --chart-axis: #474747;
   --border: #2e2e2e;
   --accent: #338ced;
+  --accent-text: #338ced;
   --accent-contrast: #ffffff;
 
   --series-1: #338ced;
@@ -44,6 +45,7 @@
   --chart-axis: #c2c2c2;
   --border: #e2e2e2;
   --accent: #257de0;
+  --accent-text: #1662bd;
   --accent-contrast: #ffffff;
 
   --series-1: #257de0;
@@ -199,6 +201,14 @@ button {
   min-width: 0;
 }
 
+.header-range-panel {
+  display: contents;
+}
+
+.header-range-toggle {
+  display: none;
+}
+
 .header-actions {
   display: flex;
   align-items: center;
@@ -281,7 +291,7 @@ button {
 
 .btn-active {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .btn:hover:not(:disabled) {
@@ -643,7 +653,7 @@ button {
   border-radius: 4px;
   border: 1px solid var(--border);
   background-color: var(--bg-raised);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: var(--text-xs);
   font-weight: 600;
   line-height: 1.35;
@@ -796,7 +806,7 @@ button {
 .chip-retry {
   background: none;
   border: none;
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 11px;
   font-weight: 600;
   padding: 0 2px;
@@ -929,7 +939,7 @@ button {
 
 .view-tab.is-active .view-tab-kbd {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .view-tab-pair {
@@ -1215,7 +1225,7 @@ button {
 
 .section-nav-link:hover {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
   background-color: var(--bg-surface);
 }
 
@@ -1699,7 +1709,7 @@ button {
 }
 
 .ccf-summary-label--sig {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
 }
 
@@ -1877,7 +1887,7 @@ button.insight-tile:hover {
 }
 
 .insight-value--accent {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .insight-label {
@@ -2145,7 +2155,7 @@ button.insight-tile:hover {
 
 .scanner-row:hover .scanner-pair-btn,
 .scanner-row.is-selected .scanner-pair-btn {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .scanner-arrow {
@@ -2427,7 +2437,7 @@ dialog.command-palette {
 
 .palette-badge--accent {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .palette-footer {
@@ -2697,7 +2707,7 @@ dialog.command-palette {
     margin-left: 0;
   }
 
-  .header-controls > .control-group {
+  .header-controls .control-group {
     order: 4;
     gap: 6px;
     flex-wrap: nowrap;
@@ -2807,14 +2817,44 @@ dialog.command-palette {
   }
 
   .header-controls {
-    gap: 6px;
+    display: contents;
+  }
+
+  .header-row .brand {
+    order: 1;
+  }
+
+  .header-row .search-box {
+    order: 2;
+    flex: 1 1 100%;
+    max-width: none;
   }
 
   .header-actions {
+    order: 3;
     position: relative;
     width: 100%;
     margin-left: 0;
-    gap: var(--space-2);
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .header-range-toggle {
+    display: inline-flex;
+  }
+
+  .header-range-panel {
+    order: 4;
+    display: none;
+    width: 100%;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+  }
+
+  .header-range-panel.is-open {
+    display: flex;
   }
 
   .header-actions .menu-wrap {
@@ -2827,11 +2867,6 @@ dialog.command-palette {
     right: auto;
     top: calc(100% + 4px);
     width: min(340px, 100%);
-  }
-
-  .search-box {
-    flex: 1 1 100%;
-    max-width: none;
   }
 
   .search-input {
@@ -3176,7 +3211,7 @@ dialog.import-dialog {
   padding: 0;
   background: none;
   border: none;
-  color: var(--accent);
+  color: var(--accent-text);
   font: inherit;
   text-decoration: underline;
   cursor: pointer;

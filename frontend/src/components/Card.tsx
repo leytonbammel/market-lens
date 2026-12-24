@@ -40,7 +40,12 @@ export default function Card({
   const loadingMessage = isAwaiting ? 'Fetching price history…' : requestedMessage
 
   return (
-    <section id={id} className={className ? `card ${className}` : 'card'} aria-label={title}>
+    <section
+      id={id}
+      tabIndex={id ? -1 : undefined}
+      className={className ? `card ${className}` : 'card'}
+      aria-label={title}
+    >
       <header className="card-header">
         <div className="card-heading">
           <h2 className="card-title">{title}</h2>

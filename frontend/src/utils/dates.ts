@@ -118,3 +118,12 @@ export function inferPresetFromRange(
   }
   return 'custom'
 }
+
+export function formatRangeToggleLabel(
+  preset: DatePresetMode,
+  range: DateRange,
+  windowDays: number
+): string {
+  const span = preset === 'custom' ? `${range.start}–${range.end}` : preset
+  return `${span} · ${windowDays}d`
+}

@@ -3,6 +3,8 @@ import {
   getOverviewSections,
   getPairSections,
   getPortfolioSections,
+  getSectionScrollBehavior,
+  shouldHandleSectionJump,
 } from '../src/utils/sections.ts'
 
 describe('section navigation builders', () => {
@@ -42,5 +44,30 @@ describe('section navigation builders', () => {
       { id: 'overview-insights', label: 'Insights' },
       { id: 'overview-performance', label: 'Performance' },
     ])
+  })
+})
+
+describe('section jump interaction helpers', () => {
+  it('only intercepts unmodified primary-button clicks', () => {
+    const plain = {
+      button: 0,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      defaultPrevented: false,
+    }
+    expect(shouldHandleSectionJump(plain)).toBe(true)
+    expect(shouldHandleSectionJump({ ...plain, ctrlKey: true })).toBe(false)
+    expect(shouldHandleSectionJump({ ...plain, metaKey: true })).toBe(false)
+    expect(shouldHandleSectionJump({ ...plain, shiftKey: true })).toBe(false)
+    expect(shouldHandleSectionJump({ ...plain, altKey: true })).toBe(false)
+    expect(shouldHandleSectionJump({ ...plain, button: 1 })).toBe(false)
+    expect(shouldHandleSectionJump({ ...plain, defaultPrevented: true })).toBe(false)
+  })
+
+  it('disables smooth scrolling when prefers-reduced-motion is set', () => {
+    expect(getSectionScrollBehavior(true)).toBe('auto')
+    expect(getSectionScrollBehavior(false)).toBe('smooth')
   })
 })

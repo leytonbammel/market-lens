@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import AssetSearch from '../components/AssetSearch.tsx'
 import AssetStatsTable from '../components/AssetStatsTable.tsx'
 import Card from '../components/Card.tsx'
@@ -31,6 +31,7 @@ import { useMissingNames } from '../hooks/useMissingNames.ts'
 import { useResolvedTheme } from '../hooks/useTheme.ts'
 import { useUrlSync } from '../hooks/useUrlSync.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
+import { formatRangeToggleLabel } from '../utils/dates.ts'
 import { getPortfolioBenchmarkToLoad } from '../utils/portfolio.ts'
 import { getOverviewSections, getPairSections } from '../utils/sections.ts'
 import { matchGlobalShortcut } from '../utils/shortcuts.ts'
@@ -44,6 +45,8 @@ export default function Dashboard() {
   const setFocusPair = useMarketStore((s) => s.setFocusPair)
   const swapFocusPair = useMarketStore((s) => s.swapFocusPair)
   const dateRange = useResolvedDateRange()
+  const datePreset = useMarketStore((s) => s.datePreset)
+  const windowDays = useMarketStore((s) => s.window)
   const heatmapRegime = useMarketStore((s) => s.heatmapRegime)
   const stressBenchmark = useMarketStore((s) => s.stressBenchmark)
   const portfolioBenchmark = useMarketStore((s) => s.portfolioBenchmark)
@@ -69,8 +72,12 @@ export default function Dashboard() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
+  const [mobileRangeOpen, setMobileRangeOpen] = useState(false)
+  const rangeToggleRef = useRef<HTMLButtonElement>(null)
+  const rangePanelId = useId()
   const openImport = useCallback(() => setImportOpen(true), [])
   const closeImport = useCallback(() => setImportOpen(false), [])
+  const rangeSummary = formatRangeToggleLabel(datePreset, dateRange, windowDays)
 
   // After a selection-triggered view switch (e.g. clicking a heatmap cell, insight tile,
   // or scanner row), the originating control unmounts and focus drops to document.body.
@@ -359,11 +366,36 @@ export default function Dashboard() {
 
           <div className="header-controls">
             <AssetSearch inputRef={searchInputRef} />
-            <DateRangePicker />
-            <WindowSelector />
+            <div
+              id={rangePanelId}
+              className={mobileRangeOpen ? 'header-range-panel is-open' : 'header-range-panel'}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && mobileRangeOpen) {
+                  e.preventDefault()
+                  setMobileRangeOpen(false)
+                  rangeToggleRef.current?.focus()
+                }
+              }}
+            >
+              <DateRangePicker />
+              <WindowSelector />
+            </div>
           </div>
 
           <div className="header-actions">
+            <button
+              ref={rangeToggleRef}
+              type="button"
+              className={mobileRangeOpen ? 'btn btn-active header-range-toggle' : 'btn header-range-toggle'}
+              aria-expanded={mobileRangeOpen}
+              aria-controls={rangePanelId}
+              aria-label={`Range and window controls (${rangeSummary})`}
+              onClick={() => setMobileRangeOpen((prev) => !prev)}
+            >
+              <span>Range:</span>
+              <span className="mono">{rangeSummary}</span>
+              <span aria-hidden="true">{mobileRangeOpen ? '▴' : '▾'}</span>
+            </button>
             <PresetsMenu />
             <HeaderMoreMenu
               resolvedTheme={resolvedTheme}

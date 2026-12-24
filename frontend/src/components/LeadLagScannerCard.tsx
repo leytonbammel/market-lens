@@ -214,14 +214,12 @@ export default function LeadLagScannerCard() {
       ) : null}
 
       <p className="table-footnote">
-        Historical, not predictive. Click any row to inspect the pair.
+        Historical, not predictive. 1-obs leads can reflect differing market close times rather
+        than a genuine lead. Click any row to inspect the pair.
       </p>
 
       <MethodDisclosure>
-        <p>
-          Lags count common observations (months when either series is monthly); 1-obs leads can
-          reflect differing market close times rather than a genuine lead.
-        </p>
+        <p>Lags count common observations (months when either series is monthly).</p>
       </MethodDisclosure>
     </Card>
   )

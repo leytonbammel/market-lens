@@ -1,5 +1,9 @@
 import React from 'react'
-import type { SectionLink } from '../utils/sections.ts'
+import {
+  getSectionScrollBehavior,
+  shouldHandleSectionJump,
+  type SectionLink,
+} from '../utils/sections.ts'
 
 export interface SectionNavProps {
   sections: ReadonlyArray<SectionLink>
@@ -15,10 +19,22 @@ export default function SectionNav({
   if (sections.length === 0) return null
 
   const handleJump = (event: React.MouseEvent<HTMLAnchorElement>, id: string) => {
+    if (!shouldHandleSectionJump(event)) return
     const target = document.getElementById(id)
     if (!target) return
     event.preventDefault()
-    target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    target.scrollIntoView({
+      behavior: getSectionScrollBehavior(prefersReducedMotion),
+      block: 'start',
+    })
+    if (!target.hasAttribute('tabindex')) {
+      target.setAttribute('tabindex', '-1')
+    }
+    target.focus({ preventScroll: true })
   }
 
   return (

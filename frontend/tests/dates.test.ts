@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  formatRangeToggleLabel,
   inferPresetFromRange,
   isCommitableDateRange,
   isValidIsoDate,
@@ -70,5 +71,14 @@ describe('dates utilities', () => {
     expect(inferPresetFromRange('2024-12-23', '2026-12-23', '2026-12-23')).toBe('2Y')
     expect(inferPresetFromRange('2024-01-01', '2025-12-31', '2026-12-23')).toBe('custom')
     expect(inferPresetFromRange('2025-10-01', '2026-12-23', '2026-12-23')).toBe('custom')
+  })
+
+  it('formats compact range toggle labels for presets and custom spans', () => {
+    expect(
+      formatRangeToggleLabel('2Y', { start: '2024-12-23', end: '2026-12-23' }, 90)
+    ).toBe('2Y · 90d')
+    expect(
+      formatRangeToggleLabel('custom', { start: '2024-01-15', end: '2025-06-30' }, 180)
+    ).toBe('2024-01-15–2025-06-30 · 180d')
   })
 })
