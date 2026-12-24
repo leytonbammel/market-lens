@@ -2,8 +2,8 @@
 
 ## Status
 Branch `improvements` (local, never pushed, not merged). Tasks 1-27 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23: 569 backend tests, 220 frontend tests, 23 Playwright E2E tests, build; ingest lock takeover, search and printed report also checked on the live stack.
-Production stack last checked at `e732d93`; upgrade from `main` at `c1af9ad` (both predate later waves).
+Verified 2026-12-23 at 83198ac: 569 backend tests, 220 frontend tests, 23 Playwright E2E tests, build, production stack.
+Upgrade from `main` last checked at `1e01459` (before FRED search and ingest locks).
 
 - [x] Task 1 statistics
 - [x] Task 2 ingestion/backend
@@ -53,6 +53,8 @@ Judgment calls (cost if wrong):
 - The preset holdout is one 70/30 split plus up to five walk-forward tests (either mix can still win by chance).
 
 ## Open items
+- Printed report: the Calendar Returns heading can land on the page before its table (`styles.css`, `#portfolio-calendar.card`).
+- FRED title matches rank below market results in search (position 8 for "unemployment rate").
 - Scanner returns the top 25 rows (`significant_total` counts all).
 - A FRED series whose metadata request keeps failing gets no `fetch_log` row: each load fetches it again, and the daily refresh skips it until it has been classified.
 - Search waits for FRED as well as Yahoo: a broad word can take up to 8 s the first time.
