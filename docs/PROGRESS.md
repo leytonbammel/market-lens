@@ -2,7 +2,7 @@
 
 ## Status
 Branch `improvements` (local, never pushed, not merged). Tasks 1-27 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23: 550 backend tests, 217 frontend tests, 22 Playwright E2E tests, build.
+Verified 2026-12-23: 569 backend tests, 220 frontend tests, 23 Playwright E2E tests, build; ingest lock takeover, search and printed report also checked on the live stack.
 Production stack last checked at `e732d93`; upgrade from `main` at `c1af9ad` (both predate later waves).
 
 - [x] Task 1 statistics
@@ -64,6 +64,8 @@ Judgment calls (cost if wrong):
 - `/correlations/leadlag` is the slowest endpoint (about 1.1 s for 25 assets over 5Y when not cached), mostly in the per-lag correlations.
 - 25 new assets load in about 5 s into an empty database. Databases created before Task 18 get one-year chunks for new dates at startup, but keep the weekly `price_data` chunks they already have, so writes to those dates stay slower.
 - Only loads of the same ticker and the same range share a job; overlapping ranges, and the daily refresh, do not.
+- Printed cards never split, so a page can end in white space, and the Calendar Returns heading can print on the page before its table.
+- Print, like the browser's own Ctrl+P, is laid out for the Portfolio view only.
 - Walk-forward tests share one history and overlap in what they fit to, so they are not independent.
 - Preset messages (what the weights were fitted to) are not kept over a reload; the weights are.
 
@@ -93,3 +95,4 @@ The branch is not merged or pushed.
 - [x] Task 25 walk-forward holdout
 - [x] Task 26 ingest dedupe
 - [x] Task 27 calendar show-all, printable report, search review fixes
+- [x] Review fixes for Tasks 25-27: takeover of ended jobs' locks, walk-forward test counts and frequency, printed report
