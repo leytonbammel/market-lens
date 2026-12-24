@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { ThemeMode, useMarketStore } from '../store/useMarketStore.ts'
 import { useIsPrinting } from './useIsPrinting.ts'
 
@@ -114,9 +114,13 @@ export function useChartTokens(): ChartTokens {
   const effectiveTheme: ResolvedTheme = isPrinting ? 'light' : resolvedTheme
   const [tokens, setTokens] = useState<ChartTokens>(() => readChartTokens(effectiveTheme))
 
-  useEffect(() => {
-    document.documentElement.dataset.theme = resolvedTheme
+  // A layout effect, because a print captures the page before other effects have rendered.
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    // Print styles do not apply yet when printing starts, so read the light theme's own.
+    root.dataset.theme = effectiveTheme
     setTokens(readChartTokens(effectiveTheme))
+    root.dataset.theme = resolvedTheme
   }, [resolvedTheme, effectiveTheme])
 
   return tokens

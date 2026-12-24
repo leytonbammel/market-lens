@@ -6,6 +6,7 @@ import {
   type PortfolioResponse,
   type WeightPresetMethod,
 } from '../api/marketApi.ts'
+import { printPage } from '../hooks/useIsPrinting.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import {
@@ -17,6 +18,7 @@ import {
 import { formatFixed } from '../utils/numbers.ts'
 import {
   buildPortfolioPrintSummary,
+  formatPrintLoadWarning,
   buildRiskContributionRows,
   buildWeightDrafts,
   COMMON_PORTFOLIO_BENCHMARKS,
@@ -60,6 +62,7 @@ import {
   type TickerIngestionStatus,
 } from '../utils/ingestion.ts'
 import { getStressBenchmarkOptions, getStressBenchmarkProblem } from '../utils/stress.ts'
+import { todayIso } from '../utils/dates.ts'
 import { getPortfolioSections } from '../utils/sections.ts'
 import CalendarReturnsCard from './CalendarReturnsCard.tsx'
 import Card from './Card.tsx'
@@ -657,6 +660,8 @@ export default function PortfolioView({
     ]
   )
 
+  const loadWarning = formatPrintLoadWarning(selectedTickers, statuses)
+
   const hasTopNotices = Boolean(
     excludedList.length > 0 ||
       (hasSeries && !isPlaceholderData && data?.frequency_limited_by) ||
@@ -671,7 +676,7 @@ export default function PortfolioView({
         <div className="portfolio-print-title-row">
           <h1 className="portfolio-print-title">MarketLens — Portfolio Report</h1>
           <span className="portfolio-print-date mono">
-            Printed {new Date().toISOString().slice(0, 10)}
+            Printed {todayIso()}
           </span>
         </div>
         <dl className="portfolio-print-meta">
@@ -706,6 +711,13 @@ export default function PortfolioView({
           Analytical summary only. All active data-coverage notices, in-sample warnings, and
           methodology caveats are included below.
         </p>
+        {loadWarning && <p className="portfolio-print-disclaimer">{loadWarning}</p>}
+        {isPlaceholderData && (
+          <p className="portfolio-print-disclaimer">
+            Printed while new results were loading: the figures below are for the previous settings,
+            and some notices are missing.
+          </p>
+        )}
       </header>
 
       {selectedTickers.length > 0 && (
@@ -714,13 +726,13 @@ export default function PortfolioView({
           <button
             type="button"
             className="btn btn-sm portfolio-print-btn"
-            disabled={!hasSeries}
+            disabled={!hasSeries || isPlaceholderData}
             title={
-              hasSeries
+              hasSeries && !isPlaceholderData
                 ? 'Print portfolio report (keeps all notices and caveats)'
                 : 'Available once portfolio history has loaded'
             }
-            onClick={() => window.print()}
+            onClick={printPage}
           >
             Print report
           </button>

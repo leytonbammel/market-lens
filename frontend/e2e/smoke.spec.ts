@@ -881,17 +881,25 @@ test.describe('MarketLens smoke suite', () => {
     await page.getByRole('button', { name: 'Minimum variance' }).click()
     await expect(page.locator('#portfolio-holdout')).toBeVisible()
 
-    // Print button invokes window.print()
+    await expect(page.locator('#portfolio-growth .main-svg').first()).toBeVisible()
+    // The page must have its printed form when window.print() is called, not some time later
     await page.evaluate(() => {
-      ;(window as unknown as { __printCalls: number }).__printCalls = 0
+      const target = window as unknown as { __printed: unknown[] }
+      target.__printed = []
       window.print = () => {
-        ;(window as unknown as { __printCalls: number }).__printCalls += 1
+        const svg = document.querySelector<SVGElement>('#portfolio-growth .main-svg')
+        target.__printed.push({
+          open: document.querySelectorAll('.portfolio-view details[open]').length,
+          width: svg?.getAttribute('width'),
+          background: svg?.style.background,
+        })
       }
     })
     await page.getByRole('button', { name: 'Print report' }).click()
-    expect(
-      await page.evaluate(() => (window as unknown as { __printCalls: number }).__printCalls)
-    ).toBe(1)
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { __printed: unknown[] }).__printed))
+      .toEqual([{ open: 4, width: '640', background: 'rgb(255, 255, 255)' }])
+    await expect(page.locator('.portfolio-view details[open]')).toHaveCount(0)
 
     // Under print media: report header shows, chrome hides, all caveats and all 18 calendar rows show
     await page.emulateMedia({ media: 'print' })
@@ -900,7 +908,7 @@ test.describe('MarketLens smoke suite', () => {
       'MarketLens — Portfolio Report'
     )
     await expect(page.locator('.app-header')).toBeHidden()
-    await expect(page.locator('.view-tabs')).toBeHidden()
+    await expect(page.getByRole('navigation', { name: 'Workspace views' })).toHaveCount(0)
     await expect(page.locator('.portfolio-toolbar')).toBeHidden()
 
     // All caveats stay visible: Excluded notice, in-sample warning, Holdout caveats, and expanded MethodDisclosures
@@ -920,5 +928,54 @@ test.describe('MarketLens smoke suite', () => {
     await expect(calendarCard.locator('tbody tr:visible')).toHaveCount(18)
 
     await page.emulateMedia({ media: 'screen' })
+  })
+
+  test('printing from the dark theme shows light charts that fit the page, then restores them', async ({
+    page,
+  }) => {
+    await mockAllApiRoutes(page)
+    await page.route('**/api/assets/load', (route) =>
+      route.fulfill({ json: { jobs: [{ ticker: 'GLD', job_id: 'g' }], fresh: ['TLT'] } })
+    )
+    await page.route('**/api/assets/jobs?*', (route) =>
+      route.fulfill({ json: [{ job_id: 'g', state: 'error', detail: 'Yahoo is down' }] })
+    )
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.goto('/?t=GLD,TLT&view=portfolio')
+    const chart = page.locator('#portfolio-growth .main-svg').first()
+    const readChart = () =>
+      chart.evaluate((el) => [el.getAttribute('width'), (el as SVGElement).style.background])
+    await expect(chart).toBeVisible()
+    // The chips are not printed, so the header repeats their warnings
+    await expect(page.locator('.portfolio-print-header')).toContainText(
+      'the latest load failed for GLD'
+    )
+    const before = await readChart()
+    expect(before[1]).toBe('rgb(25, 25, 25)')
+
+    // As the browser does it: the page is captured once the promise callbacks have run
+    const printed = await page.evaluate(async () => {
+      window.dispatchEvent(new Event('beforeprint'))
+      for (let i = 0; i < 100; i++) await Promise.resolve()
+      const svg = document.querySelector<SVGElement>('#portfolio-growth .main-svg')
+      return {
+        width: svg?.getAttribute('width'),
+        background: svg?.style.background,
+        open: document.querySelectorAll('.portfolio-view details[open]').length,
+      }
+    })
+    expect(printed).toEqual({ width: '640', background: 'rgb(255, 255, 255)', open: 4 })
+
+    await page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+    await expect.poll(readChart).toEqual(before)
+    await expect(page.locator('.portfolio-view details[open]')).toHaveCount(0)
+
+    // Notices are left out while new results load, so no report can be printed then
+    const printButton = page.getByRole('button', { name: 'Print report' })
+    await expect(printButton).toBeEnabled()
+    await page.route('**/api/portfolio?*', () => {}) // never answered
+    await page.getByLabel('Weight for GLD').fill('90')
+    await expect(printButton).toBeDisabled()
+    await expect(page.locator('.portfolio-print-header')).toContainText('for the previous settings')
   })
 })

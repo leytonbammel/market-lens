@@ -11,6 +11,7 @@ import type {
   WeightPresetMethod,
   WeightPresetResponse,
 } from '../api/marketApi.ts'
+import { isJobTerminal, type JobState, type TickerIngestionStatus } from './ingestion.ts'
 import { isCsvTicker } from './presets.ts'
 import type { DashboardView } from './views.ts'
 
@@ -688,6 +689,22 @@ export interface PortfolioPrintSummary {
   rebalanceLabel: string
   benchmarkLabel: string | null
   presetLabel: string | null
+}
+
+/** What the asset chips say about failed or running loads; the chips are not printed. */
+export function formatPrintLoadWarning(
+  tickers: string[],
+  statuses: Record<string, TickerIngestionStatus>
+): string | null {
+  const inState = (matches: (state: JobState) => boolean) =>
+    tickers.filter((ticker) => statuses[ticker] && matches(statuses[ticker].state)).join(', ')
+  const parts = [
+    [inState((state) => state === 'error'), 'the latest load failed for'],
+    [inState((state) => state === 'no_data'), 'the latest load found no data for'],
+    [inState((state) => !isJobTerminal(state)), 'data was still loading for'],
+  ].flatMap(([list, text]) => (list ? [`${text} ${list}`] : []))
+  if (parts.length === 0) return null
+  return `When this was printed, ${parts.join('; ')}. Older stored prices may have been used.`
 }
 
 /** Metadata header shown only in the printed portfolio report. */

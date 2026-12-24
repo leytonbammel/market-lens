@@ -14,6 +14,7 @@ import {
   formatBenchmarkReason,
   formatHoldoutBasis,
   formatHoldoutReason,
+  formatPrintLoadWarning,
   formatWalkForward,
   formatPresetBasis,
   formatPresetReason,
@@ -527,6 +528,26 @@ describe('holdout check', () => {
       formatWalkForward({ ...walk, reason: 'too_few_returns', needed: 39, observations: 35, splits: [] })
     ).toBe('Not enough data for repeated tests: they need 39 monthly returns, and the range has 35.')
     expect(formatWalkForward({ ...walk, reason: 'no_assets', splits: [] })).toContain('no asset has price')
+  })
+})
+
+describe('formatPrintLoadWarning', () => {
+  const status = (state: 'ok' | 'error' | 'no_data' | 'running') => ({
+    state,
+    detail: null,
+    jobId: null,
+    startedAt: 0,
+  })
+
+  it('repeats what the chips say about loads that did not succeed', () => {
+    const statuses = { A: status('error'), B: status('ok'), C: status('running'), D: status('no_data') }
+    expect(formatPrintLoadWarning(['A', 'B', 'C', 'D'], statuses)).toBe(
+      'When this was printed, the latest load failed for A; the latest load found no data for D; data was still loading for C. Older stored prices may have been used.'
+    )
+  })
+
+  it('is silent when every load succeeded', () => {
+    expect(formatPrintLoadWarning(['B', 'E'], { B: status('ok'), Z: status('error') })).toBeNull()
   })
 })
 

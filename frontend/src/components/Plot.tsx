@@ -1,4 +1,5 @@
 import React, { Component, Suspense, lazy, useEffect, useMemo, useRef } from 'react'
+import { useIsPrinting } from '../hooks/useIsPrinting.ts'
 import { ChartTokens, useChartTokens } from '../hooks/useTheme.ts'
 
 const LazyPlotlyChart = lazy(() => import('./PlotlyChart.tsx'))
@@ -60,6 +61,9 @@ export async function downloadPlotPng(
   })
 }
 
+/** Fits inside a card on A4 and Letter paper; a chart cannot measure the page before it prints. */
+const PRINT_CHART_WIDTH = 640
+
 const EMPTY_LAYOUT: Record<string, unknown> = {}
 const DEFAULT_PLOT_CONFIG: Record<string, unknown> = {
   responsive: true,
@@ -108,6 +112,7 @@ export default function Plot({
   revision,
 }: PlotProps) {
   const tokens = useChartTokens()
+  const isPrinting = useIsPrinting()
   const dataRevisionRef = useRef(0)
 
   const dataRevision = useMemo(() => {
@@ -166,8 +171,13 @@ export default function Plot({
       nextLayout.yaxis2 = mergeAxisDefaults(layout.yaxis2 as Record<string, unknown>, tokens)
     }
 
+    if (isPrinting) {
+      nextLayout.autosize = false
+      nextLayout.width = PRINT_CHART_WIDTH
+    }
+
     return nextLayout
-  }, [layout, tokens, dataRevision, revision])
+  }, [layout, tokens, dataRevision, revision, isPrinting])
 
   const mergedConfig = useMemo(
     () => (config ? { ...DEFAULT_PLOT_CONFIG, ...config } : DEFAULT_PLOT_CONFIG),
