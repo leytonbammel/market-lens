@@ -25,8 +25,10 @@ import {
 } from '../utils/backtest/storage.ts'
 import {
   getDefaultTemplate,
+  resolveTemplateForTickers,
   type BacktestTemplate,
 } from '../utils/backtest/templates.ts'
+import type { SharedStrategyPayload } from '../utils/backtest/shareLink.ts'
 
 export interface BacktestNeeds {
   series: string[]
@@ -52,7 +54,16 @@ export interface BacktestState {
   blockHistory: Record<string, BlockHistoryEntry>
   blockParamBaseline: Record<string, number>
   lastSliderEdit: { strategyId: string; paramName: string; at: number } | null
+  pendingSharedStrategy: SharedStrategyPayload | null
+  sharedStrategyError: string | null
   setStrategy: (strategy: Strategy) => void
+  loadDraft: (
+    strategy: Strategy,
+    settings: BacktestSettings,
+    benchmark: string | null
+  ) => void
+  setPendingSharedStrategy: (payload: SharedStrategyPayload | null, error?: string | null) => void
+  clearPendingSharedStrategy: () => void
   setScript: (script: string) => void
   setBlocks: (blocks: BlockStrategy) => void
   undoBlocks: () => void
@@ -64,7 +75,7 @@ export interface BacktestState {
   setStrategyName: (name: string) => void
   setParam: (name: string, value: number) => void
   resetParams: () => void
-  applyTemplate: (template: BacktestTemplate) => void
+  applyTemplate: (template: BacktestTemplate, selectedTickers?: readonly string[]) => void
   updateSettings: (patch: Partial<BacktestSettings>) => void
   resetSettings: () => void
   setBenchmark: (ticker: string | null) => void
@@ -108,10 +119,33 @@ export const useBacktestStore = create<BacktestState>()(
         ? extractBlockParamValues(INITIAL_STRATEGY.blocks)
         : {},
       lastSliderEdit: null,
+      pendingSharedStrategy: null,
+      sharedStrategyError: null,
+
+      setPendingSharedStrategy: (payload, error = null) =>
+        set({ pendingSharedStrategy: payload, sharedStrategyError: error }),
+
+      clearPendingSharedStrategy: () =>
+        set({ pendingSharedStrategy: null, sharedStrategyError: null }),
 
       setStrategy: (strategy) =>
         set({
           strategy,
+          detachedBlocksUndo: null,
+          savedScriptUndo: null,
+          blockParamBaseline: strategy.blocks ? extractBlockParamValues(strategy.blocks) : {},
+          lastSliderEdit: null,
+        }),
+
+      loadDraft: (strategy, settings, benchmark) =>
+        set({
+          strategy: {
+            ...strategy,
+            blocks: strategy.blocks ? cloneBlocks(strategy.blocks) : null,
+            params: { ...strategy.params },
+          },
+          settings: sanitizeBacktestSettings(settings),
+          benchmark: sanitizeBenchmark(benchmark),
           detachedBlocksUndo: null,
           savedScriptUndo: null,
           blockParamBaseline: strategy.blocks ? extractBlockParamValues(strategy.blocks) : {},
@@ -392,8 +426,9 @@ export const useBacktestStore = create<BacktestState>()(
           }
         }),
 
-      applyTemplate: (template) =>
+      applyTemplate: (rawTemplate, selectedTickers = []) =>
         set((state) => {
+          const template = resolveTemplateForTickers(rawTemplate, selectedTickers)
           const useBlocks = Boolean(template.blocks)
           const blocks = template.blocks ? cloneBlocks(template.blocks) : null
           return {

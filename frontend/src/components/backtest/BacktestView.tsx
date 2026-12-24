@@ -26,8 +26,11 @@ import {
 import type { TickerIngestionStatus } from '../../utils/ingestion.ts'
 import Card from '../Card.tsx'
 import AssumptionsPanel from './AssumptionsPanel.tsx'
+import BacktestCompare from './BacktestCompare.tsx'
 import BacktestResults from './BacktestResults.tsx'
+import HoldUpSection from './HoldUpSection.tsx'
 import ParameterControls from './ParameterControls.tsx'
+import SavedStrategiesBar from './SavedStrategiesBar.tsx'
 import StrategyEditor, { TEMPLATE_GROUPS } from './StrategyEditor.tsx'
 
 export interface BacktestViewProps {
@@ -60,6 +63,11 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
   const savedScriptUndo = useBacktestStore((s) => s.savedScriptUndo)
   const blockHistory = useBacktestStore((s) => s.blockHistory)
   const blockParamBaseline = useBacktestStore((s) => s.blockParamBaseline)
+  const pendingSharedStrategy = useBacktestStore((s) => s.pendingSharedStrategy)
+  const sharedStrategyError = useBacktestStore((s) => s.sharedStrategyError)
+  const loadDraft = useBacktestStore((s) => s.loadDraft)
+  const clearPendingSharedStrategy = useBacktestStore((s) => s.clearPendingSharedStrategy)
+  const setStrategy = useBacktestStore((s) => s.setStrategy)
   const setScript = useBacktestStore((s) => s.setScript)
   const setBlocks = useBacktestStore((s) => s.setBlocks)
   const undoBlocks = useBacktestStore((s) => s.undoBlocks)
@@ -86,6 +94,13 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
   const lastFingerprint = useBacktestRunStore((s) => s.lastFingerprint)
   const lastDataFingerprint = useBacktestRunStore((s) => s.lastDataFingerprint)
   const snapshot = useBacktestRunStore((s) => s.snapshot)
+  const runHistory = useBacktestRunStore((s) => s.history)
+  const totalRunCount = useBacktestRunStore((s) => s.totalRunCount)
+  const pendingRunTrigger = useBacktestRunStore((s) => s.pendingRunTrigger)
+  const clearRunTrigger = useBacktestRunStore((s) => s.clearRunTrigger)
+  const togglePinRun = useBacktestRunStore((s) => s.togglePinRun)
+  const renameRun = useBacktestRunStore((s) => s.renameRun)
+  const removeRun = useBacktestRunStore((s) => s.removeRun)
   const runBacktest = useBacktestRunStore((s) => s.run)
   const cancelRun = useBacktestRunStore((s) => s.cancel)
   const setQueued = useBacktestRunStore((s) => s.setQueued)
@@ -207,10 +222,20 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
         strategyName: strategy.name,
         baseCurrency,
         settings,
+        strategy,
+        benchmark,
       },
       currentDataFingerprint
     )
-  }, [runBacktest, currentRequest, strategy.name, baseCurrency, settings, currentDataFingerprint])
+  }, [
+    runBacktest,
+    currentRequest,
+    strategy,
+    baseCurrency,
+    settings,
+    benchmark,
+    currentDataFingerprint,
+  ])
 
   // Turn on "Update automatically" after the first successful run (if user hasn't toggled it yet),
   // and on narrow screens (<1200px) scroll results into view and focus the heading after manual run.
@@ -298,12 +323,37 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
     }
   }, [hardDisabledReason, needsSynced, loadingTickers.length, executeNow, setQueued])
 
+  // Fulfill command-palette "Run backtest" trigger
+  useEffect(() => {
+    if (pendingRunTrigger === 0) return
+    clearRunTrigger()
+    if (hardDisabledReason === null) {
+      handleRequestRun()
+    }
+  }, [pendingRunTrigger, clearRunTrigger, hardDisabledReason, handleRequestRun])
+
+  const handleApplyTemplate = useCallback(
+    (template: BacktestTemplate) => {
+      applyTemplate(template, selectedTickers)
+    },
+    [applyTemplate, selectedTickers]
+  )
+
   const handleQuickTemplateRun = (template: BacktestTemplate) => {
     if (selectedTickers.length === 0) return
     pendingManualScrollRef.current = true
-    applyTemplate(template)
+    applyTemplate(template, selectedTickers)
     setQueued(true)
   }
+
+  const handleUseSweepParams = useCallback(
+    (values: Record<string, number>) => {
+      for (const [name, val] of Object.entries(values)) {
+        setParam(name, val)
+      }
+    },
+    [setParam]
+  )
 
   const groupedTemplates = useMemo(() => {
     return TEMPLATE_GROUPS.map((group) => ({
@@ -434,6 +484,60 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
               </p>
             ) : null}
 
+            {pendingSharedStrategy ? (
+              <div className="bt-shared-banner" role="region" aria-label="Shared strategy">
+                <div className="bt-shared-banner-text">
+                  <strong>Shared strategy: {pendingSharedStrategy.strategy.name}</strong>
+                  <span>
+                    Opened from a shared link. Your current draft has not been overwritten, and
+                    nothing has been run automatically.
+                  </span>
+                </div>
+                <div className="bt-shared-banner-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      loadDraft(
+                        pendingSharedStrategy.strategy,
+                        pendingSharedStrategy.settings,
+                        pendingSharedStrategy.benchmark
+                      )
+                      clearPendingSharedStrategy()
+                    }}
+                  >
+                    Load into editor
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={clearPendingSharedStrategy}
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            ) : sharedStrategyError ? (
+              <div className="bt-notice bt-notice--warning" role="status">
+                <span>{sharedStrategyError}</span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={clearPendingSharedStrategy}
+                >
+                  Dismiss
+                </button>
+              </div>
+            ) : null}
+
+            <SavedStrategiesBar
+              strategy={strategy}
+              settings={settings}
+              benchmark={benchmark}
+              onLoadDraft={loadDraft}
+              onStrategyIdChanged={(id, name) => setStrategy({ ...strategy, id, name })}
+            />
+
             <StrategyEditor
               strategyId={strategy.id}
               strategyName={strategy.name}
@@ -456,7 +560,7 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
               onRestoreBlocks={restoreBlocksFromUndo}
               onSwitchToBlocksFromScript={switchToBlocksFromScript}
               onRestoreSavedScript={restoreSavedScript}
-              onApplyTemplate={applyTemplate}
+              onApplyTemplate={handleApplyTemplate}
               onRunShortcut={() => {
                 if (!busy && hardDisabledReason === null) {
                   handleRequestRun()
@@ -515,13 +619,37 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
         ) : null}
 
         {runData && runData.reason === null ? (
-          <BacktestResults
-            result={runData}
-            strategyName={snapshot?.strategyName ?? strategy.name}
-            baseCurrency={snapshot ? snapshot.baseCurrency : baseCurrency}
-            isStale={isStale}
-            isRunning={isRunning}
-          />
+          <>
+            <BacktestResults
+              result={runData}
+              strategyName={snapshot?.strategyName ?? strategy.name}
+              strategy={snapshot?.strategy ?? strategy}
+              settings={snapshot?.settings ?? settings}
+              benchmark={snapshot?.benchmark ?? benchmark}
+              baseCurrency={snapshot ? snapshot.baseCurrency : baseCurrency}
+              isStale={isStale}
+              isRunning={isRunning}
+            />
+            <HoldUpSection
+              result={runData}
+              request={currentRequest}
+              fingerprint={lastFingerprint ?? currentFingerprint}
+              strategyName={snapshot?.strategyName ?? strategy.name}
+              onUseParams={handleUseSweepParams}
+            />
+            <BacktestCompare
+              history={runHistory}
+              totalRunCount={totalRunCount}
+              onTogglePin={togglePinRun}
+              onRename={renameRun}
+              onRemove={removeRun}
+              onRestore={(item) => {
+                if (item.strategy) {
+                  loadDraft(item.strategy, item.settings, item.benchmark)
+                }
+              }}
+            />
+          </>
         ) : !runError && !problemInfo ? (
           <Card
             title="Try a Strategy"

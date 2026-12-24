@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useMemo, useState } from 'react'
+import { useMarketStore } from '../../../store/useMarketStore.ts'
 import {
   compileBlocks,
   describeBlocks,
@@ -77,6 +78,7 @@ export default function BlocksBuilder({
   const mixMethodId = useId()
   const mixNId = useId()
   const mixVolId = useId()
+  const selectedTickers = useMarketStore((s) => s.selectedTickers)
   const shortToggleId = useId()
   const shortExitToggleId = useId()
 
@@ -440,23 +442,41 @@ export default function BlocksBuilder({
                 id={mixMethodId}
                 className="bt-select"
                 value={strategy.mix.method}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const nextMethod = e.target.value as BlockStrategy['mix']['method']
+                  let nextWeights = strategy.mix.weights ?? {}
+                  if (
+                    nextMethod === 'own_weights' &&
+                    Object.keys(nextWeights).length === 0 &&
+                    selectedTickers.length > 0
+                  ) {
+                    const even = Math.floor(100 / selectedTickers.length)
+                    const populated: Record<string, number> = {}
+                    selectedTickers.forEach((t, idx) => {
+                      populated[t] =
+                        idx === 0 ? 100 - even * (selectedTickers.length - 1) : even
+                    })
+                    nextWeights = populated
+                  }
                   onChange({
                     ...strategy,
                     mix: {
                       ...strategy.mix,
-                      method: e.target.value as BlockStrategy['mix']['method'],
+                      method: nextMethod,
+                      weights: nextWeights,
                     },
                   })
-                }
+                }}
               >
                 <option value="equal">Equal weights</option>
                 <option value="inverse_volatility">Inverse volatility</option>
                 <option value="fixed_volatility">Fixed volatility target</option>
+                <option value="own_weights">Own weights</option>
               </select>
             </div>
 
-            {strategy.mix.method !== 'equal' ? (
+            {strategy.mix.method === 'inverse_volatility' ||
+            strategy.mix.method === 'fixed_volatility' ? (
               <div className="bt-field">
                 <label htmlFor={mixNId} className="bt-label">
                   Volatility window (bars)
@@ -495,6 +515,63 @@ export default function BlocksBuilder({
               </div>
             ) : null}
           </div>
+
+          {strategy.mix.method === 'own_weights' ? (
+            <div className="bt-own-weights">
+              <div className="bt-own-weights-head">
+                <span className="bt-label">Target weight per asset (%)</span>
+                <span className="bt-own-weights-total mono">
+                  Total:{' '}
+                  {Number(
+                    Array.from(
+                      new Set([...selectedTickers, ...Object.keys(strategy.mix.weights ?? {})])
+                    )
+                      .reduce((sum, t) => sum + (strategy.mix.weights?.[t] ?? 0), 0)
+                      .toFixed(1)
+                  )}
+                  %
+                </span>
+              </div>
+              <div className="bt-own-weights-grid">
+                {Array.from(
+                  new Set([...selectedTickers, ...Object.keys(strategy.mix.weights ?? {})])
+                ).map((ticker) => (
+                  <div key={ticker} className="bt-own-weight-row">
+                    <label
+                      htmlFor={`${mixMethodId}-w-${ticker}`}
+                      className="bt-label mono"
+                    >
+                      {ticker}
+                    </label>
+                    <div className="bt-inline-num-wrap">
+                      <NumberField
+                        id={`${mixMethodId}-w-${ticker}`}
+                        className="bt-input bt-input--num mono"
+                        value={strategy.mix.weights?.[ticker] ?? 0}
+                        min={0}
+                        max={500}
+                        step={5}
+                        clamp={false}
+                        onCommit={(val) =>
+                          onChange({
+                            ...strategy,
+                            mix: {
+                              ...strategy.mix,
+                              weights: {
+                                ...(strategy.mix.weights ?? {}),
+                                [ticker]: val,
+                              },
+                            },
+                          })
+                        }
+                      />
+                      <span className="bt-inline-text">%</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
 
           {mixIssues.length > 0 ? (
             <ul className="bt-inline-errors" role="alert">

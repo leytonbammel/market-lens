@@ -137,12 +137,12 @@ export default function BacktestDetailTabs({
             },
             {
               key: 'hold-before',
-              label: `Hold before ${result.split.date}`,
+              label: `Holding before ${result.split.date}`,
               metrics: result.split.hold.before,
             },
             {
               key: 'hold-after',
-              label: `Hold after ${result.split.date}`,
+              label: `Holding after ${result.split.date}`,
               metrics: result.split.hold.after,
             },
           ]
@@ -213,6 +213,7 @@ export default function BacktestDetailTabs({
     sortKey === key ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''
 
   return (
+    <div id="bt-sec-details">
     <Card
       title="Details"
       actions={
@@ -612,5 +613,6 @@ export default function BacktestDetailTabs({
         </div>
       ) : null}
     </Card>
+    </div>
   )
 }

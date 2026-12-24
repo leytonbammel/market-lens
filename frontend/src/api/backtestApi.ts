@@ -17,6 +17,7 @@ export interface BacktestSettings {
   max_leverage: number
   allow_short: boolean
   borrow_rate: number
+  deposit: number
   holdout: number
 }
 
@@ -29,6 +30,7 @@ export const DEFAULT_BACKTEST_SETTINGS: BacktestSettings = {
   max_leverage: 1,
   allow_short: false,
   borrow_rate: 0.03,
+  deposit: 0,
   holdout: 0.3,
 }
 
@@ -190,8 +192,54 @@ export interface ResampledSummary {
   loss_share: number | null
 }
 
+export interface BacktestAccount {
+  values: number[]
+  hold_values: number[]
+  paid_in: number[]
+  final_value: number | null
+  hold_final_value: number | null
+  total_paid_in: number | null
+  money_weighted_return: number | null
+}
+
+export interface MarketFall {
+  start: string
+  low: string
+  end: string | null
+  hold: number | null
+  strategy: number | null
+  strategy_worst: number | null
+}
+
+export interface RollingYearStats {
+  worst: number | null
+  median: number | null
+  best: number | null
+  loss_share: number | null
+}
+
+export interface RollingYearResult {
+  dates: string[]
+  strategy: (number | null)[]
+  hold: (number | null)[]
+  summary: {
+    strategy: RollingYearStats
+    hold: RollingYearStats
+  }
+  ahead_share: number | null
+}
+
+export interface TimingResult {
+  tries: number
+  better_share: number | null
+  actual: number | null
+  median: number | null
+  low: number | null
+  high: number | null
+}
+
 export interface PlotLine {
-  ticker: string
+  ticker: string | null
   values: (number | null)[]
 }
 
@@ -213,6 +261,7 @@ export interface BacktestSuccessResponse {
   warnings: string[]
   dates: string[]
   equity: number[]
+  account?: BacktestAccount | null
   gross: number[]
   weights: Record<string, number[]>
   metrics: BacktestMetrics
@@ -226,6 +275,9 @@ export interface BacktestSuccessResponse {
     yearly: CalendarReturnItem[]
   } | null
   resampled: ResampledSummary | null
+  falls?: MarketFall[]
+  rolling_year?: RollingYearResult | null
+  timing?: TimingResult | null
   risk_free: RiskFreeRate | null
   plots: PlotGroup[]
 }

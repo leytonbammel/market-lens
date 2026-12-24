@@ -1,9 +1,14 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { hostHintFrom } from '../utils/apiErrors.ts'
 import { useAssetSearch, useUploadedSeries } from '../api/marketApi.ts'
+import { useSavedStrategiesStore } from '../hooks/useSavedStrategies.ts'
 import { useStableList } from '../hooks/useStableList.ts'
 import { useWatchlistsStore } from '../hooks/useWatchlists.ts'
+import { useBacktestRunStore } from '../store/useBacktestRunStore.ts'
+import { useBacktestStore } from '../store/useBacktestStore.ts'
 import { useMarketStore } from '../store/useMarketStore.ts'
+import { savedStrategyToDraft } from '../utils/backtest/savedStrategies.ts'
+import { getTemplateById } from '../utils/backtest/templates.ts'
 import {
   buildStaticPaletteItems,
   filterPaletteItems,
@@ -55,6 +60,11 @@ export default function CommandPalette({
   const swapFocusPair = useMarketStore((s) => s.swapFocusPair)
   const watchlists = useWatchlistsStore((s) => s.watchlists)
   const reloadWatchlists = useWatchlistsStore((s) => s.reloadFromStorage)
+  const savedStrategies = useSavedStrategiesStore((s) => s.strategies)
+  const reloadSavedStrategies = useSavedStrategiesStore((s) => s.reloadFromStorage)
+  const applyTemplate = useBacktestStore((s) => s.applyTemplate)
+  const loadDraft = useBacktestStore((s) => s.loadDraft)
+  const triggerBacktestRun = useBacktestRunStore((s) => s.triggerRun)
 
   const { data: uploads } = useUploadedSeries()
 
@@ -92,9 +102,10 @@ export default function CommandPalette({
         selectedTickers,
         focusPair,
         watchlists,
+        savedStrategies,
         uploads,
       }),
-    [activeView, resolvedTheme, selectedTickers, focusPair, watchlists, uploads]
+    [activeView, resolvedTheme, selectedTickers, focusPair, watchlists, savedStrategies, uploads]
   )
 
   const allItems = useMemo(() => {
@@ -157,6 +168,7 @@ export default function CommandPalette({
       previousFocusRef.current = document.activeElement as HTMLElement | null
       skipFocusRestoreRef.current = false
       reloadWatchlists()
+      reloadSavedStrategies()
       setQuery('')
       setChosenIndex(null)
       if (!dialog.open) {
@@ -210,6 +222,27 @@ export default function CommandPalette({
       return
     }
 
+    if (payload.kind === 'bt-template') {
+      const tpl = getTemplateById(payload.templateId)
+      if (tpl) {
+        applyTemplate(tpl, selectedTickers)
+        setActiveView('backtest')
+      }
+      onClose()
+      return
+    }
+
+    if (payload.kind === 'bt-strategy') {
+      const strat = savedStrategies.find((s) => s.id === payload.strategyId)
+      if (strat) {
+        const draft = savedStrategyToDraft(strat)
+        loadDraft(draft.strategy, draft.settings, draft.benchmark)
+        setActiveView('backtest')
+      }
+      onClose()
+      return
+    }
+
     if (payload.kind === 'asset') {
       addTicker(payload.ticker, payload.name)
       onClose()
@@ -236,6 +269,12 @@ export default function CommandPalette({
         skipFocusRestoreRef.current = true
         onClose()
         onImportCsv()
+        return
+      }
+      if (payload.action === 'run-backtest') {
+        setActiveView('backtest')
+        triggerBacktestRun()
+        onClose()
         return
       }
       if (payload.action === 'open-shortcuts') {

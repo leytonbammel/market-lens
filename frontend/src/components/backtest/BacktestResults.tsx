@@ -1,14 +1,22 @@
 import React, { useMemo } from 'react'
-import type { BacktestSuccessResponse } from '../../api/backtestApi.ts'
+import type { BacktestSettings, BacktestSuccessResponse } from '../../api/backtestApi.ts'
 import { getSignedTone } from '../../utils/assetStats.ts'
+import { describeBlocks } from '../../utils/backtest/blocks.ts'
 import {
+  buildDailyValuesCsv,
+  buildTradesCsv,
   DASH,
+  formatAssumptionsSummary,
   formatBacktestMoney,
   formatBacktestNumber,
   formatBacktestPct,
   formatExcludedSummary,
+  HOLDING_EXPLANATION,
+  HOLDING_LABEL,
 } from '../../utils/backtest/results.ts'
+import type { Strategy } from '../../utils/backtest/storage.ts'
 import { buildBacktestVerdict } from '../../utils/backtest/summary.ts'
+import { triggerCsvDownload } from '../../utils/csv.ts'
 import Card from '../Card.tsx'
 import BacktestChart from './BacktestChart.tsx'
 import BacktestDetailTabs from './BacktestDetailTabs.tsx'
@@ -16,6 +24,9 @@ import BacktestDetailTabs from './BacktestDetailTabs.tsx'
 export interface BacktestResultsProps {
   result: BacktestSuccessResponse
   strategyName: string
+  strategy?: Strategy
+  settings?: BacktestSettings
+  benchmark?: string | null
   baseCurrency: string | null
   isStale: boolean
   isRunning: boolean
@@ -30,9 +41,20 @@ interface MetricTile {
   holdText: string
 }
 
+const IN_PAGE_NAV = [
+  { id: 'bt-sec-summary', label: 'Summary' },
+  { id: 'bt-sec-chart', label: 'Chart' },
+  { id: 'bt-sec-details', label: 'Details' },
+  { id: 'bt-sec-holdup', label: 'Does it hold up?' },
+  { id: 'bt-sec-compare', label: 'Compare' },
+] as const
+
 export default function BacktestResults({
   result,
   strategyName,
+  strategy,
+  settings,
+  benchmark = null,
   baseCurrency,
   isStale,
   isRunning,
@@ -45,6 +67,7 @@ export default function BacktestResults({
 
   const m = result.metrics
   const ts = result.trade_summary
+  const account = result.account ?? null
 
   const tiles: MetricTile[] = [
     {
@@ -53,7 +76,9 @@ export default function BacktestResults({
       hint: 'Net gain or loss over the whole test',
       value: formatBacktestPct(m.total_return, 1, true),
       tone: getSignedTone(m.total_return),
-      holdText: hold ? `Hold all: ${formatBacktestPct(hold.total_return, 1, true)}` : 'Hold all: –',
+      holdText: hold
+        ? `${HOLDING_LABEL}: ${formatBacktestPct(hold.total_return, 1, true)}`
+        : `${HOLDING_LABEL}: ${DASH}`,
     },
     {
       id: 'ann-return',
@@ -61,7 +86,9 @@ export default function BacktestResults({
       hint: 'Average compounded return per year',
       value: formatBacktestPct(m.ann_return, 1, true),
       tone: getSignedTone(m.ann_return),
-      holdText: hold ? `Hold all: ${formatBacktestPct(hold.ann_return, 1, true)}` : 'Hold all: –',
+      holdText: hold
+        ? `${HOLDING_LABEL}: ${formatBacktestPct(hold.ann_return, 1, true)}`
+        : `${HOLDING_LABEL}: ${DASH}`,
     },
     {
       id: 'max-drawdown',
@@ -69,7 +96,9 @@ export default function BacktestResults({
       hint: 'Largest peak-to-trough decline (drawdown)',
       value: formatBacktestPct(m.max_drawdown, 1, false),
       tone: m.max_drawdown !== null && m.max_drawdown < 0 ? 'negative' : 'neutral',
-      holdText: hold ? `Hold all: ${formatBacktestPct(hold.max_drawdown, 1, false)}` : 'Hold all: –',
+      holdText: hold
+        ? `${HOLDING_LABEL}: ${formatBacktestPct(hold.max_drawdown, 1, false)}`
+        : `${HOLDING_LABEL}: ${DASH}`,
     },
     {
       id: 'sharpe',
@@ -77,14 +106,18 @@ export default function BacktestResults({
       hint: 'Return per unit of volatility (higher is steadier)',
       value: formatBacktestNumber(m.sharpe, 2, false),
       tone: getSignedTone(m.sharpe),
-      holdText: hold ? `Hold all: ${formatBacktestNumber(hold.sharpe, 2, false)}` : 'Hold all: –',
+      holdText: hold
+        ? `${HOLDING_LABEL}: ${formatBacktestNumber(hold.sharpe, 2, false)}`
+        : `${HOLDING_LABEL}: ${DASH}`,
     },
     {
       id: 'volatility',
       label: 'Volatility',
       hint: 'Yearly size of daily swings',
       value: formatBacktestPct(m.ann_vol, 1, false),
-      holdText: hold ? `Hold all: ${formatBacktestPct(hold.ann_vol, 1, false)}` : 'Hold all: –',
+      holdText: hold
+        ? `${HOLDING_LABEL}: ${formatBacktestPct(hold.ann_vol, 1, false)}`
+        : `${HOLDING_LABEL}: ${DASH}`,
     },
     {
       id: 'time-invested',
@@ -98,7 +131,7 @@ export default function BacktestResults({
       label: 'Trades & win rate',
       hint: 'Closed positions and share that ended positive',
       value: `${ts.closed}${ts.win_rate !== null ? ` · ${formatBacktestPct(ts.win_rate, 0, false)}` : ''}`,
-      holdText: ts.open > 0 ? `${ts.open} still open at end` : 'Hold all: 0 trades',
+      holdText: ts.open > 0 ? `${ts.open} still open at end` : `${HOLDING_LABEL}: 0 trades`,
     },
     {
       id: 'costs',
@@ -112,8 +145,52 @@ export default function BacktestResults({
     },
   ]
 
+  const accountGain =
+    account && account.final_value !== null && account.total_paid_in !== null
+      ? account.final_value - account.total_paid_in
+      : null
+
+  const handleExportDaily = () => {
+    const csv = buildDailyValuesCsv(result)
+    triggerCsvDownload(`backtest-daily-${result.start}-to-${result.end}.csv`, csv)
+  }
+
+  const handleExportTrades = () => {
+    const csv = buildTradesCsv(result.trades)
+    triggerCsvDownload(`backtest-trades-${result.start}-to-${result.end}.csv`, csv)
+  }
+
+  const handlePrint = () => {
+    window.print()
+  }
+
   return (
     <div className={isRunning ? 'bt-results is-updating' : 'bt-results'} aria-busy={isRunning}>
+      <nav className="bt-inpage-nav" aria-label="Results sections">
+        {IN_PAGE_NAV.map((item) => (
+          <a key={item.id} href={`#${item.id}`} className="bt-inpage-link">
+            {item.label}
+          </a>
+        ))}
+      </nav>
+
+      {/* Print-only header with strategy description/script and assumptions */}
+      <div className="bt-print-header">
+        <h1 className="bt-print-title">{strategyName || 'Backtest Report'}</h1>
+        <p className="bt-print-meta mono">
+          {result.start} to {result.end} · Assets: {result.tickers.join(', ')}
+          {settings ? ` · ${formatAssumptionsSummary(settings, benchmark)}` : ''}
+        </p>
+        {strategy?.kind === 'blocks' && strategy.blocks ? (
+          <p className="bt-print-words">{describeBlocks(strategy.blocks)}</p>
+        ) : null}
+        {strategy?.script ? (
+          <pre className="bt-print-script mono">
+            <code>{strategy.script}</code>
+          </pre>
+        ) : null}
+      </div>
+
       {isStale ? (
         <div className="bt-notice bt-notice--warning" role="status">
           <span className="status-dot status-dot--warning" aria-hidden="true" />
@@ -156,31 +233,99 @@ export default function BacktestResults({
         </div>
       ) : null}
 
-      <Card
-        title="Summary"
-        subtitle={`${result.start} to ${result.end} · ${result.tickers.join(', ')}${
-          result.risk_free?.rate !== null && result.risk_free
-            ? ` · Cash & Sharpe use ${result.risk_free.ticker}`
-            : ''
-        }`}
-      >
-        <p className="bt-verdict">{verdict}</p>
-
-        <div className="bt-metric-grid" role="list" aria-label="Backtest key metrics">
-          {tiles.map((tile) => (
-            <div key={tile.id} className="bt-metric-tile" role="listitem">
-              <div className="bt-metric-label">{tile.label}</div>
-              <div
-                className={`bt-metric-value mono${tile.tone ? ` tone-${tile.tone}` : ''}`}
+      <div id="bt-sec-summary">
+        <Card
+          title="Summary"
+          subtitle={`${result.start} to ${result.end} · ${result.tickers.join(', ')}${
+            result.risk_free?.rate !== null && result.risk_free
+              ? ` · Cash & Sharpe use ${result.risk_free.ticker}`
+              : ''
+          } · ${HOLDING_LABEL} = ${HOLDING_EXPLANATION.toLowerCase()}`}
+          actions={
+            <div className="bt-export-actions">
+              <button type="button" className="btn btn-ghost btn-sm" onClick={handleExportDaily}>
+                Daily CSV
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={result.trades.length === 0}
+                onClick={handleExportTrades}
               >
-                {tile.value}
-              </div>
-              <div className="bt-metric-hold mono">{tile.holdText}</div>
-              <div className="bt-metric-hint">{tile.hint}</div>
+                Trades CSV
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={handlePrint}>
+                Print report
+              </button>
             </div>
-          ))}
-        </div>
-      </Card>
+          }
+        >
+          <p className="bt-verdict">{verdict}</p>
+
+          <div className="bt-metric-grid" role="list" aria-label="Backtest key metrics">
+            {tiles.map((tile) => (
+              <div key={tile.id} className="bt-metric-tile" role="listitem">
+                <div className="bt-metric-label">{tile.label}</div>
+                <div
+                  className={`bt-metric-value mono${tile.tone ? ` tone-${tile.tone}` : ''}`}
+                >
+                  {tile.value}
+                </div>
+                <div className="bt-metric-hold mono">{tile.holdText}</div>
+                <div className="bt-metric-hint">{tile.hint}</div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      </div>
+
+      {account ? (
+        <Card
+          title="Your account"
+          subtitle="Includes starting money plus monthly deposits invested on the first trading day of each month."
+        >
+          <div className="bt-metric-grid bt-account-grid" role="list" aria-label="Account with deposits">
+            <div className="bt-metric-tile" role="listitem">
+              <div className="bt-metric-label">Paid in</div>
+              <div className="bt-metric-value mono">
+                {formatBacktestMoney(account.total_paid_in, baseCurrency)}
+              </div>
+              <div className="bt-metric-hint">Starting money plus all monthly deposits</div>
+            </div>
+            <div className="bt-metric-tile" role="listitem">
+              <div className="bt-metric-label">Final value</div>
+              <div className="bt-metric-value mono">
+                {formatBacktestMoney(account.final_value, baseCurrency)}
+              </div>
+              <div className="bt-metric-hold mono">
+                {HOLDING_LABEL}: {formatBacktestMoney(account.hold_final_value, baseCurrency)}
+              </div>
+              <div className="bt-metric-hint">Ending account balance</div>
+            </div>
+            <div className="bt-metric-tile" role="listitem">
+              <div className="bt-metric-label">Gain in money</div>
+              <div className={`bt-metric-value mono tone-${getSignedTone(accountGain)}`}>
+                {formatBacktestMoney(accountGain, baseCurrency)}
+              </div>
+              <div className="bt-metric-hint">Final value minus total paid in</div>
+            </div>
+            <div className="bt-metric-tile" role="listitem">
+              <div className="bt-metric-label">Money-weighted yearly return</div>
+              <div
+                className={`bt-metric-value mono tone-${getSignedTone(account.money_weighted_return)}`}
+              >
+                {formatBacktestPct(account.money_weighted_return, 1, true)}
+              </div>
+              <div className="bt-metric-hint">
+                Annualized return weighted by the size and timing of each monthly deposit
+              </div>
+            </div>
+          </div>
+          <p className="bt-account-note">
+            All other figures on this page leave monthly deposits out (time-weighted).
+          </p>
+        </Card>
+      ) : null}
 
       <BacktestChart
         result={result}

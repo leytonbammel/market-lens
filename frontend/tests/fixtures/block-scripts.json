@@ -106,5 +106,13 @@
   {
     "id": "27-mix-fixed-vol",
     "script": "# Fixed mix: hold every asset with chosen weights\ntarget_vol = param(\"Target volatility\", 0.12, 0.04, 0.3, 0.01)\nvol_days = param(\"Volatility days\", 40, 10, 200, 5)\nvol = volatility(close, vol_days)\nscale = clip(where(vol > 0, target_vol / vol, 0), 0, 1)\ntarget(normalize(where(known(close), 1, 0)) * scale)\nrebalance(\"weekly\")\n\n# Risk protections\ntrailing_stop_pct = param(\"Trailing stop\", 0.15, 0.02, 0.3, 0.01)\ntrailing_stop(trailing_stop_pct)"
+  },
+  {
+    "id": "28-volume-above-avg",
+    "script": "# Entry rules\nvol_avg_days = param(\"Entry volume average days\", 20, 2, 252, 1)\nentry_vol_avg = sma(volume, vol_avg_days)\nenter(volume > entry_vol_avg)"
+  },
+  {
+    "id": "29-mix-own-weights",
+    "script": "# Fixed mix: hold every asset with chosen weights\nw_spy = param(\"SPY weight (%)\", 60, 0, 100, 5)\nw_tlt = param(\"TLT weight (%)\", 40, 0, 100, 5)\ntarget(where(is_asset(\"SPY\"), w_spy / 100, where(is_asset(\"TLT\"), w_tlt / 100, 0)))"
   }
 ]

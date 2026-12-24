@@ -1,11 +1,16 @@
 import React, { useId, useMemo, useState } from 'react'
 import type { BacktestSuccessResponse } from '../../api/backtestApi.ts'
 import { useChartTokens } from '../../hooks/useTheme.ts'
-import { computeDrawdownSeries, formatExitReason } from '../../utils/backtest/results.ts'
+import {
+  computeDrawdownSeries,
+  formatExitReason,
+  getComparisonLabel,
+  HOLDING_LABEL,
+} from '../../utils/backtest/results.ts'
 import Card from '../Card.tsx'
 import Plot from '../Plot.tsx'
 
-export type BacktestChartMode = 'value' | 'drawdown' | 'exposure' | 'weights'
+export type BacktestChartMode = 'value' | 'account' | 'drawdown' | 'exposure' | 'weights'
 
 export interface BacktestChartProps {
   result: BacktestSuccessResponse
@@ -13,7 +18,7 @@ export interface BacktestChartProps {
   baseCurrency: string | null
 }
 
-const CHART_MODES: ReadonlyArray<{ id: BacktestChartMode; label: string }> = [
+const BASE_CHART_MODES: ReadonlyArray<{ id: BacktestChartMode; label: string }> = [
   { id: 'value', label: 'Value' },
   { id: 'drawdown', label: 'Drawdown' },
   { id: 'exposure', label: 'Exposure' },
@@ -38,14 +43,59 @@ export default function BacktestChart({
     return map
   }, [result.dates, result.equity])
 
+  const hasAccount = Boolean(result.account)
+  const effectiveMode: BacktestChartMode = mode === 'account' && !hasAccount ? 'value' : mode
+
+  const chartModes = useMemo(() => {
+    if (!hasAccount) return BASE_CHART_MODES
+    return [
+      BASE_CHART_MODES[0],
+      { id: 'account' as const, label: 'Account' },
+      ...BASE_CHART_MODES.slice(1),
+    ]
+  }, [hasAccount])
+
   const showTradeMarkers =
-    mode === 'value' && result.trades.length > 0 && result.trades.length <= 60
+    effectiveMode === 'value' && result.trades.length > 0 && result.trades.length <= 60
 
   const traces = useMemo(() => {
     const palette = tokens.series
     const name = strategyName.trim() || 'Strategy'
 
-    if (mode === 'value') {
+    if (effectiveMode === 'account' && result.account) {
+      return [
+        {
+          type: 'scatter',
+          mode: 'lines',
+          name,
+          x: result.dates,
+          y: result.account.values,
+          line: { color: tokens.accent, width: 2 },
+          hovertemplate: `%{x}<br>${name}: %{y:,.2f}<extra></extra>`,
+        },
+        {
+          type: 'scatter',
+          mode: 'lines',
+          name: HOLDING_LABEL,
+          x: result.dates,
+          y: result.account.hold_values,
+          opacity: 0.78,
+          line: { color: palette[1], width: 1.5 },
+          hovertemplate: `%{x}<br>${HOLDING_LABEL}: %{y:,.2f}<extra></extra>`,
+        },
+        {
+          type: 'scatter',
+          mode: 'lines',
+          name: 'Paid in',
+          x: result.dates,
+          y: result.account.paid_in,
+          line: { color: tokens.textMuted, width: 1.5, dash: 'dash' },
+          hovertemplate: '%{x}<br>Paid in: %{y:,.2f}<extra></extra>',
+        },
+      ]
+    }
+
+    if (effectiveMode === 'value') {
       const list: Record<string, unknown>[] = [
         {
           type: 'scatter',
@@ -58,19 +108,23 @@ export default function BacktestChart({
         },
       ]
 
-      result.comparisons.forEach((comp, idx) => {
+      let otherIdx = 2
+      result.comparisons.forEach((comp) => {
+        const compLabel = getComparisonLabel(comp)
+        const color =
+          comp.id === 'hold' ? palette[1] : palette[otherIdx++ % palette.length]
         list.push({
           type: 'scatter',
           mode: 'lines',
-          name: comp.label,
+          name: compLabel,
           x: result.dates,
           y: comp.values,
-          opacity: 0.72,
+          opacity: 0.78,
           line: {
-            color: palette[(idx + 1) % palette.length],
-            width: 1.4,
+            color,
+            width: 1.5,
           },
-          hovertemplate: `%{x}<br>${comp.label}: %{y:,.2f}<extra></extra>`,
+          hovertemplate: `%{x}<br>${compLabel}: %{y:,.2f}<extra></extra>`,
         })
       })
 
@@ -130,7 +184,7 @@ export default function BacktestChart({
       return list
     }
 
-    if (mode === 'drawdown') {
+    if (effectiveMode === 'drawdown') {
       const stratDd = computeDrawdownSeries(result.equity).map((v) =>
         v === null ? null : v * 100
       )
@@ -148,26 +202,30 @@ export default function BacktestChart({
           hovertemplate: `%{x}<br>${name}: %{y:.1f}%<extra></extra>`,
         },
       ]
-      result.comparisons.forEach((comp, idx) => {
+      let otherIdx = 2
+      result.comparisons.forEach((comp) => {
+        const compLabel = getComparisonLabel(comp)
+        const color =
+          comp.id === 'hold' ? palette[1] : palette[otherIdx++ % palette.length]
         const dd = computeDrawdownSeries(comp.values).map((v) => (v === null ? null : v * 100))
         list.push({
           type: 'scatter',
           mode: 'lines',
-          name: comp.label,
+          name: compLabel,
           x: result.dates,
           y: dd,
-          opacity: 0.72,
+          opacity: 0.78,
           line: {
-            color: palette[(idx + 1) % palette.length],
-            width: 1.4,
+            color,
+            width: 1.5,
           },
-          hovertemplate: `%{x}<br>${comp.label}: %{y:.1f}%<extra></extra>`,
+          hovertemplate: `%{x}<br>${compLabel}: %{y:.1f}%<extra></extra>`,
         })
       })
       return list
     }
 
-    if (mode === 'exposure') {
+    if (effectiveMode === 'exposure') {
       return [
         {
           type: 'scatter',
@@ -196,7 +254,7 @@ export default function BacktestChart({
       line: { color: palette[idx % palette.length], width: 1.5 },
       hovertemplate: `%{x}<br>${ticker}: %{y:.1f}%<extra></extra>`,
     }))
-  }, [mode, result, strategyName, tokens, showTradeMarkers, equityByDate])
+  }, [effectiveMode, result, strategyName, tokens, showTradeMarkers, equityByDate])
 
   const layout = useMemo(() => {
     const shapes: Record<string, unknown>[] = []
@@ -241,11 +299,11 @@ export default function BacktestChart({
 
     const valueUnit = baseCurrency ?? '$'
     const yAxisTitle =
-      mode === 'value'
+      effectiveMode === 'value' || effectiveMode === 'account'
         ? `Value (${valueUnit})`
-        : mode === 'drawdown'
+        : effectiveMode === 'drawdown'
           ? 'Fall from peak (%)'
-          : mode === 'exposure'
+          : effectiveMode === 'exposure'
             ? 'Gross exposure (%)'
             : 'Asset weight (%)'
 
@@ -266,38 +324,41 @@ export default function BacktestChart({
       },
       yaxis: {
         title: { text: yAxisTitle, font: { size: 11, color: tokens.textMuted } },
-        type: mode === 'value' && logScale ? 'log' : 'linear',
-        ticksuffix: mode === 'value' ? '' : '%',
+        type: (effectiveMode === 'value' || effectiveMode === 'account') && logScale ? 'log' : 'linear',
+        ticksuffix: effectiveMode === 'value' || effectiveMode === 'account' ? '' : '%',
         showgrid: true,
-        zeroline: mode === 'drawdown' || mode === 'weights',
+        zeroline: effectiveMode === 'drawdown' || effectiveMode === 'weights',
       },
       shapes,
       annotations,
     }
-  }, [mode, logScale, baseCurrency, result.split, result.dates, tokens, traces.length])
+  }, [effectiveMode, logScale, baseCurrency, result.split, result.dates, tokens, traces.length])
 
   const subtitle =
-    mode === 'value'
-      ? `Account value over time${showTradeMarkers ? ' with entry/exit markers' : ''}`
-      : mode === 'drawdown'
-        ? 'Percentage decline from each prior peak'
-        : mode === 'exposure'
-          ? 'Total invested share of equity each day'
-          : 'Share of equity held in each asset over time'
+    effectiveMode === 'account'
+      ? 'Account balance with monthly deposits, compared to Holding and total paid in'
+      : effectiveMode === 'value'
+        ? `Time-weighted value over time${showTradeMarkers ? ' with entry/exit markers' : ''}`
+        : effectiveMode === 'drawdown'
+          ? 'Percentage decline from each prior peak'
+          : effectiveMode === 'exposure'
+            ? 'Total invested share of equity each day'
+            : 'Share of equity held in each asset over time'
 
   return (
+    <div id="bt-sec-chart">
     <Card
       title="Strategy Performance"
       subtitle={subtitle}
       actions={
         <div className="bt-chart-actions">
           <div className="segmented" role="group" aria-label="Chart view">
-            {CHART_MODES.map((item) => (
+            {chartModes.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 className="segmented-btn"
-                aria-pressed={mode === item.id}
+                aria-pressed={effectiveMode === item.id}
                 onClick={() => setMode(item.id)}
               >
                 {item.label}
@@ -305,7 +366,7 @@ export default function BacktestChart({
             ))}
           </div>
 
-          {mode === 'value' ? (
+          {effectiveMode === 'value' || effectiveMode === 'account' ? (
             <label htmlFor={logId} className="bt-log-toggle">
               <input
                 id={logId}
@@ -323,9 +384,10 @@ export default function BacktestChart({
         data={traces}
         layout={layout}
         className="bt-main-plot"
-        ariaLabel={`Backtest ${mode} chart from ${result.start} to ${result.end}`}
-        revision={`${mode}-${logScale}-${result.start}-${result.end}`}
+        ariaLabel={`Backtest ${effectiveMode} chart from ${result.start} to ${result.end}`}
+        revision={`${effectiveMode}-${logScale}-${result.start}-${result.end}`}
       />
     </Card>
+    </div>
   )
 }

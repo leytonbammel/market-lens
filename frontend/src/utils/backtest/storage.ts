@@ -47,6 +47,7 @@ export function sanitizeBacktestSettings(raw: unknown): BacktestSettings {
     max_leverage: clampFinite(rec.max_leverage, 0.1, 5, DEFAULT_BACKTEST_SETTINGS.max_leverage),
     allow_short: typeof rec.allow_short === 'boolean' ? rec.allow_short : DEFAULT_BACKTEST_SETTINGS.allow_short,
     borrow_rate: clampFinite(rec.borrow_rate, 0, 1, DEFAULT_BACKTEST_SETTINGS.borrow_rate),
+    deposit: clampFinite(rec.deposit, 0, 1e9, DEFAULT_BACKTEST_SETTINGS.deposit),
     holdout: clampFinite(rec.holdout, 0, 0.8, DEFAULT_BACKTEST_SETTINGS.holdout),
   }
 }

@@ -367,6 +367,25 @@ const FIXTURE_CASES: readonly { id: string; strategy: BlockStrategy }[] = [
       stops: { loss: 0, trail: 0.15, gain: 0, days: 0 },
     }),
   },
+  // 28. Rules: volume above volume average
+  {
+    id: '28-volume-above-avg',
+    strategy: base({
+      style: 'rules',
+      enter: grp('e28', [
+        cond('c28', { kind: 'volume' }, '>', { kind: 'volume_sma', n: 20 }),
+      ]),
+    }),
+  },
+  // 29. Mix: own weights via is_asset()
+  {
+    id: '29-mix-own-weights',
+    strategy: base({
+      style: 'mix',
+      mix: { method: 'own_weights', n: 60, volatility: 0.12, weights: { SPY: 60, TLT: 40 } },
+      rebalance: 'monthly',
+    }),
+  },
 ]
 
 describe('blocks compiler fixture & coverage', () => {
@@ -425,7 +444,12 @@ describe('blocks compiler fixture & coverage', () => {
     for (const o of ALL_OPS) expect(seenOps.has(o), `missing op ${o}`).toBe(true)
     expect([...seenStyles].sort()).toEqual(['mix', 'rotation', 'rules'])
     expect([...seenSizes].sort()).toEqual(['held', 'inverse_volatility', 'slots'])
-    expect([...seenMixes].sort()).toEqual(['equal', 'fixed_volatility', 'inverse_volatility'])
+    expect([...seenMixes].sort()).toEqual([
+      'equal',
+      'fixed_volatility',
+      'inverse_volatility',
+      'own_weights',
+    ])
     expect([...seenRebalances].sort()).toEqual([
       'daily',
       'monthly',

@@ -2,8 +2,10 @@ import type {
   BacktestProblemResponse,
   BacktestRequest,
   BacktestSettings,
+  BacktestSuccessResponse,
   CalendarReturnItem,
   CheckParam,
+  ComparisonSeries,
   ExcludedAsset,
   TradeRow,
 } from '../../api/backtestApi.ts'
@@ -11,6 +13,12 @@ import { serializeCsvRows } from '../csv.ts'
 import { formatFixed, formatSigned } from '../numbers.ts'
 
 export const DASH = '–'
+export const HOLDING_LABEL = 'Holding'
+export const HOLDING_EXPLANATION = 'All assets held in equal weights, rebalanced monthly'
+
+export function getComparisonLabel(comp: Pick<ComparisonSeries, 'id' | 'label'>): string {
+  return comp.id === 'hold' ? HOLDING_LABEL : comp.label
+}
 
 export function formatBacktestPct(
   value: number | null | undefined,
@@ -149,6 +157,7 @@ export function formatAssumptionsSummary(
 ): string {
   const parts: string[] = [
     formatBacktestMoney(settings.capital),
+    ...(settings.deposit > 0 ? [`+${formatBacktestMoney(settings.deposit)}/mo`] : []),
     `fee ${formatFixed(settings.fee * 100, 2)}%`,
     `slippage ${formatFixed(settings.slippage * 100, 2)}%`,
     settings.fill === 'same' ? 'same-close fill' : 'next-close fill',
@@ -364,6 +373,28 @@ export function buildTradesCsv(trades: readonly TradeRow[]): string {
     t.pnl,
     t.costs,
     formatExitReason(t.exit_reason),
+  ])
+  return serializeCsvRows([header, ...rows])
+}
+
+export function buildDailyValuesCsv(result: BacktestSuccessResponse): string {
+  const tickers = Object.keys(result.weights)
+  const dd = computeDrawdownSeries(result.equity)
+  const header: string[] = [
+    'Date',
+    'Value',
+    ...result.comparisons.map((c) => getComparisonLabel(c)),
+    'Drawdown',
+    'Gross Exposure',
+    ...tickers.map((t) => `Weight ${t}`),
+  ]
+  const rows = result.dates.map((date, i) => [
+    date,
+    result.equity[i] ?? null,
+    ...result.comparisons.map((c) => c.values[i] ?? null),
+    dd[i] ?? null,
+    result.gross[i] ?? null,
+    ...tickers.map((t) => result.weights[t]?.[i] ?? null),
   ])
   return serializeCsvRows([header, ...rows])
 }

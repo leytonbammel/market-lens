@@ -38,7 +38,7 @@ test.describe('Backtest view', () => {
     await expect(page.getByText(/ahead of holding all assets equally/i)).toBeVisible()
     await expect(page.getByRole('list', { name: 'Backtest key metrics' })).toBeVisible()
     await expect(page.getByText('+11.8%').first()).toBeVisible()
-    await expect(page.getByText('Hold all: +8.4%')).toBeVisible()
+    await expect(page.getByText('Holding: +8.4%')).toBeVisible()
 
     // Verify chart rendered
     await expect(page.locator('.bt-main-plot .js-plotly-plot')).toBeVisible()
@@ -66,9 +66,9 @@ test.describe('Backtest view', () => {
     await expect(page.getByRole('cell', { name: 'Exit rule' })).toBeVisible()
     await expect(page.getByText('-2.1% / +7.5%')).toBeVisible()
 
-    // Statistics tab includes hold before/after
+    // Statistics tab includes Holding before/after
     await page.getByRole('tab', { name: 'Statistics' }).click()
-    await expect(page.getByRole('columnheader', { name: /Hold after/i })).toBeVisible()
+    await expect(page.getByRole('columnheader', { name: /Holding after/i })).toBeVisible()
 
     // Plots tab
     await page.getByRole('tab', { name: /Plots/i }).click()
@@ -213,5 +213,152 @@ test.describe('Backtest view', () => {
       )
       expect(failing, `axe violations in ${theme} theme`).toEqual([])
     }
+  })
+
+  test('saves, reloads, opens, deletes with undo, and imports/exports strategies', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=SPY,GLD&view=backtest')
+
+    // Name and save the strategy
+    await page.getByLabel('Strategy name').fill('Saved Trend Alpha')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.getByText('Saved "Saved Trend Alpha".')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Saved (1)' })).toBeVisible()
+
+    // Reload page and verify strategy persists in library and can be opened
+    await page.reload()
+    await expect(page.getByRole('button', { name: 'Saved (1)' })).toBeVisible()
+    await page.getByRole('button', { name: 'Saved (1)' }).click()
+    await expect(page.getByRole('button', { name: /Saved Trend Alpha/i })).toBeVisible()
+
+    // Duplicate & delete with undo
+    await page.getByRole('button', { name: 'Duplicate' }).first().click()
+    await expect(page.getByRole('button', { name: 'Saved (2)' })).toBeVisible()
+    await page.getByRole('button', { name: 'Delete' }).first().click()
+    await expect(page.getByRole('button', { name: 'Saved (1)' })).toBeVisible()
+    await page.locator('.bt-undo-toast').getByRole('button', { name: 'Undo' }).click()
+    await expect(page.getByRole('button', { name: 'Saved (2)' })).toBeVisible()
+
+    // Import JSON file with name conflict -> gets "(2)" suffix
+    const importPayload = JSON.stringify({
+      format: 'marketlens-strategies',
+      version: 1,
+      strategies: [
+        {
+          name: 'Saved Trend Alpha',
+          kind: 'script',
+          script: 'enter(close > sma(close, 99))\nallocate("slots")',
+          params: {},
+        },
+      ],
+    })
+    await page.getByLabel('Import strategy JSON file').setInputFiles({
+      name: 'import-test.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(importPayload, 'utf-8'),
+    })
+    await expect(page.getByText(/Imported 1 strategy/i)).toBeVisible()
+    await expect(page.getByLabel('Strategy name')).toHaveValue('Saved Trend Alpha (2)')
+  })
+
+  test('opens a shared strategy URL without overwriting draft or auto-running', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockAllApiRoutes(page)
+
+    const payload = {
+      v: 1,
+      s: {
+        name: 'Shared Breakout Idea',
+        kind: 'script',
+        script: 'enter(close > sma(close, 42))\nallocate("slots")',
+        params: {},
+      },
+      cfg: { deposit: 250 },
+      b: 'SPY',
+    }
+    const token =
+      'p.' +
+      Buffer.from(JSON.stringify(payload), 'utf-8')
+        .toString('base64')
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '')
+
+    await page.goto(`/?t=SPY,GLD&strategy=${encodeURIComponent(token)}`)
+
+    // Automatically switches to Backtest and displays shared banner without overwriting draft or running
+    await expect(page.getByRole('region', { name: 'Shared strategy' })).toBeVisible()
+    await expect(page.getByText('Shared strategy: Shared Breakout Idea')).toBeVisible()
+    await expect(page.getByLabel('Strategy name')).not.toHaveValue('Shared Breakout Idea')
+    await expect(page.getByRole('heading', { name: 'Summary' })).toHaveCount(0)
+
+    // Loading into editor applies the shared strategy
+    await page.getByRole('button', { name: 'Load into editor' }).click()
+    await expect(page.getByLabel('Strategy name')).toHaveValue('Shared Breakout Idea')
+    await expect(page.getByLabel('Strategy script')).toContainText('sma(close, 42)')
+  })
+
+  test('runs 2D sweep heatmap, applies "Use these values", checks stress/walk-forward/account, and compares two runs', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=SPY,GLD&view=backtest')
+
+    // Pick 2-parameter template (Fast / slow average cross)
+    await page.getByLabel('Template').selectOption('ma-cross')
+
+    // Turn on monthly deposit = 500
+    await page.getByRole('button', { name: /Assumptions/i }).click()
+    const depositInput = page.getByLabel('Monthly deposit (0 = off)')
+    await depositInput.fill('500')
+    await depositInput.press('Enter')
+
+    // Run #1
+    await page.getByRole('button', { name: 'Run backtest' }).click()
+    await expect(page.getByRole('heading', { name: 'Summary' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible()
+    await expect(page.getByText(/leave monthly deposits out/i)).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Account', exact: true })).toBeVisible()
+
+    // Changed assumptions (stress)
+    await page.getByRole('button', { name: 'Run assumptions check' }).click()
+    await expect(page.getByText(/5× the costs/i).first()).toBeVisible()
+
+    // Parameters (2D sweep heatmap) & "Use these values"
+    await page.getByRole('tab', { name: 'Parameters' }).click()
+    await page.getByRole('button', { name: 'Run parameter sweep' }).click()
+    await expect(page.getByText(/Best Sharpe expected by luck/i)).toBeVisible()
+    await expect(page.getByText(/50% is what picking at random gives/i)).toBeVisible()
+    await expect(page.locator('#bt-sec-holdup .js-plotly-plot')).toBeVisible()
+
+    const cellSelect = page.getByLabel('Choose tested cell')
+    await cellSelect.selectOption({ index: 1 })
+    await page.getByRole('button', { name: 'Use these values' }).click()
+
+    // Walk-forward tab
+    await page.getByRole('tab', { name: 'Walk-forward' }).click()
+    await expect(page.getByText(/Walk-forward yearly return/i)).toBeVisible()
+
+    // Luck & timing tab
+    await page.getByRole('tab', { name: 'Luck & timing' }).click()
+    await expect(page.getByText(/The same positions at random times did better/i)).toBeVisible()
+
+    // Falls & 1-year tab
+    await page.getByRole('tab', { name: 'Falls & 1-year' }).click()
+    await expect(page.getByRole('heading', { name: 'When markets fell' })).toBeVisible()
+    await expect(page.getByText(/Had you started on any day and held for a year/i)).toBeVisible()
+
+    // Run #2 with a different name so we can compare two runs
+    await page.getByLabel('Strategy name').fill('Fast / slow tuned')
+    await page.getByRole('button', { name: 'Run backtest' }).click()
+    await expect(page.getByText(/You have tried 2 variations/i)).toBeVisible()
+    await expect(page.locator('#bt-sec-compare .js-plotly-plot')).toBeVisible()
+    await expect(page.locator('.bt-compare-metrics-table')).toBeVisible()
   })
 })

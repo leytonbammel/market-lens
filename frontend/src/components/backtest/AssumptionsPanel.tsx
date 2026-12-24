@@ -120,6 +120,16 @@ export default function AssumptionsPanel({
             />
 
             <LabeledNumberField
+              id={`${baseId}-deposit`}
+              label="Monthly deposit (0 = off)"
+              value={settings.deposit}
+              min={0}
+              max={1e9}
+              step={100}
+              onCommit={(val) => onUpdateSettings({ deposit: val })}
+            />
+
+            <LabeledNumberField
               id={`${baseId}-fee`}
               label="Fee (%)"
               value={roundPct(settings.fee)}

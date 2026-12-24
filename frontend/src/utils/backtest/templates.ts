@@ -495,6 +495,55 @@ short_w = where(bottom(ret, picks), -0.5 / picks, 0)
 target(long_w + short_w)
 rebalance("monthly")`,
   },
+  {
+    id: 'pair-trade',
+    name: 'Pair trade',
+    group: 'Long / Short',
+    summary: 'Hold one selected asset long against the other when their log price spread stretches.',
+    explain:
+      'Computes the z-score of the log price difference between the first two selected assets, entering opposite sides when stretched and exiting near zero. Requires short positions enabled.',
+    settings: { allow_short: true },
+    script: `# Pair trade between two assets using is_asset() and series().
+# Requires "Short positions" enabled in Assumptions.
+lookback = param("Spread days", 120, 30, 252, 10)
+entry_z = param("Entry z-score", 1.5, 0.5, 3.0, 0.25)
+exit_z = param("Exit z-score", 0.2, 0.0, 1.0, 0.1)
+z = zscore(log(series("SPY")) - log(series("QQQ")), lookback)
+enter((z < -entry_z and is_asset("SPY")) or (z > entry_z and is_asset("QQQ")))
+enter_short((z > entry_z and is_asset("SPY")) or (z < -entry_z and is_asset("QQQ")))
+exit(abs(z) < exit_z)
+exit_short(abs(z) < exit_z)
+allocate("slots")`,
+  },
+  {
+    id: 'own-weights',
+    name: 'Own weights',
+    group: 'Baseline',
+    summary: 'Set a fixed percentage weight for each selected asset using is_asset().',
+    explain:
+      'Assigns explicit per-asset target weights (e.g. 60/40) and rebalances monthly back to those weights.',
+    script: `# Custom target weight per asset via is_asset().
+w_1 = param("SPY weight (%)", 60, 0, 100, 5)
+w_2 = param("QQQ weight (%)", 40, 0, 100, 5)
+target(where(is_asset("SPY"), w_1 / 100, where(is_asset("QQQ"), w_2 / 100, 0)))
+rebalance("monthly")`,
+  },
+  {
+    id: 'volume-breakout',
+    name: 'Volume breakout',
+    group: 'Trend',
+    summary: 'Enter when price breaks above its recent high on above-average trading volume.',
+    explain:
+      'Combines a price channel breakout with a volume confirmation filter (volume above its moving average). Works on Yahoo tickers with volume history.',
+    script: `# Volume breakout: price breaks prior high while volume beats its moving average.
+breakout_n = param("Breakout days", 20, 5, 100, 5)
+vol_n = param("Volume avg days", 20, 5, 100, 5)
+vol_mult = param("Volume multiple", 1.2, 0.8, 3.0, 0.1)
+exit_n = param("Exit low days", 10, 5, 60, 5)
+enter((close > lag(highest(close, breakout_n), 1)) and (volume > sma(volume, vol_n) * vol_mult))
+exit(close < lag(lowest(close, exit_n), 1))
+allocate("slots")`,
+  },
 ] as const
 
 export const SUGGESTED_TEMPLATE_IDS = ['trend-sma', 'momentum-rotation', 'inv-vol'] as const
@@ -505,4 +554,66 @@ export function getTemplateById(id: string): BacktestTemplate | undefined {
 
 export function getDefaultTemplate(): BacktestTemplate {
   return BACKTEST_TEMPLATES[1] // Price above long average
+}
+
+/**
+ * Resolve dynamic templates that depend on the currently selected assets
+ * (Pair trade uses first 2 selected assets; Own weights fills from selected assets).
+ */
+export function resolveTemplateForTickers(
+  template: BacktestTemplate,
+  selectedTickers: readonly string[]
+): BacktestTemplate {
+  const usable = selectedTickers.filter((t) => t.trim().length > 0)
+  if (template.id === 'pair-trade') {
+    const a = usable[0] ?? 'SPY'
+    const b = usable[1] ?? (a === 'QQQ' ? 'SPY' : 'QQQ')
+    const qa = JSON.stringify(a)
+    const qb = JSON.stringify(b)
+    return {
+      ...template,
+      script: `# Pair trade between ${a} and ${b} using is_asset() and series().
+# Requires "Short positions" enabled in Assumptions.
+lookback = param("Spread days", 120, 30, 252, 10)
+entry_z = param("Entry z-score", 1.5, 0.5, 3.0, 0.25)
+exit_z = param("Exit z-score", 0.2, 0.0, 1.0, 0.1)
+z = zscore(log(series(${qa})) - log(series(${qb})), lookback)
+enter((z < -entry_z and is_asset(${qa})) or (z > entry_z and is_asset(${qb})))
+enter_short((z > entry_z and is_asset(${qa})) or (z < -entry_z and is_asset(${qb})))
+exit(abs(z) < exit_z)
+exit_short(abs(z) < exit_z)
+allocate("slots")`,
+    }
+  }
+  if (template.id === 'own-weights') {
+    const picks = usable.length > 0 ? usable.slice(0, 8) : ['SPY', 'TLT']
+    const defaults =
+      picks.length === 1
+        ? [100]
+        : picks.length === 2
+          ? [60, 40]
+          : picks.map((_, i) =>
+              i === 0
+                ? 100 - Math.floor(100 / picks.length) * (picks.length - 1)
+                : Math.floor(100 / picks.length)
+            )
+    const lines = ['# Custom target weight per asset via is_asset().']
+    const vars: Array<{ ticker: string; v: string }> = []
+    picks.forEach((ticker, idx) => {
+      const v = `w_${idx + 1}`
+      vars.push({ ticker, v })
+      lines.push(`${v} = param(${JSON.stringify(`${ticker} weight (%)`)}, ${defaults[idx]}, 0, 100, 5)`)
+    })
+    let expr = '0'
+    for (let i = vars.length - 1; i >= 0; i -= 1) {
+      expr = `where(is_asset(${JSON.stringify(vars[i].ticker)}), ${vars[i].v} / 100, ${expr})`
+    }
+    lines.push(`target(${expr})`)
+    lines.push('rebalance("monthly")')
+    return {
+      ...template,
+      script: lines.join('\n'),
+    }
+  }
+  return template
 }

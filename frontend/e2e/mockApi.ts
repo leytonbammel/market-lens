@@ -493,20 +493,43 @@ export async function mockAllApiRoutes(page: Page) {
         })
       }
       const series = script.includes('FRED:T10Y2Y') ? ['FRED:T10Y2Y'] : []
+      const paramMatches = Array.from(
+        script.matchAll(
+          /param\(\s*"([^"]+)"\s*,\s*([-0-9.]+)\s*,\s*([-0-9.]+)\s*,\s*([-0-9.]+)(?:\s*,\s*([-0-9.]+))?\s*\)/g
+        )
+      )
+      const parsedParams =
+        paramMatches.length > 0
+          ? paramMatches.map((m) => {
+              const defVal = Number(m[2])
+              const minVal = Number(m[3])
+              const maxVal = Number(m[4])
+              const stepVal = m[5] ? Number(m[5]) : 1
+              return {
+                name: m[1],
+                default: defVal,
+                min: minVal,
+                max: maxVal,
+                step: stepVal,
+                whole: Number.isInteger(defVal) && Number.isInteger(stepVal),
+                value: defVal,
+              }
+            })
+          : [
+              {
+                name: 'Trend days',
+                default: 200,
+                min: 20,
+                max: 300,
+                step: 10,
+                whole: true,
+                value: 200,
+              },
+            ]
       return json({
         ok: true,
         error: null,
-        params: [
-          {
-            name: 'Trend days',
-            default: 200,
-            min: 20,
-            max: 300,
-            step: 10,
-            whole: true,
-            value: 200,
-          },
-        ],
+        params: parsedParams,
         series,
         lookback_days: 200,
         style: script.includes('target(') ? 'target' : 'rules',
@@ -514,21 +537,187 @@ export async function mockAllApiRoutes(page: Page) {
       })
     }
 
+    if (path === '/backtest/stress' && route.request().method() === 'POST') {
+      return json({
+        reason: null,
+        base: {
+          total_return: 0.118,
+          ann_return: 0.285,
+          ann_vol: 0.105,
+          sharpe: 1.85,
+          max_drawdown: -0.028,
+          trades: 8,
+        },
+        groups: [
+          {
+            id: 'costs',
+            rows: [
+              { label: 'No costs', total_return: 0.125, ann_return: 0.30, ann_vol: 0.105, sharpe: 1.95, max_drawdown: -0.025, trades: 8 },
+              { label: '2× the costs', total_return: 0.11, ann_return: 0.265, ann_vol: 0.105, sharpe: 1.72, max_drawdown: -0.03, trades: 8 },
+              { label: '5× the costs', total_return: 0.09, ann_return: 0.215, ann_vol: 0.105, sharpe: 1.4, max_drawdown: -0.038, trades: 8 },
+            ],
+          },
+          {
+            id: 'delay',
+            rows: [
+              { label: '1 day later', total_return: 0.105, ann_return: 0.255, ann_vol: 0.106, sharpe: 1.65, max_drawdown: -0.032, trades: 8 },
+              { label: '2 days later', total_return: 0.095, ann_return: 0.23, ann_vol: 0.108, sharpe: 1.5, max_drawdown: -0.035, trades: 8 },
+            ],
+          },
+        ],
+      })
+    }
+
+    if (path === '/backtest/sweep' && route.request().method() === 'POST') {
+      const body = route.request().postDataJSON() as {
+        grid?: Record<string, number[]>
+      } | null
+      const grid = body?.grid ?? { 'Trend days': [50, 100, 200] }
+      const keys = Object.keys(grid)
+      const combos: Array<Record<string, number>> = []
+      if (keys.length === 1) {
+        for (const v of grid[keys[0]]) combos.push({ [keys[0]]: v })
+      } else if (keys.length >= 2) {
+        for (const a of grid[keys[0]]) {
+          for (const b of grid[keys[1]]) {
+            combos.push({ [keys[0]]: a, [keys[1]]: b })
+          }
+        }
+      }
+      const cells = combos.map((params, idx) => ({
+        params,
+        error: null,
+        total_return: 0.08 + (idx % 5) * 0.025,
+        ann_return: 0.18 + (idx % 5) * 0.04,
+        ann_vol: 0.105,
+        sharpe: 1.1 + (idx % 5) * 0.25,
+        max_drawdown: -0.045 + (idx % 3) * 0.008,
+        trades: 6 + idx,
+      }))
+      return json({
+        reason: null,
+        start: SAMPLE_DATES[0],
+        end: SAMPLE_DATES[SAMPLE_DATES.length - 1],
+        grid,
+        cells,
+        hold: {
+          total_return: 0.084,
+          ann_return: 0.2,
+          ann_vol: 0.132,
+          sharpe: 1.35,
+          max_drawdown: -0.045,
+          trades: 0,
+        },
+        overfit_share: 0.28,
+        luck_sharpe: 0.42,
+        walk_forward: {
+          folds: [
+            {
+              start: SAMPLE_DATES[2],
+              end: SAMPLE_DATES[4],
+              params: combos[0] ?? {},
+              total_return: 0.045,
+              sharpe: 1.5,
+              hold_return: 0.032,
+            },
+            {
+              start: SAMPLE_DATES[4],
+              end: SAMPLE_DATES[5],
+              params: combos[combos.length - 1] ?? {},
+              total_return: 0.038,
+              sharpe: 1.7,
+              hold_return: 0.028,
+            },
+          ],
+          dates: SAMPLE_DATES.slice(2),
+          values: [100, 101.8, 104.5, 108.4],
+          hold_values: [100, 100.9, 103.2, 106.1],
+          metrics: {
+            start: SAMPLE_DATES[2],
+            end: SAMPLE_DATES[5],
+            total_return: 0.084,
+            ann_return: 0.24,
+            ann_vol: 0.1,
+            sharpe: 1.6,
+            sortino: 2.0,
+            calmar: 2.5,
+            max_drawdown: -0.02,
+            longest_fall_days: 15,
+            best_day: 0.02,
+            worst_day: -0.01,
+          },
+          hold_metrics: {
+            start: SAMPLE_DATES[2],
+            end: SAMPLE_DATES[5],
+            total_return: 0.061,
+            ann_return: 0.18,
+            ann_vol: 0.12,
+            sharpe: 1.2,
+            sortino: 1.5,
+            calmar: 1.8,
+            max_drawdown: -0.035,
+            longest_fall_days: 22,
+            best_day: 0.022,
+            worst_day: -0.015,
+          },
+        },
+      })
+    }
+
     if (path === '/backtest' && route.request().method() === 'POST') {
       const body = route.request().postDataJSON() as {
         script?: string
+        params?: Record<string, number>
         tickers?: string[]
         start?: string
         end?: string
+        settings?: { capital?: number; deposit?: number }
         benchmark?: string | null
       } | null
+      const script = body?.script ?? ''
       const tickers = (body?.tickers ?? ['SPY', 'GLD']).filter(isInvestableTicker)
-      const isBust = Boolean(body?.script?.includes('MOCK_BUST'))
+      const isBust = Boolean(script.includes('MOCK_BUST'))
+      const deposit = body?.settings?.deposit ?? 0
+      const capital = body?.settings?.capital ?? 10000
       const weights: Record<string, number[]> = {}
       const w = tickers.length > 0 ? 1 / tickers.length : 0
       tickers.forEach((t) => {
         weights[t] = SAMPLE_DATES.map(() => w)
       })
+      const paramMatches = Array.from(
+        script.matchAll(
+          /param\(\s*"([^"]+)"\s*,\s*([-0-9.]+)\s*,\s*([-0-9.]+)\s*,\s*([-0-9.]+)(?:\s*,\s*([-0-9.]+))?\s*\)/g
+        )
+      )
+      const parsedParams =
+        paramMatches.length > 0
+          ? paramMatches.map((m) => {
+              const name = m[1]
+              const defVal = Number(m[2])
+              const minVal = Number(m[3])
+              const maxVal = Number(m[4])
+              const stepVal = m[5] ? Number(m[5]) : 1
+              return {
+                name,
+                default: defVal,
+                min: minVal,
+                max: maxVal,
+                step: stepVal,
+                whole: Number.isInteger(defVal) && Number.isInteger(stepVal),
+                value: body?.params?.[name] ?? defVal,
+              }
+            })
+          : [
+              {
+                name: 'Trend days',
+                default: 200,
+                min: 20,
+                max: 300,
+                step: 10,
+                whole: true,
+                value: body?.params?.['Trend days'] ?? 200,
+              },
+            ]
       return json({
         reason: null,
         start: SAMPLE_DATES[0],
@@ -538,22 +727,24 @@ export async function mockAllApiRoutes(page: Page) {
         bust: isBust,
         tickers,
         excluded: [],
-        params: [
-          {
-            name: 'Trend days',
-            default: 200,
-            min: 20,
-            max: 300,
-            step: 10,
-            whole: true,
-            value: 200,
-          },
-        ],
+        params: parsedParams,
         warnings: isBust ? ['The account was wiped out on 2025-11-01. The test stops there.'] : [],
         dates: SAMPLE_DATES,
         equity: isBust
           ? [10000, 6000, 3000, 1000, 0, 0]
           : [10000, 10250, 10420, 10310, 10740, 11180],
+        account:
+          deposit > 0
+            ? {
+                values: SAMPLE_DATES.map((_, idx) => capital + idx * deposit + idx * 220),
+                hold_values: SAMPLE_DATES.map((_, idx) => capital + idx * deposit + idx * 150),
+                paid_in: SAMPLE_DATES.map((_, idx) => capital + idx * deposit),
+                final_value: capital + 5 * deposit + 1100,
+                hold_final_value: capital + 5 * deposit + 750,
+                total_paid_in: capital + 5 * deposit,
+                money_weighted_return: 0.24,
+              }
+            : null,
         gross: [0.5, 1.0, 1.0, 0.5, 1.0, 1.0],
         weights,
         metrics: {
@@ -717,7 +908,46 @@ export async function mockAllApiRoutes(page: Page) {
         calendar: isBust
           ? null
           : sampleCalendarReturns([0.025, 0.0166, -0.0106, 0.0417, 0.041]),
-        resampled: null,
+        resampled: isBust
+          ? null
+          : {
+              paths: 1000,
+              total_return: { '5': 0.02, '25': 0.07, '50': 0.11, '75': 0.15, '95': 0.22 },
+              max_drawdown: { '5': -0.09, '25': -0.06, '50': -0.04, '75': -0.025, '95': -0.015 },
+              loss_share: 0.08,
+            },
+        falls: [
+          {
+            start: SAMPLE_DATES[2],
+            low: SAMPLE_DATES[3],
+            end: SAMPLE_DATES[4],
+            hold: -0.062,
+            strategy: -0.021,
+            strategy_worst: -0.028,
+          },
+        ],
+        rolling_year: isBust
+          ? null
+          : {
+              dates: SAMPLE_DATES.slice(2),
+              strategy: [0.11, 0.14, 0.12, 0.18],
+              hold: [0.08, 0.1, 0.09, 0.13],
+              summary: {
+                strategy: { worst: 0.05, median: 0.13, best: 0.21, loss_share: 0.0 },
+                hold: { worst: -0.02, median: 0.09, best: 0.16, loss_share: 0.05 },
+              },
+              ahead_share: 0.72,
+            },
+        timing: isBust
+          ? null
+          : {
+              tries: 500,
+              better_share: 0.12,
+              actual: 0.285,
+              median: 0.16,
+              low: 0.04,
+              high: 0.27,
+            },
         risk_free: null,
         plots: [
           {

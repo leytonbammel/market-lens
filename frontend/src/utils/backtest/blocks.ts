@@ -11,6 +11,8 @@ import {
 
 export type OperandKind =
   | 'price'
+  | 'volume'
+  | 'volume_sma'
   | 'number'
   | 'sma'
   | 'ema'
@@ -67,7 +69,12 @@ export interface BlockStrategy {
   size: { method: 'slots' | 'held' | 'inverse_volatility'; n: number }
   limit: { count: number; by: Operand | null } | null
   rotation: { score: Operand; keep: number; order: 'highest' | 'lowest'; onlyIf: Group | null }
-  mix: { method: 'equal' | 'inverse_volatility' | 'fixed_volatility'; n: number; volatility: number }
+  mix: {
+    method: 'equal' | 'inverse_volatility' | 'fixed_volatility' | 'own_weights'
+    n: number
+    volatility: number
+    weights?: Record<string, number>
+  }
   rebalance: 'signal' | 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly'
   rebalanceDrift?: number
   stops: { loss: number; trail: number; gain: number; days: number }
@@ -88,6 +95,7 @@ export type BlockParamTarget =
   | { kind: 'rotation_keep' }
   | { kind: 'mix_n' }
   | { kind: 'mix_volatility' }
+  | { kind: 'mix_weight'; ticker: string }
   | { kind: 'rebalance_drift' }
   | { kind: 'stop_loss' }
   | { kind: 'stop_trail' }
@@ -124,6 +132,7 @@ const MIX_SET = new Set<BlockStrategy['mix']['method']>([
   'equal',
   'inverse_volatility',
   'fixed_volatility',
+  'own_weights',
 ])
 const OPERAND_SET = new Set<OperandKind>(ALL_OPERAND_KINDS)
 const OP_SET = new Set<Op>(ALL_OPS)
@@ -257,6 +266,8 @@ const SECTION_VAR: Record<GroupSection, string> = {
 
 const OPERAND_VAR_STEM: Record<OperandKind, string> = {
   price: 'price',
+  volume: 'vol',
+  volume_sma: 'vol_avg',
   number: 'level',
   sma: 'sma',
   ema: 'ema',
@@ -358,6 +369,7 @@ class Compiler {
         : ''
 
     if (operand.kind === 'price') return src
+    if (operand.kind === 'volume') return 'volume'
     if (operand.kind === 'month') return 'month()'
     if (operand.kind === 'weekday') return 'weekday()'
     if (operand.kind === 'macd') {
@@ -418,6 +430,9 @@ class Compiler {
         break
       case 'rank_roc':
         this.lines.push(`${v} = rank(roc(close, ${nExpr}))`)
+        break
+      case 'volume_sma':
+        this.lines.push(`${v} = sma(volume, ${nExpr})`)
         break
       default:
         this.lines.push(`${v} = ${operand.kind}(${src}, ${nExpr})`)
@@ -698,6 +713,31 @@ export function compileBlocksWithMap(strategy: BlockStrategy): CompiledBlocks {
       c.lines.push(`vol = volatility(close, ${nVar})`)
       c.lines.push('inv_vol = where(vol > 0, 1 / vol, 0)')
       c.lines.push('target(normalize(inv_vol))')
+    } else if (strategy.mix.method === 'own_weights') {
+      const entries = Object.entries(strategy.mix.weights ?? {}).filter(
+        ([ticker, val]) => ticker.trim().length > 0 && Number.isFinite(val)
+      )
+      if (entries.length === 0) {
+        c.lines.push('target(normalize(where(known(close), 1, 0)))')
+      } else {
+        const vars: Array<{ ticker: string; varName: string }> = []
+        for (const [ticker, pct] of entries) {
+          const canon = canonicalTicker(ticker)
+          const safeVar = `w_${canon.replace(/[^A-Za-z0-9]/g, '_').toLowerCase()}`
+          const varName = c.emitParam(
+            safeVar,
+            `${canon} weight (%)`,
+            computeBounds(pct, 0, 100, 5, 0, 500, false),
+            { kind: 'mix_weight', ticker: canon }
+          )
+          vars.push({ ticker: canon, varName })
+        }
+        let expr = '0'
+        for (let i = vars.length - 1; i >= 0; i -= 1) {
+          expr = `where(is_asset(${JSON.stringify(vars[i].ticker)}), ${vars[i].varName} / 100, ${expr})`
+        }
+        c.lines.push(`target(${expr})`)
+      }
     } else {
       const targetVolVar = c.emitParam(
         'target_vol',
@@ -811,6 +851,8 @@ export function getBlockParamValue(
       return strategy.mix.n
     case 'mix_volatility':
       return strategy.mix.volatility
+    case 'mix_weight':
+      return strategy.mix.weights?.[target.ticker]
     case 'rebalance_drift':
       return strategy.rebalanceDrift
     case 'stop_loss':
@@ -948,6 +990,14 @@ export function applyBlockParamValue(
       return { ...strategy, mix: { ...strategy.mix, n: Math.round(value) } }
     case 'mix_volatility':
       return { ...strategy, mix: { ...strategy.mix, volatility: value } }
+    case 'mix_weight':
+      return {
+        ...strategy,
+        mix: {
+          ...strategy.mix,
+          weights: { ...(strategy.mix.weights ?? {}), [target.ticker]: value },
+        },
+      }
     case 'rebalance_drift':
       return { ...strategy, rebalanceDrift: value }
     case 'stop_loss':
@@ -1103,7 +1153,7 @@ export function validateBlocks(strategy: BlockStrategy): BlockValidationIssue[] 
     }
     if (strategy.rotation.onlyIf) checkGroup(strategy.rotation.onlyIf, 1)
   } else {
-    if (strategy.mix.method !== 'equal') {
+    if (strategy.mix.method === 'inverse_volatility' || strategy.mix.method === 'fixed_volatility') {
       if (!Number.isInteger(strategy.mix.n) || strategy.mix.n < 2 || strategy.mix.n > MAX_WINDOW) {
         issues.push({ id: 'mix', message: `Volatility bars must be between 2 and ${MAX_WINDOW}.` })
       }
@@ -1111,6 +1161,19 @@ export function validateBlocks(strategy: BlockStrategy): BlockValidationIssue[] 
     if (strategy.mix.method === 'fixed_volatility') {
       if (!Number.isFinite(strategy.mix.volatility) || strategy.mix.volatility <= 0 || strategy.mix.volatility > 5) {
         issues.push({ id: 'mix', message: 'Target volatility must be between 1% and 500%.' })
+      }
+    }
+    if (strategy.mix.method === 'own_weights') {
+      const weights = strategy.mix.weights ?? {}
+      const entries = Object.entries(weights)
+      if (entries.length === 0) {
+        issues.push({ id: 'mix', message: 'Set at least one asset weight for Own weights.' })
+      } else {
+        for (const [ticker, val] of entries) {
+          if (!Number.isFinite(val) || val < 0 || val > 500) {
+            issues.push({ id: 'mix', message: `${ticker} weight must be between 0% and 500%.` })
+          }
+        }
       }
     }
   }
@@ -1280,6 +1343,17 @@ export function sanitizeBlocks(raw: unknown): BlockStrategy | null {
     typeof mixRec.method === 'string' && MIX_SET.has(mixRec.method as BlockStrategy['mix']['method'])
       ? (mixRec.method as BlockStrategy['mix']['method'])
       : def.mix.method
+  const rawWeights =
+    mixRec.weights && typeof mixRec.weights === 'object' && !Array.isArray(mixRec.weights)
+      ? (mixRec.weights as Record<string, unknown>)
+      : {}
+  const cleanWeights: Record<string, number> = {}
+  for (const [k, v] of Object.entries(rawWeights)) {
+    const canon = canonicalTicker(k)
+    if (canon && TICKER_RE.test(canon) && typeof v === 'number' && Number.isFinite(v)) {
+      cleanWeights[canon] = Math.min(500, Math.max(0, v))
+    }
+  }
   const mix: BlockStrategy['mix'] = {
     method: mixMethod,
     n:
@@ -1290,6 +1364,7 @@ export function sanitizeBlocks(raw: unknown): BlockStrategy | null {
       typeof mixRec.volatility === 'number' && Number.isFinite(mixRec.volatility)
         ? Math.min(5, Math.max(0.01, mixRec.volatility))
         : def.mix.volatility,
+    weights: cleanWeights,
   }
 
   const rebalance: BlockStrategy['rebalance'] =
@@ -1340,6 +1415,10 @@ function describeOperand(op: Operand, peerKind?: OperandKind): string {
   switch (op.kind) {
     case 'price':
       return tickerPrefix ? `${op.ticker} price` : 'price'
+    case 'volume':
+      return 'volume'
+    case 'volume_sma':
+      return `${n}-bar average volume`
     case 'number':
       return peerKind && isPercentOperand(peerKind)
         ? fmtPct(op.value ?? 0)
@@ -1470,7 +1549,11 @@ export function describeBlocks(strategy: BlockStrategy): string {
       ? 'equal weights'
       : strategy.mix.method === 'inverse_volatility'
         ? `inverse ${strategy.mix.n}-bar volatility weights`
-        : `${fmtPct(strategy.mix.volatility)} volatility target (${strategy.mix.n}-bar volatility)`
+        : strategy.mix.method === 'own_weights'
+          ? `custom weights (${Object.entries(strategy.mix.weights ?? {})
+              .map(([t, w]) => `${t} ${fmtNum(w)}%`)
+              .join(', ') || 'none set'})`
+          : `${fmtPct(strategy.mix.volatility)} volatility target (${strategy.mix.n}-bar volatility)`
   const reb = describeRebalance(strategy.rebalance, strategy.rebalanceDrift)
   return `Hold all selected assets with ${mixText}, ${reb}.${stopsText}`
 }

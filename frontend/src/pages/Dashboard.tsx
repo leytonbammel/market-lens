@@ -35,6 +35,7 @@ import { useResolvedTheme } from '../hooks/useTheme.ts'
 import { useUrlSync } from '../hooks/useUrlSync.ts'
 import { useBacktestStore } from '../store/useBacktestStore.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
+import { decodeSharedStrategy, STRATEGY_URL_PARAM } from '../utils/backtest/shareLink.ts'
 import { getBacktestLoadPlan } from '../utils/backtest/loading.ts'
 import { getRatesToLoad, withRateStatuses } from '../utils/currency.ts'
 import { formatRangeToggleLabel } from '../utils/dates.ts'
@@ -52,6 +53,32 @@ export default function Dashboard() {
   const focusPair = useMarketStore((s) => s.focusPair)
   const activeView = useMarketStore((s) => s.activeView)
   const setActiveView = useMarketStore((s) => s.setActiveView)
+  const initialSharedTokenRef = useRef<string | null>(
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get(STRATEGY_URL_PARAM)
+      : null
+  )
+
+  useEffect(() => {
+    const token = initialSharedTokenRef.current
+    if (!token) return
+    initialSharedTokenRef.current = null
+    setActiveView('backtest')
+    let cancelled = false
+    void decodeSharedStrategy(token).then((payload) => {
+      if (cancelled) return
+      if (payload) {
+        useBacktestStore.getState().setPendingSharedStrategy(payload, null)
+      } else {
+        useBacktestStore
+          .getState()
+          .setPendingSharedStrategy(null, 'The shared strategy link could not be decoded.')
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [setActiveView])
   const setFocusPair = useMarketStore((s) => s.setFocusPair)
   const swapFocusPair = useMarketStore((s) => s.swapFocusPair)
   const dateRange = useResolvedDateRange()

@@ -31,6 +31,22 @@ export const BACKTEST_REFERENCE: readonly FunctionRefItem[] = [
     insertText: 'close',
   },
   {
+    name: 'volume',
+    group: 'Data & Inputs',
+    signature: 'volume',
+    summary: 'Daily traded volume for each asset (Yahoo tickers only; unknown elsewhere).',
+    example: 'volume > sma(volume, 20) * 1.5',
+    insertText: 'volume',
+  },
+  {
+    name: 'is_asset',
+    group: 'Data & Inputs',
+    signature: 'is_asset("TICKER")',
+    summary: 'True only for the named asset; useful for pair trades and custom per-asset weights.',
+    example: 'where(is_asset("SPY"), 0.6, 0.4)',
+    insertText: 'is_asset("SPY")',
+  },
+  {
     name: 'series',
     group: 'Data & Inputs',
     signature: 'series("TICKER")',
