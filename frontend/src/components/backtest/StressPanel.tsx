@@ -110,7 +110,7 @@ export default function StressPanel({
       {error ? (
         <div className="bt-notice bt-notice--critical" role="alert">
           <span>Could not run assumptions check: {error.message}</span>
-          <button type="button" className="btn btn-sm" onClick={onRun}>
+          <button type="button" className="btn btn-sm" disabled={isLoading} onClick={onRun}>
             Retry
           </button>
         </div>

@@ -115,7 +115,7 @@ async def _run(mode: str, request: BacktestRequest) -> dict[str, Any]:
         body = json.dumps(request.model_dump(mode="json"), sort_keys=True)
         digest = hashlib.sha256(body.encode()).hexdigest()[:32]
         versions = await price_key(everything, request.base, request.rf)
-        key = f"backtest:v7:{mode}:{digest}:{versions}:{date.today()}"
+        key = f"backtest:v8:{mode}:{digest}:{versions}:{date.today()}"
         return await cached(
             key,
             lambda: backtest_run.execute(

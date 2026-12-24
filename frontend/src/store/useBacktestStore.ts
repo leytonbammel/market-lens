@@ -99,8 +99,17 @@ function sameParams(a: Record<string, number>, b: Record<string, number>): boole
  * worth keeping, and must not push out the one the user wrote. */
 function scriptToKeep(cur: Strategy): KeptScript | null {
   const earlier = cur.keptScript ?? null
-  if (cur.kind !== 'script' || !cur.script.trim() || cur.script === cur.generatedScript) return earlier
+  if (cur.kind !== 'script' || !cur.script.trim()) return earlier
+  // Parameters the user tuned on a generated script count as theirs, but never replace a script of their own.
+  const tuned = !earlier && Object.keys(cur.params).length > 0
+  if (cur.script === cur.generatedScript && !tuned) return earlier
   return { script: cur.script, params: { ...cur.params } }
+}
+
+/** Loading a second template straight after the first must not drop the way back to unsaved work. */
+function stillUndoable(earlier: ReplacedDraftUndo | null, label: string): ReplacedDraftUndo | null {
+  if (!earlier) return null
+  return { ...earlier, label: `${label}. Undo brings back "${earlier.strategy.name}"` }
 }
 
 export interface BacktestState {
@@ -239,7 +248,9 @@ export const useBacktestStore = create<BacktestState>()(
                   dirty: state.dirty,
                   market: options?.marketUndo,
                 }
-              : null,
+              : undoLabel
+                ? stillUndoable(state.replacedDraftUndo, undoLabel)
+                : null,
           dirty: Boolean(options?.markDirty),
           strategy: {
             ...strategy,
@@ -646,7 +657,7 @@ export const useBacktestStore = create<BacktestState>()(
                     benchmark: state.benchmark,
                     dirty: state.dirty,
                   }
-                : null,
+                : stillUndoable(state.replacedDraftUndo, undoLabel ?? `Loaded template "${template.name}"`),
             dirty: false,
             detachedBlocksUndo: null,
             blockParamBaseline: blocks ? extractBlockParamValues(blocks) : {},

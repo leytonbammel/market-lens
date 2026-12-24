@@ -26,7 +26,7 @@ def activity(prepared: Prepared, script: str, params: Mapping[str, float]) -> li
     context = Context(market.index, market.close, market.series, {}, tuple(market.tickers), market.volume)
 
     def share(value: Val) -> float | None:
-        return stats._num(float((value.data[rows][traded] == 1).mean())) if traded.any() else None
+        return stats._num(float((value.data[rows][traded] == 1).mean()), 8) if traded.any() else None
 
     try:
         calls = _Form(params).run(parse(script))
@@ -74,13 +74,17 @@ def explain(prepared: Prepared, rules: list[dict[str, Any]], trades: int, kept_o
                 text += f" Its conditions were never true together. How often each was true: {each}."
                 break
         return [text]
-    if not trades and program.enter is not None and program.exit is not None:
-        enter, leave = (v.data[rows][traded] == 1 for v in (program.enter, program.exit))
-        if enter.any() and leave[enter].all():
-            return [
-                "Whenever the entry rule was true the exit rule was true as well, and exit comes "
-                "first, so nothing was held."
-            ]
+    sides = ((program.enter, program.exit), (program.enter_short, program.exit_short))
+    never = []  # for each side with an entry rule, whether its exit rule always came first
+    for enter, leave in sides:
+        if enter is not None:
+            wanted = enter.data[rows][traded] == 1
+            never.append(leave is not None and bool((leave.data[rows][traded] == 1)[wanted].all()))
+    if not trades and never and all(never):
+        return [
+            "Whenever the entry rule was true the exit rule was true as well, and exit comes "
+            "first, so nothing was held."
+        ]
     days = int(traded.sum())
     if days and kept_out / days >= WAITING_SHARE:
         return [

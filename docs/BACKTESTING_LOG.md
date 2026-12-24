@@ -47,13 +47,14 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
   conditions was), exit always came first, or a stop kept assets waiting for the rule to restart.
 - More script errors name the fix: `macd_hist`, Bollinger bands, `stoch`, `adx`, `bars_held`,
   `entry_price`, `cooldown`, `weekly(...)`, `enter(..., size=...)`, `if` on daily data.
-
-## In progress
-- `rules` in the response has how often each rule and each of its conditions was true; the page does not
-  show it yet.
+- Statistics shows how often each rule and each of its conditions was true.
+- Review of the last changes. Fixed: unsaved work lost after two template picks in a row, a rule true on
+  very few days called "never true", waiting after a stop counted while the position limit was reached.
 
 ## Ideas, by value
 - Open, high and low prices: intraday stops and fills at the open. Needs a database change.
 
 ## Known limits
 - A test that ends inside a halt of more than 10 days closes that asset as "no more prices".
+- The browser test "Enter adds the first match even before the results arrive" failed once in a full run
+  (2026-12-24) and passed 40 of 40 alone; cause unknown.

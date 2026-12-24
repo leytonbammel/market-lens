@@ -1278,9 +1278,11 @@ test.describe('Backtest view', () => {
     expect(calls).toEqual(['stress'])
     hold = false
     await all.click()
+    // The button also gives way to Cancel while the checks run, so wait for the results first.
+    await expect(section.getByRole('list', { name: 'Robustness checklist' })).not.toContainText('Not run')
+    await expect(section.getByRole('button', { name: 'Cancel checks' })).toHaveCount(0)
     await expect(all).toHaveCount(0)
     expect(calls).toEqual(['stress', 'stress', 'sweep'])
-    await expect(section.getByRole('list', { name: 'Robustness checklist' })).not.toContainText('Not run')
   })
 
   test('shows how often each rule was true in the Statistics tab only, also at 390px', async ({

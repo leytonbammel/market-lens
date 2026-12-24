@@ -8,7 +8,7 @@ from services.backtest import Settings
 DAYS = pd.bdate_range("2015-01-01", periods=600)
 
 
-def run(script, params=None, frame=None):
+def run(script, params=None, frame=None, settings=Settings()):
     if frame is None:
         steps = np.random.default_rng(3).normal(0.0004, 0.01, (len(DAYS), 2))
         frame = pd.DataFrame(100 * np.exp(steps.cumsum(axis=0)), DAYS, ["A", "B"])
@@ -16,7 +16,7 @@ def run(script, params=None, frame=None):
     span = frame.index[0].date(), frame.index[-1].date()
     prepared, reason = backtest.prepare(market, script, params or {}, *span)
     assert reason is None
-    out = backtest.report(prepared, Settings(), None, None, span)
+    out = backtest.report(prepared, settings, None, None, span)
     rules = backtest_rules.activity(prepared, script, params or {})
     return rules, backtest_rules.explain(prepared, rules, len(out["trades"]), out["kept_out"]), out, frame
 
@@ -54,6 +54,32 @@ def test_an_entry_that_never_happens_is_explained():
 def test_an_exit_that_always_comes_first_is_explained():
     _, warnings, out, _ = run("enter(close > sma(close, 20))\nexit(close > 0)")
     assert out["trades"] == [] and "exit comes first" in warnings[0]
+
+
+def test_an_exit_that_always_comes_first_is_explained_for_shorts():
+    _, warnings, out, _ = run("enter_short(close > 0)\nexit_short(close > 0)", settings=Settings(allow_short=True))
+    assert out["trades"] == [] and "exit comes first" in warnings[0]
+    both = "enter(close > 0)\nexit(close > 0)\nenter_short(close < 0)\nexit_short(close > 0)"
+    assert "exit comes first" in run(both, settings=Settings(allow_short=True))[1][0]
+
+
+def test_a_rule_that_was_true_once_is_not_called_never_true():
+    days = pd.bdate_range("1995-01-02", periods=7000)
+    values = np.full((len(days), 4), 100.0)
+    values[-1, 0] = 200.0
+    rules, warnings, out, _ = run("enter(close > 150)", frame=pd.DataFrame(values, days, list("ABCD")))
+    assert out["trades"] == [] and 0 < rules[0]["share"] < 0.00005
+    assert warnings == []
+
+
+def test_waiting_is_not_counted_while_the_position_limit_is_reached():
+    values = np.full((len(DAYS), 2), 100.0)
+    values[10:, 0] = 80.0
+    script = "enter(close > 0)\nstop_loss(0.05)\nmax_positions(1, 0 - close)"
+    frame = pd.DataFrame(values, DAYS, ["A", "B"])
+    _, warnings, out, _ = run(script.replace("0 - close", "is_asset(\"A\") * 1"), frame=frame)
+    assert {t["ticker"] for t in out["trades"]} == {"A", "B"}
+    assert out["kept_out"] <= 2 and warnings == []
 
 
 def test_waiting_after_a_holding_limit_is_explained():

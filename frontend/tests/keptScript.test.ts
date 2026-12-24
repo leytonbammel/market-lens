@@ -132,6 +132,36 @@ describe('the kept script', () => {
     expect(second.getState().strategy.keptScript).toEqual(KEPT)
   })
 
+  it('can still be undone after a second template in a row', async () => {
+    const { store } = await loadStore(null)
+    store.getState().setScript(SCRIPT)
+    const name = store.getState().strategy.name
+    const { BACKTEST_TEMPLATES: all } = await import('../src/utils/backtest/templates.ts')
+    store.getState().applyTemplate(all[1], [], 'Loaded first')
+    store.getState().applyTemplate(all[2], [], 'Loaded second')
+    expect(store.getState().replacedDraftUndo?.label).toBe(`Loaded second. Undo brings back "${name}"`)
+    const saved = store.getState().strategy
+    store.getState().loadDraft({ ...saved, id: 'x' }, store.getState().settings, null, 'Opened "x"')
+    store.getState().restoreReplacedDraft()
+    expect(store.getState().strategy.script).toBe(SCRIPT)
+    expect(store.getState().dirty).toBe(true)
+  })
+
+  it('keeps a generated script whose parameters the user tuned, unless there is one of their own', async () => {
+    const { store } = await loadStore(null)
+    store.getState().setBlocks(createDefaultBlockStrategy())
+    store.getState().convertBlocksToScript()
+    const script = store.getState().strategy.script
+    store.getState().setParam('Days', 60)
+    store.getState().switchToBlocksFromScript()
+    expect(store.getState().strategy.keptScript).toEqual({ script, params: { Days: 60 } })
+    const second = (await converted()).store
+    second.getState().convertBlocksToScript()
+    second.getState().setParam('Days', 60)
+    second.getState().switchToBlocksFromScript()
+    expect(second.getState().strategy.keptScript).toEqual(KEPT)
+  })
+
   it('gives every selected asset a share in own weights', async () => {
     const { getTemplateById, resolveTemplateForTickers } = await import('../src/utils/backtest/templates.ts')
     const tickers = Array.from({ length: 12 }, (_, i) => `T${i}`)

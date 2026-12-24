@@ -376,7 +376,7 @@ def simulate(
     book = _Book(market.tickers, settings, index, prices)
     state = np.zeros(count, dtype=int)  # the side wanted: 1, 0 or -1
     blocked = np.zeros(count, dtype=int)  # the side a stop closed, until its rule restarts
-    kept_out = np.zeros(count, dtype=int)  # days on which only that kept an asset out
+    kept_out = 0  # asset days on which only that kept an asset out
     extreme = np.zeros(count)  # the best price since the entry
     bars_held = np.zeros(count, dtype=int)
     pending = np.full(count, np.nan)
@@ -452,6 +452,7 @@ def simulate(
         return bool((flat & wanted[i] | ~flat & left[i]).any() or blocked.any())
 
     def decide(i: int, freed: bool):
+        nonlocal kept_out
         resize = resizes[i]
         if not (stops or resize or freed) and (target is not None or not may_act(i)):
             return  # most days: this only saves time
@@ -466,9 +467,10 @@ def simulate(
                     stopped[j], reasons[j] = True, why
         if target is None:
             before = state.copy()
-            for j in np.flatnonzero(can):
-                step_rules(i, j, bool(stopped[j]))
+            barred = sum(step_rules(i, j, bool(stopped[j])) for j in np.flatnonzero(can))
             admit(i, before)
+            if barred:  # without a free place the position limit would have kept it out anyway
+                kept_out += min(barred, max(slots - np.count_nonzero(state), 0))
             orders = state != before
             goal = allocation(i)
             if (resize and has_drifted(i, goal)) or (
@@ -516,7 +518,8 @@ def simulate(
             return "max_hold"
         return None
 
-    def step_rules(i: int, j: int, stopped: bool):
+    def step_rules(i: int, j: int, stopped: bool) -> bool:
+        """Sets the side wanted. True if only an earlier stop keeps the asset out."""
         long_in = enter is not None and enter[i, j] == 1
         short_in = enter_short is not None and enter_short[i, j] == 1
         long_out = enter is not None and leave[i, j] == 1
@@ -525,7 +528,7 @@ def simulate(
             blocked[j] = 0
         if state[j] and stopped:
             blocked[j], state[j] = state[j], 0
-            return
+            return False
         if (state[j] > 0 and long_out) or (state[j] < 0 and short_out):
             state[j], reasons[j] = 0, "rule"
         if state[j] == 0:
@@ -533,8 +536,9 @@ def simulate(
                 state[j] = 1
             elif short_in and not short_out and blocked[j] >= 0:
                 state[j] = -1
-            elif blocked[j] and not (long_out if blocked[j] > 0 else short_out):
-                kept_out[j] += 1
+            else:
+                return bool(blocked[j]) and not (long_out if blocked[j] > 0 else short_out)
+        return False
 
     def admit(i: int, before: np.ndarray):
         """Turns away new positions beyond max_positions, the lowest ranked first."""
@@ -630,7 +634,7 @@ def simulate(
     final = i if bust else size - 1
     book.mark_open(final, prices[final])
     return Simulation(index, equity, weights, traded, costs, book.trades, book.pnl, warnings, bust, deposits,
-                      int(kept_out.sum()))
+                      int(kept_out))
 
 
 def _volatility(market: Market, window: int) -> np.ndarray:
