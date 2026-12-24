@@ -163,7 +163,7 @@ Check whether a basket such as 7203.T + SPY mixes currencies silently (returns, 
 ### Task 29: Faster, better-ranked search
 Show Yahoo results without waiting for FRED; raise strong FRED title matches ("unemployment rate" -> UNRATE near the top). Late results must not move the highlighted option or change what Enter adds.
 
-### Task 30: Sharpe risk-free rate
+### Task 30: Sharpe risk-free rate (done)
 Option to use a FRED T-bill rate instead of 0; label which is used everywhere a Sharpe appears.
 
 ### Task 31: Small items

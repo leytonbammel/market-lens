@@ -1,8 +1,8 @@
 # Progress
 
 ## Status
-Branch `improvements` (local, never pushed, not merged). Tasks 1-29 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23 after the Task 28 review fixes: 650 backend tests, 243 frontend tests, 36 Playwright E2E tests, build, live development stack. The production stack was last checked at 83198ac.
+Branch `improvements` (local, never pushed, not merged). Tasks 1-30 of `docs/ROADMAP.md` are done.
+Verified 2026-12-23 after Task 30: 668 backend tests, 253 frontend tests, 41 Playwright E2E tests, build, live development stack. The production stack was last checked at 83198ac.
 Upgrade from `main` last checked at `1e01459` (before FRED search and ingest locks).
 
 - [x] Task 1 statistics
@@ -56,6 +56,9 @@ Judgment calls (cost if wrong):
 - A non-price FRED series with any value <= 0 uses first differences (and shows as a rate).
 - Index points (`^N225`) and exchange rates are never converted to the base currency, only named in the notice and the printed report (a portfolio that holds them still mixes; use an ETF). Converting indices was rejected: Yahoo labels gauges such as `^VIX` the same way, so one missing from our list would be ruined silently.
 - An exchange-rate jump over 5% is treated as a bad quote if the next day takes back over 70% of it, or if after two or three days less than 10% of it is left (a real one would be ignored; one on the newest days still counts). 30% for runs would drop real AUD and MXN moves of October 2008.
+- The T-bill rate is used as it is for returns in any currency, with a notice (a euro or yen investor's own risk-free rate would differ).
+- Without a T-bill quote for part of the dates (none for over 10 days) a Sharpe ratio is blank, never computed with 0.
+- After `fred:` the palette highlights nothing by default when only a watchlist or preset matches (one more key press to load it).
 - The preset holdout is one 70/30 split plus up to five walk-forward tests (either mix can still win by chance).
 
 ## Open items
@@ -81,7 +84,7 @@ Judgment calls (cost if wrong):
 - Preset messages (what the weights were fitted to) are not kept over a reload; the weights are.
 
 ## Report for the user
-- What changed: all of Tasks 1-29 below (statistics fixes, speed, new views, portfolio tools, FRED search, CSV import, production setup). Details in `docs/NOTES.md`; judgment calls under Decisions.
+- What changed: all of Tasks 1-30 below (statistics fixes, speed, new views, portfolio tools, FRED search, CSV import, production setup). Details in `docs/NOTES.md`; judgment calls under Decisions.
 - The branch `improvements` is not pushed and not merged.
 - To upgrade a running install: `docker compose up -d --build -V`.
 - Ports now bind to 127.0.0.1. For LAN access set `BIND_ADDRESS` and `ALLOWED_HOSTS`.
@@ -89,7 +92,7 @@ Judgment calls (cost if wrong):
 - Test leftovers safe to remove by hand: `mlverify_pgdata` volume, `mlverify`/`mlfresh`/`mlprod` images, some unlabelled dangling volumes (check before removing; do not `docker volume prune` blindly).
 
 ## Next steps
-Wave 10 in `docs/ROADMAP.md` (risk-free rate, small items, accessibility). Re-run the production check after it.
+Wave 10 in `docs/ROADMAP.md` (small items, accessibility). Re-run the production check after it.
 
 - [x] Task 13 fresh-data skip
 - [x] Task 14 rate-kind CSV imports
@@ -111,6 +114,7 @@ Wave 10 in `docs/ROADMAP.md` (risk-free rate, small items, accessibility). Re-ru
 - [x] Task 28 mixed currencies
 - [x] Task 29 search speed and ranking
 - [x] Review fixes for Task 28: bad rates at range ends and in short runs, unknown currencies, gauges, failed currency requests
-- [ ] Task 30 risk-free rate
+- [x] Palette: a watchlist is never the default for a typed `fred:` id
+- [x] Task 30 risk-free rate
 - [ ] Task 31 small items
 - [ ] Task 32 accessibility
