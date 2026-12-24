@@ -209,8 +209,17 @@ def test_touch_and_get_fetch_logs_updates_last_requested_and_quotes_end(monkeypa
 
 
 def test_load_endpoint_skips_fresh_refetches_union_when_stale_and_supports_force(monkeypatch):
-    now = datetime.now(timezone.utc)
+    # Midday, so the one-hour-old fetch below is on the same UTC date as "now" whenever
+    # the suite runs. A past date also stays clear of LoadRequest's end-date cap.
+    now = datetime(2025, 6, 15, 12, 0, tzinfo=timezone.utc)
     today = now.date()
+
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(fetch_log_mod, "datetime", FrozenDatetime)
 
     touched_calls = []
     entries = {
