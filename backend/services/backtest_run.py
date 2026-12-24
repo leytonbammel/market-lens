@@ -27,6 +27,7 @@ def widest(script: str, params: dict[str, float], grid: dict[str, list[float]]) 
         except ScriptError:
             continue  # the sweep reports it
         program.lookback_days = max(program.lookback_days, other.lookback_days)
+        program.volume |= other.volume
         program.series = list(dict.fromkeys([*program.series, *other.series]))
     return program
 
@@ -55,6 +56,7 @@ async def execute(
     begin = loaded_from(start, program)
     prices, kinds = await correlation._shared_prices(wanted, begin, end, base)
     bills = await correlation._bills(begin, end, rf)
+    volumes = await correlation.load_volumes(tickers, begin, end) if program.volume else None
     absent = [t for t in wanted if t not in prices.columns]
     complete = not absent and (bills is None or len(bills) > 0)
     unread = [t for t in program.series if t in absent]
@@ -66,9 +68,9 @@ async def execute(
         if mode == "stress":
             return backtest_checks.stress(
                 prices, kinds, tickers, program.series, script, params, settings,
-                start, known_until, bills,
+                start, known_until, bills, volumes,
             )
-        market = backtest.build_market(prices, tickers, program.series, kinds)
+        market = backtest.build_market(prices, tickers, program.series, kinds, volumes)
         if mode == "sweep":
             return backtest_checks.sweep(
                 market, script, params, grid, settings, start, known_until, bills

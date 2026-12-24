@@ -211,6 +211,23 @@ def test_cash_earns_the_bill_rate():
     assert result.equity[-1] == pytest.approx(10000 * (1 + rate) ** years, rel=1e-4)
 
 
+def test_a_pair_trade_holds_one_against_the_other():
+    gap = np.sin(np.arange(600) / 20) * 0.1
+    base = walk(DAYS, 1)
+    columns = {"KO": base * np.exp(gap), "PEP": base}
+    script = """
+z = zscore(log(series("KO")) - log(series("PEP")), 120)
+enter((z < -1 and is_asset("KO")) or (z > 1 and is_asset("PEP")))
+enter_short((z > 1 and is_asset("KO")) or (z < -1 and is_asset("PEP")))
+exit(abs(z) < 0.2)
+exit_short(abs(z) < 0.2)
+"""
+    result = simulated(columns, script, replace(FREE, allow_short=True), others=columns)
+    held = np.abs(result.weights).max(axis=1) > 0
+    assert held.any() and result.equity[-1] > 11000
+    assert (np.sign(result.weights[held, 0]) == -np.sign(result.weights[held, 1])).mean() > 0.95
+
+
 def test_max_positions_prefers_the_highest_rank():
     result = simulated(
         {"A": few([10] * 5), "B": few([20] * 5), "C": few([30] * 5)},

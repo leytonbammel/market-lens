@@ -100,6 +100,8 @@ class Context:
     close: Val
     series: Mapping[str, Val]
     params: Mapping[str, float] = field(default_factory=dict)
+    tickers: tuple[str, ...] = ()  # the columns of `close`
+    volume: Val | None = None
     check_only: bool = False  # any series exists, to check a script without data
 
 
@@ -125,6 +127,7 @@ class Program:
     plots: list[tuple[str, Val]] = field(default_factory=list)
     params: list[dict[str, Any]] = field(default_factory=list)
     series: list[str] = field(default_factory=list)
+    volume: bool = False  # whether traded volumes are read
     lookback_days: int = 0
     warnings: list[str] = field(default_factory=list)
 
@@ -294,7 +297,7 @@ class _Interpreter:
         self.functions: dict[str, Callable[..., Any]] = {
             name[4:]: getattr(self, name) for name in dir(self) if name.startswith("_fn_")
         }
-        self.known_names = {*self.functions, *_WINDOWED, *_MATHS, *_CALENDAR, "close", "range"}
+        self.known_names = {*self.functions, *_WINDOWED, *_MATHS, *_CALENDAR, "close", "volume", "range"}
 
     # errors
 
@@ -455,6 +458,11 @@ class _Interpreter:
         if isinstance(node, ast.Name):
             if node.id == "close":
                 return self.context.close
+            if node.id == "volume":
+                self.program.volume = True
+                if self.context.volume is None and not self.context.check_only:
+                    self.fail("There are no traded volumes for these assets.")
+                return self.context.volume or self.context.close
             if node.id in self.names:
                 return self.names[node.id]
             if node.id in self.known_names:
@@ -502,7 +510,7 @@ class _Interpreter:
         name = _name(node.func)
         if name is None:
             self.fail("Only the built-in functions can be called.", node.func)
-        if name in self.names or name == "close":
+        if name in self.names or name in ("close", "volume"):
             self.fail(f'"{name}" is a value, not a function.')
         if name not in self.known_names:
             self.unknown(name)
@@ -679,6 +687,19 @@ class _Interpreter:
         if ticker not in self.context.series:
             self.fail(f"There is no data for {ticker} in this range.")
         return self.context.series[ticker]
+
+    def _fn_is_asset(self, ticker):
+        if not isinstance(ticker, str):
+            self.fail('Write the ticker in quotes: is_asset("SPY").')
+        close, ticker = self.context.close, ticker.strip()
+        data = np.zeros(close.data.shape)
+        if self.context.check_only:
+            data[:, 0] = 1.0
+        elif ticker in self.context.tickers:
+            data[:, self.context.tickers.index(ticker)] = 1.0
+        else:
+            self.fail(f"{ticker} is not one of the assets in this test.")
+        return Val(data, close.bars, True)
 
     def _fn_param(self, name, default, minimum=None, maximum=None, step=None):
         if not isinstance(name, str) or not name.strip():
@@ -940,6 +961,7 @@ def _OR(a, b):  # noqa: N802
 
 _SIGNATURES = {
     "series": 'series("TICKER")',
+    "is_asset": 'is_asset("TICKER")',
     "param": 'param("Name", default, minimum, maximum)',
     "returns": "returns(x)", "volatility": "volatility(x, n)", "slope": "slope(x, n)",
     "drawdown": "drawdown(x) or drawdown(x, n)", "count": "count(condition, n)",
@@ -996,4 +1018,4 @@ def check(script: str, params: Mapping[str, float] | None = None) -> Program:
     """Runs the script on a few made-up bars, which finds every mistake but missing data."""
     index = pd.bdate_range("2020-01-01", periods=8)
     walk = 100 + np.arange(24.0).reshape(8, 3) % 7
-    return run(script, Context(index, bars_of(pd.DataFrame(walk, index)), {}, params or {}, True))
+    return run(script, Context(index, bars_of(pd.DataFrame(walk, index)), {}, params or {}, check_only=True))

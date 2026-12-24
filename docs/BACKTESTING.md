@@ -47,8 +47,9 @@ negative shift, and `test_backtest_lang.py` checks each one by changing later da
 Python syntax. Every value is a number, a yes/no, or a series per asset and day. `and`, `or`, `not`,
 `a if cond else b`, chained comparisons, `for x in range(n)` / lists of constants, and `#` comments.
 
-Data: `close`. `series("FRED:T10Y2Y")` is another ticker, the same for every asset
-(`series("SPY")` too). `param("Name", default, min, max[, step])` is a number the user can change.
+Data: `close`, `volume` (Yahoo tickers only; unknown elsewhere). `series("FRED:T10Y2Y")` is another ticker, the same for every asset
+(`series("SPY")` too). `is_asset("SPY")` is a yes/no that holds for that asset alone, for pair trades and own weights.
+`param("Name", default, min, max[, step])` is a number the user can change.
 
 | Group | Functions |
 |---|---|

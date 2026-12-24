@@ -85,6 +85,23 @@ async def _load_prices(
     return pivot, kinds
 
 
+async def load_volumes(tickers: list[str], start: date, end: date) -> pd.DataFrame:
+    """Traded volumes as the provider gives them. A volume of 0 is not known."""
+    async with AsyncSessionLocal() as session:
+        result = await session.execute(
+            text(
+                "SELECT ticker, ts, volume FROM price_data WHERE ticker = ANY(:tickers) "
+                "AND ts >= :start AND ts <= :end AND volume > 0"
+            ),
+            {"tickers": tickers, "start": start, "end": end},
+        )
+        rows = pd.DataFrame(result.fetchall(), columns=["ticker", "ts", "volume"])
+    if rows.empty:
+        return pd.DataFrame()
+    rows["ts"] = pd.to_datetime(rows["ts"], utc=True)
+    return rows.pivot_table(index="ts", columns="ticker", values="volume", aggfunc="last")
+
+
 async def load_quotes(tickers: list[str]) -> dict[str, currency.Quote]:
     """What each ticker is quoted in."""
     imported = [t for t in tickers if is_csv_ticker(t)]

@@ -47,6 +47,7 @@ class Market:
     close: Val
     series: dict[str, Val]
     excluded: list[dict[str, str]]
+    volume: Val | None = None
 
 
 @dataclass
@@ -92,7 +93,8 @@ def released(ticker: str, s: pd.Series) -> pd.Series:
 
 
 def build_market(
-    prices: pd.DataFrame, tickers: list[str], others: list[str], kinds: stats.Kinds | None
+    prices: pd.DataFrame, tickers: list[str], others: list[str], kinds: stats.Kinds | None,
+    volumes: pd.DataFrame | None = None,
 ) -> Market:
     held, excluded = {}, []
     for ticker in tickers:
@@ -120,7 +122,21 @@ def build_market(
         bars_of(close),
         {t: bars_of(s.reindex(index).to_frame(), shared=True) for t, s in known.items()},
         excluded,
+        _volume(volumes, list(held), index),
     )
+
+
+def _volume(
+    volumes: pd.DataFrame | None, tickers: list[str], index: pd.DatetimeIndex
+) -> Val | None:
+    if volumes is None or not any(t in volumes.columns for t in tickers):
+        return None
+    columns = {
+        t: stats._clean(volumes[t]).reindex(index) if t in volumes.columns
+        else pd.Series(np.nan, index)
+        for t in tickers
+    }
+    return bars_of(pd.DataFrame(columns, index=index))
 
 
 # --- simulation ------------------------------------------------------------
@@ -700,7 +716,10 @@ def prepare(
     first, last = _bounds(market, start, end)
     if last - first < 1:
         return None, "no_prices"
-    program = run(script, Context(market.index, market.close, market.series, params))
+    context = Context(
+        market.index, market.close, market.series, params, tuple(market.tickers), market.volume
+    )
+    program = run(script, context)
     rows = np.arange(first, last + 1)
     rows = rows[market.close.bars.mask[rows].any(axis=1)]
     known = _first_known(program, rows)

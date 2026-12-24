@@ -179,11 +179,11 @@ def sweep(
 def stress(
     prices: pd.DataFrame, kinds: stats.Kinds | None, tickers: list[str], others: list[str],
     script: str, params: Mapping[str, float], settings: Settings,
-    start: date, end: date, bills: pd.Series | None,
+    start: date, end: date, bills: pd.Series | None, volumes: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
     """The same strategy under less convenient assumptions."""
     clock, tree, risk_free = _Clock(), parse(script), stats.RiskFree(bills)
-    market = build_market(prices, tickers, others, kinds)
+    market = build_market(prices, tickers, others, kinds, volumes)
     prepared, reason = prepare(market, tree, params, start, end)
     if prepared is None:
         return {"reason": reason}
@@ -227,7 +227,7 @@ def stress(
         rows = []
         for ticker in market.tickers:
             clock.check()
-            fewer = build_market(prices, [t for t in market.tickers if t != ticker], others, kinds)
+            fewer = build_market(prices, [t for t in market.tickers if t != ticker], others, kinds, volumes)
             try:
                 without, _ = prepare(fewer, tree, params, start, end)
             except ScriptError:

@@ -49,7 +49,7 @@ def test_every_function_is_covered_by_the_look_ahead_test():
     statements = {
         "enter", "exit", "enter_short", "exit_short", "target", "allocate", "max_positions",
         "rebalance", "stop_loss", "trailing_stop", "take_profit", "max_hold", "plot", "param",
-        "range", "close",
+        "range", "close", "volume", "is_asset",
     }
     text = " ".join(EXPRESSIONS)
     assert [n for n in interpreter.known_names - statements if f"{n}(" not in text] == []
@@ -225,3 +225,15 @@ def test_several_rules_of_a_kind_are_alternatives():
     context = Context(DAYS, bars_of(FRAME), {})
     program = run("enter(close > 1e9)\nenter(close > 0)", context)
     assert (program.enter.data[-1] == 1).all()
+
+
+def test_is_asset_and_volume():
+    context = Context(DAYS, bars_of(FRAME), {}, {}, ("A", "B", "C"), bars_of(FRAME * 10))
+    program = run("target(where(is_asset('B'), 0.6, 0.2))\nplot(volume / close, 'V')", context)
+    np.testing.assert_allclose(program.target.data[-1], [0.2, 0.6, 0.2])
+    assert program.plots[0][1].data[-1, 0] == pytest.approx(10) and program.volume
+    with pytest.raises(ScriptError, match="not one of the assets"):
+        run("target(where(is_asset('Z'), 1, 0))", context)
+    with pytest.raises(ScriptError, match="no traded volumes"):
+        run("enter(volume > 1)", Context(DAYS, bars_of(FRAME), {}))
+    assert check("enter(volume > sma(volume, 20) and is_asset('Z'))").volume
