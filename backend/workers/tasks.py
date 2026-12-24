@@ -3,6 +3,7 @@ import asyncio
 import logging
 from datetime import date, datetime, timedelta, timezone
 
+from services import ingest_lock
 from services.cache import bump_ticker_version
 from services.csv_import import is_csv_ticker
 from services.data_fetch import FredNonRetryableError, sanitize_error_detail
@@ -160,7 +161,15 @@ def _get_refresh_ticker_ranges(now: datetime | None = None) -> list[tuple[str, d
         conn.close()
 
 
-@celery_app.task(name="ingest_ticker", bind=True, max_retries=3)
+class IngestTask(celery_app.Task):
+    """Releases the lock that `POST /assets/load` took for the job."""
+
+    def after_return(self, status, retval, task_id, args, kwargs, einfo):
+        if status != "RETRY":  # a retry keeps the job's id, and its lock
+            ingest_lock.release(*args, task_id)
+
+
+@celery_app.task(name="ingest_ticker", base=IngestTask, bind=True, max_retries=3)
 def ingest_ticker(self, ticker: str, start: str, end: str):
     from services.data_fetch import fetch_prices
 
@@ -199,7 +208,7 @@ def ingest_ticker(self, ticker: str, start: str, end: str):
     return {"status": "ok", "ticker": ticker, "rows": len(rows)}
 
 
-@celery_app.task(name="ingest_fred", bind=True, max_retries=3)
+@celery_app.task(name="ingest_fred", base=IngestTask, bind=True, max_retries=3)
 def ingest_fred(self, series_id: str, start: str, end: str):
     from services.data_fetch import fetch_fred_metadata, fetch_fred_series
 

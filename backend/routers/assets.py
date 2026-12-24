@@ -2,6 +2,7 @@ import asyncio
 from datetime import date, timedelta
 import logging
 import re
+import uuid
 
 from celery.result import AsyncResult
 from fastapi import APIRouter, HTTPException, Query
@@ -9,6 +10,7 @@ import httpx
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from routers.params import MAX_TICKERS, check_provider_ticker, is_valid_ticker, parse_tickers
+from services import ingest_lock
 from services.cache import cache_get, cache_set
 from services.correlation import asset_coverage, asset_series, asset_stats
 from services.csv_import import is_csv_ticker
@@ -216,13 +218,30 @@ async def load_assets(body: LoadRequest):
     )
 
     job_ids = []
+    locking = True
     for ticker, fetch_start, fetch_end in to_fetch:
         start_str = fetch_start.isoformat()
         end_str = fetch_end.isoformat()
         ingest = ingest_fred if ticker.startswith("FRED:") else ingest_ticker
+        job_id = str(uuid.uuid4())  # the lock needs it before the job can start and end
+        if locking:
+            try:
+                # Retry in the browser sends force, and the job it gave up on may be dead.
+                running = ingest_lock.claim(
+                    ticker, start_str, end_str, job_id, replace=body.force
+                )
+            except Exception as exc:
+                # Not tried for the other tickers: each try could wait for the timeout.
+                locking, running = False, None
+                logger.warning("Loading without ingest locks (%s).", type(exc).__name__)
+            if running:
+                job_ids.append({"ticker": ticker, "job_id": running})
+                continue
         try:
-            task = ingest.delay(ticker, start_str, end_str)
+            task = ingest.apply_async(args=(ticker, start_str, end_str), task_id=job_id)
         except Exception as exc:
+            if locking:
+                ingest_lock.release(ticker, start_str, end_str, job_id)
             logger.warning(
                 "Queued %d of %d jobs before the broker failed (%s).",
                 len(job_ids),

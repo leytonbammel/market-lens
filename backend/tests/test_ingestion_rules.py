@@ -135,7 +135,11 @@ def queued(monkeypatch):
     async def no_logs(tickers):
         return {}
 
-    task = SimpleNamespace(delay=lambda *args: jobs.append(args) or SimpleNamespace(id="job"))
+    def apply_async(args, task_id):
+        jobs.append(args)
+        return SimpleNamespace(id=task_id)
+
+    task = SimpleNamespace(apply_async=apply_async)
     monkeypatch.setattr(assets_router, "touch_and_get_fetch_logs", no_logs)
     monkeypatch.setattr(tasks_mod, "ingest_ticker", task)
     monkeypatch.setattr(tasks_mod, "ingest_fred", task)

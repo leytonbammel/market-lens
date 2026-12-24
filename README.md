@@ -120,7 +120,7 @@ FastAPI serves interactive OpenAPI docs at [localhost:8000/docs](http://localhos
 |---|---|
 | `GET /health` | Health check |
 | `GET /assets/search?q=spy` | Search Yahoo Finance tickers and, with `FRED_API_KEY` set, all FRED series |
-| `POST /assets/load` | Enqueue background ingestion jobs for 1–25 tickers (`force=true` bypasses the 12-hour fresh-data skip; fresh tickers are returned under `fresh`) |
+| `POST /assets/load` | Enqueue background ingestion jobs for 1–25 tickers (`force=true` bypasses the 12-hour fresh-data skip; fresh tickers are returned under `fresh`). A ticker and range already being fetched returns the running job, unless `force=true` |
 | `GET /assets/jobs?ids=a,b` | Poll Celery ingestion job states (`pending`, `running`, `retrying`, `ok`, `no_data`, `error`) |
 | `GET /assets/stats?tickers=...&start=...&end=...` | Per-asset return, volatility, Sharpe ratio, and max drawdown stats |
 | `GET /assets/series?tickers=...&start=...&end=...` | Per-asset series rebased to 100 with drawdown (raw level for rates) |

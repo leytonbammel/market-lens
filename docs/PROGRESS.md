@@ -63,13 +63,13 @@ Judgment calls (cost if wrong):
 - `ALLOWED_HOSTS` cannot hold IPv6 addresses (Starlette splits the Host header at the first colon).
 - `/correlations/leadlag` is the slowest endpoint (about 1.1 s for 25 assets over 5Y when not cached), mostly in the per-lag correlations.
 - 25 new assets load in about 5 s into an empty database. Databases created before Task 18 get one-year chunks for new dates at startup, but keep the weekly `price_data` chunks they already have, so writes to those dates stay slower.
+- Only loads of the same ticker and the same range share a job; overlapping ranges, and the daily refresh, do not.
 - Walk-forward tests share one history and overlap in what they fit to, so they are not independent.
 - Preset messages (what the weights were fitted to) are not kept over a reload; the weights are.
 
 ## Next steps
-Wave 9 (next): server-side dedupe of in-flight ingest jobs; calendar "show all";
-printable portfolio report. Then re-run the production check. Other ideas: weight holdings in the correlation "diversification" card; export a portfolio report;
-dedupe in-flight ingest jobs on the server.
+Wave 9 (next): calendar "show all";
+printable portfolio report. Then re-run the production check. Other ideas: weight holdings in the correlation "diversification" card; export a portfolio report.
 The branch is not merged or pushed.
 
 - [x] Task 13 fresh-data skip
@@ -92,5 +92,5 @@ The branch is not merged or pushed.
 
 - [x] Task 24 FRED search
 - [x] Task 25 walk-forward holdout
-- [ ] Task 26 ingest dedupe
+- [x] Task 26 ingest dedupe
 - [ ] Task 27 calendar show-all, printable report

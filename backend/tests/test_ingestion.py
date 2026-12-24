@@ -339,7 +339,8 @@ def test_load_request_defaults_and_validation(monkeypatch):
         def __init__(self, name):
             self.name = name
 
-        def delay(self, ticker, start, end):
+        def apply_async(self, args, task_id):
+            ticker, start, end = args
             queued.append((self.name, ticker, start, end))
             return SimpleNamespace(id=f"job-{ticker}")
 

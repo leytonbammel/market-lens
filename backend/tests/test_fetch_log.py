@@ -239,7 +239,8 @@ def test_load_endpoint_skips_fresh_refetches_union_when_stale_and_supports_force
         def __init__(self, kind):
             self.kind = kind
 
-        def delay(self, ticker, start, end):
+        def apply_async(self, args, task_id):
+            ticker, start, end = args
             queued.append((self.kind, ticker, start, end))
             return SimpleNamespace(id=f"job-{ticker}")
 
@@ -454,7 +455,8 @@ def test_load_endpoint_falls_back_when_fetch_log_errors_or_times_out(monkeypatch
     queued = []
 
     class FakeTask:
-        def delay(self, ticker, start, end):
+        def apply_async(self, args, task_id):
+            ticker, start, end = args
             queued.append((ticker, start, end))
             return SimpleNamespace(id=f"job-{ticker}")
 
@@ -509,7 +511,8 @@ def test_load_endpoint_reports_jobs_queued_before_the_broker_failed(
     tried = []
 
     class FakeTask:
-        def delay(self, ticker, start, end):
+        def apply_async(self, args, task_id):
+            ticker, start, end = args
             tried.append(ticker)
             if len(tried) > working:
                 raise ConnectionError("redis://:secret_pw@redis:6379/0 refused")

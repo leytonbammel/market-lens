@@ -31,3 +31,15 @@ def use_prices(monkeypatch):
         monkeypatch.setattr(service, "_load_prices", fake_load)
 
     return install
+
+
+@pytest.fixture(autouse=True)
+def no_redis(monkeypatch):
+    """Keep tests away from a Redis that may be running on this computer."""
+    import services.cache as cache_mod
+
+    class NoRedis:
+        def __getattr__(self, name):
+            raise ConnectionError("no Redis in tests")
+
+    monkeypatch.setattr(cache_mod, "_client", NoRedis())

@@ -295,7 +295,7 @@ def test_ticker_rule():
 
 
 def test_never_sent_to_providers(monkeypatch):
-    monkeypatch.setattr(tasks.ingest_ticker, "delay", lambda *a: pytest.fail("queued"))
+    monkeypatch.setattr(tasks.ingest_ticker, "apply_async", lambda *a, **k: pytest.fail("queued"))
     assert client.post("/assets/load", json={"tickers": ["SPY", "CSV:fund"]}).status_code == 422
     params = {"series_id": "CSV:fund", "start": "2024-01-01", "end": "2024-02-01"}
     assert client.get("/macro/series", params=params).status_code == 422
