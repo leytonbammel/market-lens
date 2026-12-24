@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ThemeMode, useMarketStore } from '../store/useMarketStore.ts'
+import { useIsPrinting } from './useIsPrinting.ts'
 
 export type ResolvedTheme = 'dark' | 'light'
 
@@ -109,12 +110,14 @@ export function readChartTokens(theme: ResolvedTheme): ChartTokens {
 
 export function useChartTokens(): ChartTokens {
   const { resolvedTheme } = useResolvedTheme()
-  const [tokens, setTokens] = useState<ChartTokens>(() => readChartTokens(resolvedTheme))
+  const isPrinting = useIsPrinting()
+  const effectiveTheme: ResolvedTheme = isPrinting ? 'light' : resolvedTheme
+  const [tokens, setTokens] = useState<ChartTokens>(() => readChartTokens(effectiveTheme))
 
   useEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme
-    setTokens(readChartTokens(resolvedTheme))
-  }, [resolvedTheme])
+    setTokens(readChartTokens(effectiveTheme))
+  }, [resolvedTheme, effectiveTheme])
 
   return tokens
 }

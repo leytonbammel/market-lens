@@ -2,7 +2,11 @@ import { useMemo, useState } from 'react'
 import type { PortfolioResponse } from '../api/marketApi.ts'
 import { formatSignedPercent, getSignedTone } from '../utils/assetStats.ts'
 import { formatSigned } from '../utils/numbers.ts'
-import { buildCalendarReturnRows, type CalendarPeriod } from '../utils/portfolio.ts'
+import {
+  buildCalendarReturnRows,
+  getCalendarVisibility,
+  type CalendarPeriod,
+} from '../utils/portfolio.ts'
 import Card, { type CardProps } from './Card.tsx'
 import MethodDisclosure from './MethodDisclosure.tsx'
 
@@ -20,9 +24,11 @@ export default function CalendarReturnsCard({
   ...card
 }: CardState & { data: PortfolioResponse | undefined }) {
   const [period, setPeriod] = useState<CalendarPeriod>('monthly')
+  const [showAll, setShowAll] = useState(false)
   const hasMonths = (data?.calendar_returns.monthly.length ?? 0) > 0
   const shown = hasMonths ? period : 'yearly'
   const rows = useMemo(() => (data ? buildCalendarReturnRows(data, shown) : []), [data, shown])
+  const visibility = getCalendarVisibility(rows.length, shown, showAll)
   // From the answer, which may still be about the previous benchmark.
   const benchmark = data?.benchmark && !data.benchmark.reason ? data.benchmark.ticker : null
   const isReady = card.status === 'ready'
@@ -49,7 +55,10 @@ export default function CalendarReturnsCard({
                 type="button"
                 className="segmented-btn"
                 aria-pressed={shown === item}
-                onClick={() => setPeriod(item)}
+                onClick={() => {
+                  setPeriod(item)
+                  setShowAll(false)
+                }}
               >
                 {item === 'monthly' ? 'Monthly' : 'Yearly'}
               </button>
@@ -59,7 +68,7 @@ export default function CalendarReturnsCard({
       }
     >
       <div
-        className="table-scroll scanner-table-scroll calendar-table-scroll"
+        className="table-scroll calendar-table-scroll"
         role="region"
         aria-label={`${shown === 'monthly' ? 'Monthly' : 'Yearly'} returns`}
         tabIndex={0}
@@ -84,8 +93,11 @@ export default function CalendarReturnsCard({
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
-              <tr key={row.period}>
+            {rows.map((row, idx) => (
+              <tr
+                key={row.period}
+                className={idx >= visibility.visibleCount ? 'calendar-row-extra' : undefined}
+              >
                 <td className="mono" title={row.span}>
                   {row.label}
                   {row.partial && <span className="calendar-partial"> partial</span>}
@@ -106,6 +118,19 @@ export default function CalendarReturnsCard({
           </tbody>
         </table>
       </div>
+      {visibility.canToggle && (
+        <div className="calendar-expand-bar">
+          <span className="calendar-expand-summary">{visibility.summaryText}</span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-expanded={showAll}
+            onClick={() => setShowAll((prev) => !prev)}
+          >
+            {visibility.buttonLabel}
+          </button>
+        </div>
+      )}
       {(hasGap || hasOtherDates) && (
         <p className="table-footnote">
           {hasGap ? `A dash means ${benchmark} has no return for about the same dates.` : ''}

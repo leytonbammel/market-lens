@@ -16,6 +16,7 @@ import {
 } from '../utils/assetStats.ts'
 import { formatFixed } from '../utils/numbers.ts'
 import {
+  buildPortfolioPrintSummary,
   buildRiskContributionRows,
   buildWeightDrafts,
   COMMON_PORTFOLIO_BENCHMARKS,
@@ -626,6 +627,36 @@ export default function PortfolioView({
   )
   const portfolioSections = useMemo(() => getPortfolioSections(showHoldout), [showHoldout])
 
+  const printSummary = useMemo(
+    () =>
+      buildPortfolioPrintSummary({
+        requestedStart: dateRange.start,
+        requestedEnd: dateRange.end,
+        actualStart,
+        actualEnd,
+        observations: data?.dates.length ?? 0,
+        frequency: data?.frequency,
+        benchmarkTicker: comparison && hasComparison ? comparison.ticker : null,
+        benchmarkPeriod:
+          comparison && hasComparison && data
+            ? formatBenchmarkPeriod(comparison, data.frequency)
+            : null,
+        presetMethod: activePreset?.method ?? null,
+        presetStatus: presetSampleStatus,
+      }),
+    [
+      dateRange.start,
+      dateRange.end,
+      actualStart,
+      actualEnd,
+      data,
+      comparison,
+      hasComparison,
+      activePreset,
+      presetSampleStatus,
+    ]
+  )
+
   const hasTopNotices = Boolean(
     excludedList.length > 0 ||
       (hasSeries && !isPlaceholderData && data?.frequency_limited_by) ||
@@ -636,8 +667,64 @@ export default function PortfolioView({
 
   return (
     <div className="portfolio-view">
+      <header className="portfolio-print-header print-only">
+        <div className="portfolio-print-title-row">
+          <h1 className="portfolio-print-title">MarketLens — Portfolio Report</h1>
+          <span className="portfolio-print-date mono">
+            Printed {new Date().toISOString().slice(0, 10)}
+          </span>
+        </div>
+        <dl className="portfolio-print-meta">
+          <div>
+            <dt>Requested range</dt>
+            <dd className="mono">{printSummary.requestedRange}</dd>
+          </div>
+          {printSummary.actualPeriod && (
+            <div>
+              <dt>Actual period</dt>
+              <dd className="mono">{printSummary.actualPeriod}</dd>
+            </div>
+          )}
+          <div>
+            <dt>Rebalancing</dt>
+            <dd>{printSummary.rebalanceLabel}</dd>
+          </div>
+          {printSummary.benchmarkLabel && (
+            <div>
+              <dt>Benchmark</dt>
+              <dd className="mono">{printSummary.benchmarkLabel}</dd>
+            </div>
+          )}
+          {printSummary.presetLabel && (
+            <div>
+              <dt>Weight preset</dt>
+              <dd>{printSummary.presetLabel}</dd>
+            </div>
+          )}
+        </dl>
+        <p className="portfolio-print-disclaimer">
+          Analytical summary only. All active data-coverage notices, in-sample warnings, and
+          methodology caveats are included below.
+        </p>
+      </header>
+
       {selectedTickers.length > 0 && (
-        <SectionNav sections={portfolioSections} label="Portfolio sections" />
+        <div className="portfolio-toolbar">
+          <SectionNav sections={portfolioSections} label="Portfolio sections" />
+          <button
+            type="button"
+            className="btn btn-sm portfolio-print-btn"
+            disabled={!hasSeries}
+            title={
+              hasSeries
+                ? 'Print portfolio report (keeps all notices and caveats)'
+                : 'Available once portfolio history has loaded'
+            }
+            onClick={() => window.print()}
+          >
+            Print report
+          </button>
+        </div>
       )}
 
       <div className="portfolio-grid">

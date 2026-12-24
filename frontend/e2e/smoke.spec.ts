@@ -788,4 +788,137 @@ test.describe('MarketLens smoke suite', () => {
     expect(box!.x).toBeGreaterThanOrEqual(0)
     expect(box!.x + box!.width).toBeLessThanOrEqual(390)
   })
+
+  test('calendar returns shows a clear Show all cue at 390px and printable portfolio report keeps all caveats', async ({
+    page,
+  }) => {
+    const monthly = Array.from({ length: 18 }, (_, i) => {
+      const year = 2024 + Math.floor(i / 12)
+      const month = (i % 12) + 1
+      const mm = String(month).padStart(2, '0')
+      return {
+        period: `${year}-${mm}`,
+        start: `${year}-${mm}-01`,
+        end: `${year}-${mm}-28`,
+        return: Number((((i % 5) - 1.5) * 0.015).toFixed(4)),
+        partial: i === 17,
+      }
+    })
+    const yearly = [
+      { period: '2024', start: '2024-01-01', end: '2024-12-31', return: 0.12, partial: false },
+      { period: '2025', start: '2025-01-01', end: '2025-06-28', return: 0.04, partial: true },
+    ]
+
+    await mockAllApiRoutes(page)
+    await page.route('**/api/portfolio?*', async (route) => {
+      await route.fulfill({
+        json: {
+          dates: SAMPLE_DATES,
+          index: [100, 102, 104, 103, 107, 110],
+          drawdown: [0, 0, 0, -0.01, 0, 0],
+          calendar_returns: { monthly, yearly },
+          ann_return: 0.1,
+          ann_vol: 0.1,
+          sharpe: 1,
+          max_drawdown: -0.01,
+          risk_contribution: { GLD: 0.55, TLT: 0.45 },
+          excluded: [{ ticker: 'FRED:DGS10', reason: 'not_investable' }],
+          weights: { GLD: 0.5, TLT: 0.5 },
+          reason: null,
+          limited_by: null,
+          end_limited_by: null,
+          stale_in_last_period: [],
+          frequency: 'daily',
+          frequency_limited_by: null,
+          benchmark: {
+            ticker: 'SPY',
+            dates: SAMPLE_DATES,
+            index: [100, 101.5, 103, 102.5, 106, 108],
+            drawdown: [0, 0, 0, -0.005, 0, 0],
+            calendar_returns: {
+              monthly: monthly.map((row) => ({ ...row, portfolio_return: row.return })),
+              yearly: yearly.map((row) => ({ ...row, portfolio_return: row.return })),
+            },
+            ann_return: 0.09,
+            beta: 0.72,
+            tracking_difference: 0.01,
+            tracking_error: 0.04,
+            frequency: 'daily',
+            stale_in_last_period: [],
+            reason: null,
+          },
+          data_version: 'mock-v1',
+        },
+      })
+    })
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/?t=GLD,TLT,FRED:DGS10&view=portfolio')
+
+    const calendarCard = page.locator('#portfolio-calendar')
+    await expect(calendarCard).toBeVisible()
+
+    // Collapsed to 12 visible rows with an explicit cue and Show all button at 390px
+    await expect(calendarCard.locator('tbody tr:visible')).toHaveCount(12)
+    await expect(calendarCard.getByText('Showing 12 of 18 months')).toBeVisible()
+    const toggleBtn = calendarCard.getByRole('button', { name: 'Show all 18 months' })
+    await expect(toggleBtn).toBeVisible()
+    await expect(toggleBtn).toHaveAttribute('aria-expanded', 'false')
+
+    await toggleBtn.click()
+    await expect(calendarCard.locator('tbody tr:visible')).toHaveCount(18)
+    await expect(calendarCard.getByText('Showing all 18 months')).toBeVisible()
+    await expect(calendarCard.getByRole('button', { name: 'Show latest 12' })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    )
+
+    // Collapse again so we can verify print mode reveals all 18 rows even when collapsed
+    await calendarCard.getByRole('button', { name: 'Show latest 12' }).click()
+    await expect(calendarCard.locator('tbody tr:visible')).toHaveCount(12)
+
+    // Apply a preset so in-sample notice and Holdout check are active
+    await page.getByRole('button', { name: 'Minimum variance' }).click()
+    await expect(page.locator('#portfolio-holdout')).toBeVisible()
+
+    // Print button invokes window.print()
+    await page.evaluate(() => {
+      ;(window as unknown as { __printCalls: number }).__printCalls = 0
+      window.print = () => {
+        ;(window as unknown as { __printCalls: number }).__printCalls += 1
+      }
+    })
+    await page.getByRole('button', { name: 'Print report' }).click()
+    expect(
+      await page.evaluate(() => (window as unknown as { __printCalls: number }).__printCalls)
+    ).toBe(1)
+
+    // Under print media: report header shows, chrome hides, all caveats and all 18 calendar rows show
+    await page.emulateMedia({ media: 'print' })
+    await expect(page.locator('.portfolio-print-header')).toBeVisible()
+    await expect(page.locator('.portfolio-print-header')).toContainText(
+      'MarketLens — Portfolio Report'
+    )
+    await expect(page.locator('.app-header')).toBeHidden()
+    await expect(page.locator('.view-tabs')).toBeHidden()
+    await expect(page.locator('.portfolio-toolbar')).toBeHidden()
+
+    // All caveats stay visible: Excluded notice, in-sample warning, Holdout caveats, and expanded MethodDisclosures
+    await expect(page.getByText(/Omitted from portfolio:/)).toBeVisible()
+    await expect(
+      page.getByText(/Inverse volatility and Minimum variance \(long-only\) are in-sample/)
+    ).toBeVisible()
+    await expect(page.getByText(/Before trading costs, financing, or cash\./)).toBeVisible()
+    await expect(page.locator('#portfolio-holdout')).toBeVisible()
+    await expect(
+      page.getByText('Zero-weight assets do not shorten the common history.')
+    ).toBeVisible()
+    await expect(
+      page.getByText(/Each return runs from the last value of the previous month/)
+    ).toBeVisible()
+    // Collapsed calendar rows expand automatically in print
+    await expect(calendarCard.locator('tbody tr:visible')).toHaveCount(18)
+
+    await page.emulateMedia({ media: 'screen' })
+  })
 })

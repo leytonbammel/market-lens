@@ -634,6 +634,105 @@ export function formatHoldoutBasis(holdout: PresetHoldout): string {
   )
 }
 
+export const CALENDAR_COLLAPSED_ROWS = 12
+
+export interface CalendarVisibility {
+  visibleCount: number
+  hiddenCount: number
+  canToggle: boolean
+  summaryText: string
+  buttonLabel: string
+}
+
+/** Collapse long calendar return tables on screen with an explicit count and toggle label. */
+export function getCalendarVisibility(
+  totalRows: number,
+  period: CalendarPeriod,
+  showAll: boolean,
+  limit = CALENDAR_COLLAPSED_ROWS
+): CalendarVisibility {
+  const safeTotal = Math.max(0, totalRows)
+  const canToggle = safeTotal > limit
+  if (!canToggle) {
+    return {
+      visibleCount: safeTotal,
+      hiddenCount: 0,
+      canToggle: false,
+      summaryText: '',
+      buttonLabel: '',
+    }
+  }
+  const noun = period === 'monthly' ? 'month' : 'year'
+  const unit = `${noun}${safeTotal === 1 ? '' : 's'}`
+  if (showAll) {
+    return {
+      visibleCount: safeTotal,
+      hiddenCount: 0,
+      canToggle: true,
+      summaryText: `Showing all ${safeTotal} ${unit}`,
+      buttonLabel: `Show latest ${limit}`,
+    }
+  }
+  return {
+    visibleCount: limit,
+    hiddenCount: safeTotal - limit,
+    canToggle: true,
+    summaryText: `Showing ${limit} of ${safeTotal} ${unit}`,
+    buttonLabel: `Show all ${safeTotal} ${unit}`,
+  }
+}
+
+export interface PortfolioPrintSummary {
+  requestedRange: string
+  actualPeriod: string | null
+  rebalanceLabel: string
+  benchmarkLabel: string | null
+  presetLabel: string | null
+}
+
+/** Metadata header shown only in the printed portfolio report. */
+export function buildPortfolioPrintSummary(args: {
+  requestedStart: string
+  requestedEnd: string
+  actualStart: string | null
+  actualEnd: string | null
+  observations: number
+  frequency: PortfolioFrequency | null | undefined
+  benchmarkTicker: string | null
+  benchmarkPeriod: string | null
+  presetMethod: WeightPresetMethod | null
+  presetStatus: PresetSampleStatus | null
+}): PortfolioPrintSummary {
+  const labels = getPortfolioPeriodLabels(args.frequency)
+  const requestedRange = `${args.requestedStart} to ${args.requestedEnd}`
+  const actualPeriod =
+    args.actualStart && args.actualEnd && args.observations > 0
+      ? `${args.actualStart} to ${args.actualEnd} (${args.observations.toLocaleString('en-US')} ${labels.dates})`
+      : null
+  const benchmarkLabel = args.benchmarkTicker
+    ? args.benchmarkPeriod
+      ? `${args.benchmarkTicker} (${args.benchmarkPeriod})`
+      : args.benchmarkTicker
+    : null
+  const presetInfo = args.presetMethod
+    ? WEIGHT_PRESETS.find((item) => item.method === args.presetMethod)
+    : null
+  const presetLabel =
+    presetInfo && args.presetStatus
+      ? `${presetInfo.label} — ${getPresetSampleTag(args.presetStatus)}`
+      : presetInfo
+        ? presetInfo.label
+        : null
+
+  return {
+    requestedRange,
+    actualPeriod,
+    rebalanceLabel: `${labels.adverb} rebalanced`,
+    benchmarkLabel,
+    presetLabel,
+  }
+}
+
 /** How often the preset beat equal weight over the walk-forward splits, or why there are none. */
 export function formatWalkForward(walk: WalkForward): string {
   if (walk.reason === 'too_few_returns') {

@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import type { CalendarReturn, PortfolioBenchmark, PresetHoldout, WalkForward, WeightPresetResponse } from '../src/api/marketApi.ts'
 import {
   buildCalendarReturnRows,
+  buildPortfolioPrintSummary,
   buildRiskContributionRows,
   buildWeightDrafts,
+  CALENDAR_COLLAPSED_ROWS,
   computeNormalizedShares,
   computePortfolioDrawdownYRange,
   computeRiskBarXRange,
@@ -15,6 +17,7 @@ import {
   formatWalkForward,
   formatPresetBasis,
   formatPresetReason,
+  getCalendarVisibility,
   getPortfolioBenchmarkToLoad,
   getPresetSampleFootnote,
   getPresetSampleStatus,
@@ -501,5 +504,100 @@ describe('holdout check', () => {
       formatWalkForward({ ...walk, reason: 'too_few_returns', needed: 39, observations: 35, splits: [] })
     ).toBe('Not enough data for repeated tests: they need 39 returns, and the range has 35.')
     expect(formatWalkForward({ ...walk, reason: 'no_assets', splits: [] })).toContain('no asset has price')
+  })
+})
+
+describe('getCalendarVisibility', () => {
+  it('does not offer a toggle when all rows fit within the collapsed limit', () => {
+    expect(CALENDAR_COLLAPSED_ROWS).toBe(12)
+    expect(getCalendarVisibility(5, 'monthly', false)).toEqual({
+      visibleCount: 5,
+      hiddenCount: 0,
+      canToggle: false,
+      summaryText: '',
+      buttonLabel: '',
+    })
+    expect(getCalendarVisibility(12, 'monthly', false)).toEqual({
+      visibleCount: 12,
+      hiddenCount: 0,
+      canToggle: false,
+      summaryText: '',
+      buttonLabel: '',
+    })
+  })
+
+  it('collapses long tables with a clear count and show-all label', () => {
+    expect(getCalendarVisibility(24, 'monthly', false)).toEqual({
+      visibleCount: 12,
+      hiddenCount: 12,
+      canToggle: true,
+      summaryText: 'Showing 12 of 24 months',
+      buttonLabel: 'Show all 24 months',
+    })
+    expect(getCalendarVisibility(15, 'yearly', false)).toEqual({
+      visibleCount: 12,
+      hiddenCount: 3,
+      canToggle: true,
+      summaryText: 'Showing 12 of 15 years',
+      buttonLabel: 'Show all 15 years',
+    })
+  })
+
+  it('shows all rows and offers a collapse label when expanded', () => {
+    expect(getCalendarVisibility(24, 'monthly', true)).toEqual({
+      visibleCount: 24,
+      hiddenCount: 0,
+      canToggle: true,
+      summaryText: 'Showing all 24 months',
+      buttonLabel: 'Show latest 12',
+    })
+  })
+})
+
+describe('buildPortfolioPrintSummary', () => {
+  it('summarises requested range, actual period, benchmark and active preset', () => {
+    expect(
+      buildPortfolioPrintSummary({
+        requestedStart: '2021-01-01',
+        requestedEnd: '2025-12-31',
+        actualStart: '2021-01-04',
+        actualEnd: '2025-12-31',
+        observations: 1250,
+        frequency: 'daily',
+        benchmarkTicker: 'SPY',
+        benchmarkPeriod: '2021-01-04 to 2025-12-31',
+        presetMethod: 'min_variance',
+        presetStatus: 'partly_in_sample',
+      })
+    ).toEqual({
+      requestedRange: '2021-01-01 to 2025-12-31',
+      actualPeriod: '2021-01-04 to 2025-12-31 (1,250 common days)',
+      rebalanceLabel: 'Daily rebalanced',
+      benchmarkLabel: 'SPY (2021-01-04 to 2025-12-31)',
+      presetLabel: 'Minimum variance — Partly in-sample',
+    })
+  })
+
+  it('handles missing actual period, benchmark and preset cleanly', () => {
+    expect(
+      buildPortfolioPrintSummary({
+        requestedStart: '2024-01-01',
+        requestedEnd: '2024-12-31',
+        actualStart: null,
+        actualEnd: null,
+        observations: 0,
+        frequency: 'monthly',
+        benchmarkTicker: null,
+        benchmarkPeriod: null,
+        presetMethod: null,
+        presetStatus: null,
+      })
+    ).toEqual({
+      requestedRange: '2024-01-01 to 2024-12-31',
+      actualPeriod: null,
+      rebalanceLabel: 'Monthly rebalanced',
+      benchmarkLabel: null,
+      presetLabel: null,
+    })
   })
 })

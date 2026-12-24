@@ -1,8 +1,8 @@
 # Progress
 
 ## Status
-Branch `improvements` (local, never pushed, not merged). Tasks 1-26 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23 at 911d67d: 546 backend tests, 212 frontend tests, 21 Playwright E2E tests, build, live stack.
+Branch `improvements` (local, never pushed, not merged). Tasks 1-27 of `docs/ROADMAP.md` are done.
+Verified 2026-12-23: 550 backend tests, 217 frontend tests, 22 Playwright E2E tests, build.
 Production stack last checked at `e732d93`; upgrade from `main` at `c1af9ad` (both predate later waves).
 
 - [x] Task 1 statistics
@@ -68,8 +68,7 @@ Judgment calls (cost if wrong):
 - Preset messages (what the weights were fitted to) are not kept over a reload; the weights are.
 
 ## Next steps
-Wave 9 (next): calendar "show all";
-printable portfolio report. Then re-run the production check. Other ideas: weight holdings in the correlation "diversification" card; export a portfolio report.
+Re-run the production check. Other ideas: weight holdings in the correlation "diversification" card.
 The branch is not merged or pushed.
 
 - [x] Task 13 fresh-data skip
@@ -93,4 +92,4 @@ The branch is not merged or pushed.
 - [x] Task 24 FRED search
 - [x] Task 25 walk-forward holdout
 - [x] Task 26 ingest dedupe
-- [ ] Task 27 calendar show-all, printable report
+- [x] Task 27 calendar show-all, printable report, search review fixes
