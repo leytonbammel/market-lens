@@ -46,6 +46,28 @@ def test_another_strategy_has_another_mark(change):
     assert to_blocks(change)["mark"] != to_blocks("enter(close > sma(close, 50))\nstop_loss(0.1)")["mark"]
 
 
+@pytest.mark.parametrize("a, b", [
+    ('s = series("SPY")\nenter(close > 0)', "enter(close > 0)"),
+    ('enter(close > 0)\nplot(sma(close, 900), "Mean")', "enter(close > 0)"),
+    ("enter(close > min(a=1, b=2))", "enter(close > min(a=100, b=200))"),
+    ("enter(close > 10000000001 - 10000000000)", "enter(close > 0)"),
+])
+def test_small_print_counts_too(a, b):
+    a, b = to_blocks(a)["mark"], to_blocks(b)["mark"]
+    assert a is None or a != b
+
+
+@pytest.mark.parametrize("script", [
+    "enter(close < 1.7976931348623157e308)", "enter(close < 1e308 * 10)",
+    "x = close\n" + ("x = " + "-" * 50 + "x\n") * 25 + "enter(x > 0)",
+])
+def test_odd_scripts_get_an_answer(script):
+    try:
+        to_blocks(script)
+    except ScriptError:
+        pass
+
+
 def test_several_rules_are_any_of_them():
     twice = to_blocks("enter(close > 5)\nenter(volume > 9)")
     assert twice["blocks"]["enter"]["join"] == "any"

@@ -7,6 +7,7 @@ only a proposal until their own script has the same form, which the page checks 
 import ast
 import hashlib
 import inspect
+import math
 import operator
 from collections.abc import Mapping
 from typing import Any
@@ -14,6 +15,7 @@ from typing import Any
 from services.backtest_lang import _WINDOWED, _Interpreter, check, parse
 
 MAX_SIZE = 20_000  # names used many times are written out in full each time
+MAX_DEPTH = 60
 _COMPARE = {ast.Gt: ">", ast.GtE: ">=", ast.Lt: "<", ast.LtE: "<=", ast.Eq: "==", ast.NotEq: "!="}
 _MATH = {
     ast.Add: ("+", operator.add), ast.Sub: ("-", operator.sub),
@@ -34,21 +36,24 @@ class _Form:
     def __init__(self, params: Mapping[str, float], holes: tuple[str, ...] = ()):
         self.params = params
         self.names: dict[str, tuple] = {hole: ("hole", hole) for hole in holes}
-        self.size: dict[int, int] = {}
+        self.size: dict[int, tuple[int, int]] = {}  # of each part: how many parts, how deep
         self.kept: list[tuple] = []  # keeps the ids in `size` from being used again
         self.calls: dict[str, tuple] = {}
         self.plots = False
 
     def make(self, *node: Any) -> tuple:
-        size = 1 + sum(self.size.get(id(part), 1) for part in node if isinstance(part, tuple))
-        if size > MAX_SIZE:
+        parts = [self.size.get(id(part), (1, 1)) for part in node if isinstance(part, tuple)]
+        size, depth = 1 + sum(s for s, _ in parts), 1 + max((d for _, d in parts), default=0)
+        if size > MAX_SIZE or depth > MAX_DEPTH:
             raise NoBlocks("The script is too long for blocks.")
-        self.size[id(node)] = size
+        self.size[id(node)] = size, depth
         self.kept.append(node)
         return node
 
     def number(self, value: float) -> tuple:
-        return self.make("num", float(f"{float(value):.10g}") + 0.0)
+        if not math.isfinite(value):
+            raise NoBlocks("A number in the script is too large for blocks.")
+        return self.make("num", float(value) + 0.0)  # + 0.0 turns -0.0 into 0.0
 
     def run(self, tree: ast.Module) -> dict[str, tuple]:
         for line in tree.body:
@@ -124,6 +129,8 @@ class _Form:
         elif hasattr(_Interpreter, f"_fn_{name}"):
             signature = inspect.signature(getattr(_Interpreter, f"_fn_{name}")).parameters.values()
             if any(p.kind is p.VAR_POSITIONAL for p in signature):
+                if named:
+                    raise NoBlocks(f"Blocks have no match for {name}() with named values.")
                 return self.make("call", name, *args)
             order = [(p.name, p.default) for p in signature][1:]
         else:  # month(), abs(x) and the like
@@ -390,12 +397,14 @@ class _Blocks:
 def to_blocks(script: str, params: Mapping[str, float] | None = None) -> dict[str, Any]:
     """The blocks for a script, or why there are none, and a mark that is equal for two scripts
     that ask for the same. Raises ScriptError when the script itself has a mistake."""
-    check(script, params)
+    program = check(script, params)
     mark = None
     try:
         form = _Form(params or {})
         calls = form.run(parse(script))
-        mark = hashlib.sha256(repr(sorted(calls.items())).encode()).hexdigest()
+        # A plot or an unused series changes no rule, but how much data is loaded and needed.
+        needs = program.lookback_days, sorted(program.series)
+        mark = hashlib.sha256(repr((sorted(calls.items()), needs)).encode()).hexdigest()
         return {"blocks": _Blocks().strategy(calls), "reason": None, "mark": mark, "plots": form.plots}
     except NoBlocks as no:
         return {"blocks": None, "reason": str(no), "mark": mark, "plots": False}
