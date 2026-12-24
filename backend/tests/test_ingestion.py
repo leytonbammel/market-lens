@@ -131,6 +131,54 @@ def test_fetch_fred_4xx_raises_non_retryable_without_leaking_key(monkeypatch):
     assert "api_key" not in msg
 
 
+def test_fetch_fred_429_is_retryable_without_leaking_key(monkeypatch):
+    secret = "secret_key_429"
+    monkeypatch.setenv("FRED_API_KEY", secret)
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, params=None):
+            req = httpx.Request("GET", url, params=params)
+            return httpx.Response(
+                429,
+                json={"error_code": 429, "error_message": f"Too Many Requests for api_key={secret}"},
+                request=req,
+            )
+
+    monkeypatch.setattr(data_fetch_mod.httpx, "AsyncClient", FakeClient)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        asyncio.run(data_fetch_mod.fetch_fred_series("FRED:DGS10", date(2024, 1, 1), date(2024, 1, 10)))
+
+    assert not isinstance(exc_info.value, data_fetch_mod.FredNonRetryableError)
+    msg = str(exc_info.value)
+    assert "429" in msg
+    assert secret not in msg
+    assert "api_key" not in msg
+
+    retry_args = {}
+
+    def fake_retry(self, exc=None, countdown=None):
+        retry_args["exc"] = exc
+        retry_args["countdown"] = countdown
+        raise RuntimeError("retry_triggered")
+
+    monkeypatch.setattr(tasks_mod.ingest_fred, "retry", fake_retry.__get__(tasks_mod.ingest_fred))
+
+    with pytest.raises(RuntimeError, match="retry_triggered"):
+        tasks_mod.ingest_fred.run("FRED:DGS10", "2024-01-01", "2024-01-10")
+    assert "429" in str(retry_args["exc"])
+    assert secret not in str(retry_args["exc"])
+
+
 def test_ingest_fred_no_retry_on_missing_key_or_4xx(monkeypatch):
     monkeypatch.delenv("FRED_API_KEY", raising=False)
     retry_called = False

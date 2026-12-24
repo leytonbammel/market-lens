@@ -33,6 +33,8 @@ def search(monkeypatch):
             if is_fred and request.url.path == "/fred/series" and isinstance(fred, (list, tuple)):
                 # FRED answers 400 for an id that does not exist.
                 answer = ids or httpx.Response(400, json={"error_message": "does not exist"})
+            elif is_fred and request.url.path == "/fred/series" and ids is not None and ids != ():
+                answer = ids
             if isinstance(answer, Exception):
                 raise type(answer)(f"cannot reach {request.url}")
             if isinstance(answer, httpx.Response):
@@ -154,3 +156,60 @@ def test_without_a_key_fred_is_not_asked(search, monkeypatch, caplog):
 def test_one_letter_is_not_sent_to_fred(search):
     assert _tickers(search("f", yahoo=["F"], fred=[UNRATE]))[0] == "F"
     assert _fred_requests(search) == []
+
+
+def test_yahoo_400_search_result_is_cached_for_120s_only(search):
+    response = search("日本", yahoo=httpx.Response(400), fred=[])
+    assert response.status_code == 200
+    assert response.json() == []
+    ((_, (value, ttl)),) = search.store.items()
+    assert value == []
+    assert ttl == 120
+
+
+def test_fred_search_keeps_successful_half_when_one_call_fails(search, caplog):
+    # 1) Text search fails, exact id lookup succeeds -> keeps exact id match (cached briefly)
+    with caplog.at_level(logging.WARNING):
+        response = search("unrate", yahoo=[], fred=httpx.Response(500), ids=[UNRATE])
+    assert _tickers(response) == ["FRED:UNRATE"]
+    assert SECRET not in caplog.text
+    ((_, (_, ttl)),) = search.store.items()
+    assert ttl == 120
+
+    # 2) Exact id lookup fails, text search succeeds -> keeps text search match (cached briefly)
+    search.store.clear()
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        response = search("inflation", yahoo=[], fred=[CPI], ids=httpx.ReadTimeout(""))
+    assert _tickers(response) == ["FRED:CPIAUCSL"]
+    assert SECRET not in caplog.text
+    ((_, (_, ttl)),) = search.store.items()
+    assert ttl == 120
+
+    # 3) Text search fails and id lookup returns 400 (not found / bad key) -> treated as failure (503)
+    search.store.clear()
+    response = search(
+        "unemployment",
+        yahoo=[],
+        fred=httpx.Response(500),
+        ids=httpx.Response(400, json={"error_message": "does not exist"}),
+    )
+    assert response.status_code == 503
+    assert search.store == {}
+
+
+def test_search_query_max_length_and_blank_query(search):
+    # Over 100 chars -> 422 without calling providers
+    assert search("a" * 101).status_code == 422
+    assert search.requests == []
+
+    # 100 chars is accepted
+    assert search("a" * 100, yahoo=[], fred=[]).status_code == 200
+
+    # Blank / whitespace-only query returns [] without calling providers or caching
+    search.store.clear()
+    resp = search("   ")
+    assert resp.status_code == 200
+    assert resp.json() == []
+    assert search.requests == []
+    assert search.store == {}

@@ -50,8 +50,8 @@ SEARCH_TTL_SECONDS = 86400
 PARTIAL_SEARCH_TTL_SECONDS = 120  # without FRED's answer, which may be back soon
 
 
-async def _search_yahoo(query: str) -> list[dict] | None:
-    """Yahoo's matches that can be loaded, or None if it could not be asked."""
+async def _search_yahoo(query: str) -> tuple[list[dict] | None, bool]:
+    """(matches, short_ttl): Yahoo's matches that can be loaded, or (None, False) on failure."""
     share_class = SHARE_CLASS_RE.fullmatch(query)
     yahoo_query = "-".join(share_class.groups()).upper() if share_class else query
     results = []
@@ -74,16 +74,19 @@ async def _search_yahoo(query: str) -> list[dict] | None:
             type_str = YAHOO_TYPES.get(quote_type, "stock")
             results.append({"ticker": symbol, "name": name, "type": type_str})
     except Exception as exc:
-        # Yahoo refuses some queries (such as "日本") with a 400: those have no match.
+        # Yahoo refuses some queries (such as "日本") with a 400: those have no match,
+        # but cache only briefly in case it was a transient Yahoo quirk.
         if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 400:
-            return []
-        return None
-    return results
+            return [], True
+        return None, False
+    return results, False
 
 
 @router.get("/search")
-async def search_assets(q: str = Query(..., min_length=1)):
+async def search_assets(q: str = Query(..., min_length=1, max_length=100)):
     query = q.strip()
+    if not query:
+        return []
     ask_fred = has_fred_key()
     # Whether there is a key is part of the cache key, so adding one takes effect at once.
     cache_key = f"search:v4:{'fred' if ask_fred else 'no-fred'}:{query.lower()}"
@@ -94,13 +97,16 @@ async def search_assets(q: str = Query(..., min_length=1)):
     fred_only = query.lower().startswith("fred:")
     fred_query = query[len("fred:"):].strip() if fred_only else query
 
-    async def nothing() -> list:
-        return []
+    async def no_yahoo() -> tuple[list[dict], bool]:
+        return [], False
 
-    yahoo, fred = await asyncio.gather(
-        nothing() if fred_only else _search_yahoo(query),
+    async def no_fred() -> tuple[list, bool]:
+        return [], False
+
+    (yahoo, yahoo_short_ttl), (fred, fred_short_ttl) = await asyncio.gather(
+        no_yahoo() if fred_only else _search_yahoo(query),
         # A single letter matches too much to be of use.
-        search_fred_series(fred_query) if ask_fred and len(fred_query) > 1 else nothing(),
+        search_fred_series(fred_query) if ask_fred and len(fred_query) > 1 else no_fred(),
     )
 
     q_lower = query.lower()
@@ -131,11 +137,12 @@ async def search_assets(q: str = Query(..., min_length=1)):
         service = "Yahoo Finance" if yahoo is None else "FRED"
         raise HTTPException(status_code=503, detail=f"{service} search is unavailable.")
     if yahoo is not None:
-        cache_set(
-            cache_key,
-            results,
-            ttl=SEARCH_TTL_SECONDS if fred is not None else PARTIAL_SEARCH_TTL_SECONDS,
+        ttl = (
+            PARTIAL_SEARCH_TTL_SECONDS
+            if fred is None or yahoo_short_ttl or fred_short_ttl
+            else SEARCH_TTL_SECONDS
         )
+        cache_set(cache_key, results, ttl=ttl)
     return results
 
 

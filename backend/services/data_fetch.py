@@ -84,7 +84,7 @@ YfData._get_cookie_and_crumb = _get_cookie_and_crumb
 
 
 class FredNonRetryableError(Exception):
-    """Raised when a FRED request cannot succeed on retry (missing key or 4xx)."""
+    """Raised when a FRED request cannot succeed on retry (missing key or 4xx other than 429)."""
 
 
 def sanitize_error_detail(message: str) -> str:
@@ -209,6 +209,9 @@ async def fetch_fred_series(series_id: str, start: date, end: date) -> pd.DataFr
             sanitize_error_detail(f"FRED request failed for {clean_id}: {exc}")
         ) from None
 
+    if resp.status_code == 429:
+        raise RuntimeError(f"FRED API rate limited (429) for {clean_id}")
+
     if 400 <= resp.status_code < 500:
         detail = None
         try:
@@ -275,14 +278,14 @@ def has_fred_key() -> bool:
     return bool(os.getenv("FRED_API_KEY", "").strip())
 
 
-async def search_fred_series(query: str) -> list[tuple[str, str]] | None:
-    """(id, title) of the FRED series matching `query`, or None if FRED could not be asked."""
+async def search_fred_series(query: str) -> tuple[list[tuple[str, str]] | None, bool]:
+    """((id, title) matches or None if FRED failed, partial_failure)."""
 
-    async def ask(client: httpx.AsyncClient, url: str, **params) -> list[tuple[str, str]]:
+    async def ask(client: httpx.AsyncClient, url: str, **params) -> list[tuple[str, str]] | None:
         key = os.getenv("FRED_API_KEY", "").strip()
         resp = await client.get(url, params={**params, "api_key": key, "file_type": "json"})
         if resp.status_code == 400 and url == FRED_SERIES_URL:
-            return []  # no such id; if the key is wrong, the text search fails too
+            return None  # no such id, or invalid key (cannot stand alone if text search failed)
         if resp.status_code != 200:
             logger.warning("FRED search answered HTTP %d.", resp.status_code)
             raise RuntimeError("FRED search")
@@ -292,15 +295,26 @@ async def search_fred_series(query: str) -> list[tuple[str, str]] | None:
             if isinstance(item.get("id"), str) and isinstance(item.get("title"), str)
         ]
 
-    try:
-        async with httpx.AsyncClient(timeout=FRED_SEARCH_TIMEOUT_SECONDS) as client:
-            requests = [ask(client, FRED_SEARCH_URL, search_text=query, limit=FRED_SEARCH_LIMIT)]
-            # FRED's own id search matches any part of an id, in alphabetical order, so the
-            # id that was typed can be missing from it. Look that one up instead.
-            if re.fullmatch(r"[A-Za-z0-9_]+", query):
-                requests.append(ask(client, FRED_SERIES_URL, series_id=query.upper()))
-            answers = await asyncio.gather(*requests)
-        return list(dict.fromkeys(match for answer in answers for match in answer))
-    except Exception as exc:  # its message may hold the URL, and so the API key
-        logger.warning("FRED search failed (%s).", type(exc).__name__)
-        return None
+    async with httpx.AsyncClient(timeout=FRED_SEARCH_TIMEOUT_SECONDS) as client:
+        requests = [ask(client, FRED_SEARCH_URL, search_text=query, limit=FRED_SEARCH_LIMIT)]
+        # FRED's own id search matches any part of an id, in alphabetical order, so the
+        # id that was typed can be missing from it. Look that one up instead.
+        if re.fullmatch(r"[A-Za-z0-9_]+", query):
+            requests.append(ask(client, FRED_SERIES_URL, series_id=query.upper()))
+        answers = await asyncio.gather(*requests, return_exceptions=True)
+
+    succeeded: list[list[tuple[str, str]]] = []
+    any_failed = False
+    for answer in answers:
+        if isinstance(answer, Exception):
+            any_failed = True
+            # Log only the exception type: its message may hold the URL, and so the API key.
+            logger.warning("FRED search failed (%s).", type(answer).__name__)
+        elif isinstance(answer, BaseException):
+            raise answer
+        elif answer is not None:
+            succeeded.append(answer)
+
+    if not succeeded:
+        return None, True
+    return list(dict.fromkeys(match for answer in succeeded for match in answer)), any_failed
