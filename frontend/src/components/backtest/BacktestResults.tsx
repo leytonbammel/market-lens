@@ -30,6 +30,7 @@ export interface BacktestResultsProps {
   benchmark?: string | null
   baseCurrency: string | null
   isStale: boolean
+  fromEarlierRun?: boolean
   isRunning: boolean
 }
 
@@ -58,6 +59,7 @@ export default function BacktestResults({
   benchmark = null,
   baseCurrency,
   isStale,
+  fromEarlierRun = false,
   isRunning,
 }: BacktestResultsProps) {
   const [expandedHints, setExpandedHints] = useState<Record<string, boolean>>({})
@@ -145,7 +147,7 @@ export default function BacktestResults({
       value: formatBacktestMoney(m.costs, baseCurrency),
       holdText:
         m.costs_share !== null
-          ? `${formatBacktestPct(m.costs_share, 2, false)} of starting money`
+          ? `${formatBacktestPct(m.costs_share, 2, false)} of ${account ? 'all money paid in' : 'starting money'}`
           : DASH,
     },
   ]
@@ -203,7 +205,12 @@ export default function BacktestResults({
         ) : null}
       </div>
 
-      {isStale ? (
+      {fromEarlierRun ? (
+        <div className="bt-notice bt-notice--warning" role="status">
+          <span className="status-dot status-dot--warning" aria-hidden="true" />
+          <span>Showing results from an earlier run. Fix the problem above to update.</span>
+        </div>
+      ) : isStale ? (
         <div className="bt-notice bt-notice--warning" role="status">
           <span className="status-dot status-dot--warning" aria-hidden="true" />
           <span>Settings changed - run again to update these results.</span>
@@ -221,8 +228,9 @@ export default function BacktestResults({
         <div className="bt-notice bt-notice--info" role="status">
           <span className="status-dot status-dot--warning" aria-hidden="true" />
           <span>
-            Started later than requested ({result.start} instead of {result.requested_start}) so
-            indicators could warm up.
+            {result.late_reason === 'prices'
+              ? `Started later than requested (${result.start} instead of ${result.requested_start}) because no prices were available before that date.`
+              : `Started later than requested (${result.start} instead of ${result.requested_start}) because the indicators needed earlier history to warm up.`}
           </span>
         </div>
       ) : null}
@@ -309,7 +317,7 @@ export default function BacktestResults({
       {account ? (
         <Card
           title="Your account"
-          subtitle="Includes starting money plus monthly deposits invested on the first trading day of each month."
+          subtitle={`Includes starting money plus monthly deposits, added on the first trading day of each month and invested at the ${settings?.fill === 'same' ? 'same' : 'next'} close in proportion to what is held; the share in cash stays in cash.`}
         >
           <div className="bt-metric-grid bt-account-grid" role="list" aria-label="Account with deposits">
             <div className="bt-metric-tile" role="listitem">

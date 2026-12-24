@@ -79,7 +79,7 @@ describe('backtest storage sanitisation', () => {
       borrow_rate: -1,
       holdout: 0.99,
     })
-    expect(clean.capital).toBe(1)
+    expect(clean.capital).toBe(100)
     expect(clean.fee).toBe(0.05)
     expect(clean.slippage).toBe(DEFAULT_BACKTEST_SETTINGS.slippage)
     expect(clean.fill).toBe('next')

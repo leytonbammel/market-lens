@@ -1,5 +1,6 @@
 import type { TradeRow } from '../../api/backtestApi.ts'
 import type { AssetSeriesItem } from '../../api/marketApi.ts'
+import { escapePlotlyText } from './plotlyText.ts'
 import { formatBacktestMoney, formatBacktestPct, formatExitReason } from './results.ts'
 
 export interface ReconstructedPriceSeries {
@@ -148,12 +149,12 @@ export interface PositionMarksAndSpans {
 function formatPriceLabel(price: number | null, priceCurrency: string | null): string {
   if (price === null || !Number.isFinite(price)) return '–'
   const num = formatSignificantPrice(price)
-  return priceCurrency ? `${priceCurrency} ${num}` : num
+  return priceCurrency ? `${escapePlotlyText(priceCurrency)} ${num}` : num
 }
 
 function buildResultLine(trade: TradeRow, pnlCurrency: string | null): string {
   const pct = formatBacktestPct(trade.return, 1, true)
-  const pnl = formatBacktestMoney(trade.pnl, pnlCurrency)
+  const pnl = escapePlotlyText(formatBacktestMoney(trade.pnl, pnlCurrency))
   const label = trade.exit === null ? 'Unrealized result' : 'Trade result'
   return `${label}: ${pct} (${pnl})`
 }
@@ -196,11 +197,12 @@ export function buildPositionMarksAndSpans(
     }
 
     const entryReason = isLong ? 'Entered long position' : 'Entered short position'
+    const exitReasonText = escapePlotlyText(formatExitReason(t.exit_reason))
     const exitNote = isOpen
       ? bust
         ? 'Still open when the account was wiped out'
         : 'Still open at end of test'
-      : `Exited ${t.exit} (${formatExitReason(t.exit_reason)})`
+      : `Exited ${t.exit} (${exitReasonText})`
     const entryHover = [
       `<b>${isLong ? 'Long entry' : 'Short entry'}</b>`,
       `Date: ${t.entry}`,
@@ -220,7 +222,7 @@ export function buildPositionMarksAndSpans(
         `<b>${isLong ? 'Long exit' : 'Short exit'}</b>`,
         `Date: ${t.exit}`,
         `Price: ${formatPriceLabel(t.exit_price, priceCurrency)}`,
-        `Reason: ${formatExitReason(t.exit_reason)}`,
+        `Reason: ${exitReasonText}`,
         `Held ${t.days} ${t.days === 1 ? 'day' : 'days'} (entered ${t.entry})`,
         buildResultLine(t, pnlCurrency),
       ].join('<br>')

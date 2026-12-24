@@ -4,6 +4,7 @@ import type { BacktestRunHistoryItem } from '../../store/useBacktestRunStore.ts'
 import { getSignedTone } from '../../utils/assetStats.ts'
 import { rebaseRunsToCommonDate } from '../../utils/backtest/compare.ts'
 import { mixRuns } from '../../utils/backtest/mix.ts'
+import { escapePlotlyText } from '../../utils/backtest/plotlyText.ts'
 import {
   formatAssetCostsSummary,
   formatBacktestMoney,
@@ -80,24 +81,28 @@ export default function BacktestCompare({
 
   const traces = useMemo(() => {
     const palette = tokens.series
-    const lines: Record<string, unknown>[] = rebased.series.map((s, idx) => ({
-      type: 'scatter',
-      mode: 'lines',
-      name: s.name,
-      x: rebased.dates,
-      y: s.values,
-      line: { color: palette[idx % palette.length], width: 2 },
-      hovertemplate: `%{x}<br>${s.name}: %{y:.1f}<extra></extra>`,
-    }))
+    const lines: Record<string, unknown>[] = rebased.series.map((s, idx) => {
+      const safeName = escapePlotlyText(s.name)
+      return {
+        type: 'scatter',
+        mode: 'lines',
+        name: safeName,
+        x: rebased.dates,
+        y: s.values,
+        line: { color: palette[idx % palette.length], width: 2 },
+        hovertemplate: `%{x}<br>${safeName}: %{y:.1f}<extra></extra>`,
+      }
+    })
     if (mix && mix.start === rebased.commonStart) {
+      const safeMixName = escapePlotlyText(mix.mix.name)
       lines.push({
         type: 'scatter',
         mode: 'lines',
-        name: mix.mix.name,
+        name: safeMixName,
         x: mix.dates,
         y: mix.values,
         line: { color: tokens.textMuted, width: 2, dash: 'dash' },
-        hovertemplate: `%{x}<br>${mix.mix.name}: %{y:.1f}<extra></extra>`,
+        hovertemplate: `%{x}<br>${safeMixName}: %{y:.1f}<extra></extra>`,
       })
     }
     return lines

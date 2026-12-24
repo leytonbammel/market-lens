@@ -1125,7 +1125,7 @@ describe('asset_costs & distinct variation counter (Fix round 1)', () => {
     // Cap at 50 entries
     const many: Record<string, number> = {}
     for (let i = 0; i < 60; i += 1) many[`T${i}`] = 0.001
-    expect(Object.keys(sanitizeAssetCosts(many)).length).toBe(50)
+    expect(Object.keys(sanitizeAssetCosts(many)).length).toBe(25)
 
     // Request filtering includes only selected assets
     expect(filterAssetCostsForTickers({ SPY: 0.0025, GLD: 0.01, TLT: 0.005 }, ['SPY', 'TLT'])).toEqual({

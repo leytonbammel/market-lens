@@ -8,6 +8,7 @@ import {
   type SweepResponse,
 } from '../../api/backtestApi.ts'
 import {
+  canApplySweepParams,
   CHECK_STATUS_LABELS,
   evaluateHoldUpChecklist,
   type CheckStatus,
@@ -24,6 +25,7 @@ export type HoldUpTab = 'stress' | 'sweep' | 'walk_forward' | 'luck' | 'falls'
 export interface HoldUpSectionProps {
   result: BacktestSuccessResponse
   executedRequest: BacktestRequest
+  draftScript: string
   runId: string
   strategyName: string
   onUseParams: (values: Record<string, number>) => void
@@ -47,6 +49,7 @@ function statusDotClass(status: CheckStatus): string {
 export default function HoldUpSection({
   result,
   executedRequest,
+  draftScript,
   runId,
   strategyName,
   onUseParams,
@@ -61,6 +64,7 @@ export default function HoldUpSection({
 
   const [sweepState, setSweepState] = useState<{
     runId: string
+    script: string
     data: SweepResponse
   } | null>(null)
   const [sweepLoading, setSweepLoading] = useState(false)
@@ -90,6 +94,11 @@ export default function HoldUpSection({
 
   const stress = stressState?.runId === runId ? stressState.data : null
   const sweep = sweepState?.runId === runId ? sweepState.data : null
+  const sweptScript = sweepState?.runId === runId ? sweepState.script : null
+  const useParamsCheck = useMemo(
+    () => canApplySweepParams(sweptScript, draftScript),
+    [sweptScript, draftScript]
+  )
 
   const handleRunStress = useCallback(async () => {
     stressAbortRef.current?.abort()
@@ -118,12 +127,13 @@ export default function HoldUpSection({
       const ctrl = new AbortController()
       sweepAbortRef.current = ctrl
       const targetRunId = runId
+      const targetScript = executedRequest.script
       setSweepLoading(true)
       setSweepError(null)
       try {
         const res = await postBacktestSweep({ ...executedRequest, grid }, ctrl.signal)
         if (!ctrl.signal.aborted) {
-          setSweepState({ runId: targetRunId, data: res })
+          setSweepState({ runId: targetRunId, script: targetScript, data: res })
           setSweepLoading(false)
         }
       } catch (err) {
@@ -211,6 +221,8 @@ export default function HoldUpSection({
               sweep={sweep}
               isLoading={sweepLoading}
               error={sweepError}
+              canUseParams={useParamsCheck.allowed}
+              useParamsDisabledReason={useParamsCheck.reason}
               onRun={(grid) => void handleRunSweep(grid)}
               onUseParams={onUseParams}
             />

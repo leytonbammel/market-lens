@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import '../../backtest.css'
 import { useScriptCheck, type BacktestRequest } from '../../api/backtestApi.ts'
-import { useBacktestRunStore } from '../../store/useBacktestRunStore.ts'
+import { useUploadedSeries } from '../../api/marketApi.ts'
+import { useBacktestRunStore, type BacktestRunHistoryItem } from '../../store/useBacktestRunStore.ts'
 import { useBacktestStore } from '../../store/useBacktestStore.ts'
 import { useMarketStore, useResolvedDateRange } from '../../store/useMarketStore.ts'
+import { getKnownTickerName, isCsvTicker, MAX_TICKERS } from '../../utils/presets.ts'
 import {
   compileBlocksWithMap,
   describeBlocks,
@@ -97,6 +99,7 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
   const dateRange = useResolvedDateRange()
   const baseCurrency = useMarketStore((s) => s.baseCurrency)
   const riskFree = useMarketStore((s) => s.riskFree)
+  const uploadsQuery = useUploadedSeries()
 
   const strategy = useBacktestStore((s) => s.strategy)
   const settings = useBacktestStore((s) => s.settings)
@@ -136,6 +139,9 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
   const setNeeds = useBacktestStore((s) => s.setNeeds)
 
   const runData = useBacktestRunStore((s) => s.data)
+  const runProblem = useBacktestRunStore((s) => s.problem)
+  const problemFingerprint = useBacktestRunStore((s) => s.problemFingerprint)
+  const problemDataFingerprint = useBacktestRunStore((s) => s.problemDataFingerprint)
   const runError = useBacktestRunStore((s) => s.error)
   const isRunning = useBacktestRunStore((s) => s.isRunning)
   const queued = useBacktestRunStore((s) => s.queued)
@@ -144,8 +150,11 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
   const lastExecutedRequest = useBacktestRunStore((s) => s.lastExecutedRequest)
   const lastFingerprint = useBacktestRunStore((s) => s.lastFingerprint)
   const lastDataFingerprint = useBacktestRunStore((s) => s.lastDataFingerprint)
+  const lastAttemptFingerprint = useBacktestRunStore((s) => s.lastAttemptFingerprint)
+  const lastAttemptDataFingerprint = useBacktestRunStore((s) => s.lastAttemptDataFingerprint)
   const snapshot = useBacktestRunStore((s) => s.snapshot)
   const runHistory = useBacktestRunStore((s) => s.history)
+  const runSeq = useBacktestRunStore((s) => s.runSeq)
   const totalRunCount = useBacktestRunStore((s) => s.totalRunCount)
   const pendingRunTrigger = useBacktestRunStore((s) => s.pendingRunTrigger)
   const clearRunTrigger = useBacktestRunStore((s) => s.clearRunTrigger)
@@ -223,7 +232,7 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
     () => ({
       script: strategy.script,
       params: resolvedParams,
-      tickers: selectedTickers,
+      tickers: selectedTickers.slice(0, MAX_TICKERS),
       start: dateRange.start,
       end: dateRange.end,
       settings: effectiveSettings,
@@ -404,12 +413,18 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
     lastDataFingerprint && lastDataFingerprint !== currentDataFingerprint
   )
   const hasPriorSuccess = Boolean(runData && runData.reason === null)
+  const hasEverRun = runSeq > 0 || hasPriorSuccess
   const isStale = Boolean(hasPriorSuccess && (inputsChanged || dataChanged))
+  const alreadyAttempted = Boolean(
+    lastAttemptFingerprint === currentFingerprint &&
+      lastAttemptDataFingerprint === currentDataFingerprint
+  )
 
   // Auto-update debounce: 600ms for blocks/settings/assets/range, 1500ms idle for script edits.
+  // Never repeats the exact (request, data) fingerprint of the last attempt.
   useEffect(() => {
-    if (!autoUpdate || !hasPriorSuccess) return
-    if (!isStale || isRunning || queued) return
+    if (!autoUpdate || !hasEverRun) return
+    if (alreadyAttempted || isRunning || queued) return
     if (hardDisabledReason !== null || !needsSynced || loadingTickers.length > 0) return
 
     const delay = strategy.kind === 'script' ? AUTO_UPDATE_MS_SCRIPT : AUTO_UPDATE_MS_BLOCKS
@@ -419,8 +434,8 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
     return () => window.clearTimeout(timer)
   }, [
     autoUpdate,
-    hasPriorSuccess,
-    isStale,
+    hasEverRun,
+    alreadyAttempted,
     isRunning,
     queued,
     hardDisabledReason,
@@ -474,6 +489,72 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
     [setParam]
   )
 
+  const handleUndoReplacedDraft = useCallback(() => {
+    const prev = useBacktestStore.getState().replacedDraftUndo
+    restoreReplacedDraft()
+    if (prev?.market) {
+      const market = useMarketStore.getState()
+      market.replaceTickers(
+        prev.market.selectedTickers.map((t) => ({
+          ticker: t,
+          name: prev.market!.tickerNames[t] ?? getKnownTickerName(t) ?? t,
+        }))
+      )
+      if (prev.market.datePreset === 'custom') {
+        market.setCustomDateRange(prev.market.customDateRange)
+      } else {
+        market.setDatePreset(prev.market.datePreset)
+      }
+      market.setBaseCurrency(prev.market.baseCurrency)
+    }
+  }, [restoreReplacedDraft])
+
+  const handleRestoreRun = useCallback(
+    (item: BacktestRunHistoryItem) => {
+      if (!item.strategy) return
+      const market = useMarketStore.getState()
+      const marketUndo = {
+        selectedTickers: [...market.selectedTickers],
+        tickerNames: { ...market.tickerNames },
+        datePreset: market.datePreset,
+        customDateRange: { ...market.customDateRange },
+        baseCurrency: market.baseCurrency,
+      }
+      const uploadedTickers = uploadsQuery.data
+        ? new Set(uploadsQuery.data.map((u) => u.ticker))
+        : null
+      const goneAssets = item.tickers.filter(
+        (t) => isCsvTicker(t) && uploadedTickers !== null && !uploadedTickers.has(t)
+      )
+      const restorableTickers = item.tickers.filter((t) => !goneAssets.includes(t))
+      const goneSuffix =
+        goneAssets.length > 0
+          ? ` — ${goneAssets.join(', ')} ${goneAssets.length === 1 ? 'is' : 'are'} no longer available and could not be restored`
+          : ''
+      loadDraft(
+        item.strategy,
+        item.settings,
+        item.benchmark,
+        `Restored "${item.name}"${goneSuffix}`,
+        marketUndo,
+        true
+      )
+      if (restorableTickers.length > 0) {
+        market.replaceTickers(
+          restorableTickers.map((t) => ({
+            ticker: t,
+            name: market.tickerNames[t] ?? getKnownTickerName(t) ?? t,
+          }))
+        )
+      }
+      if (item.start && item.end) {
+        market.setCustomDateRange({ start: item.start, end: item.end })
+      }
+      market.setBaseCurrency(item.baseCurrency)
+    },
+    [loadDraft, uploadsQuery.data]
+  )
+
   const groupedTemplates = useMemo(() => {
     return TEMPLATE_GROUPS.map((group) => ({
       group,
@@ -482,10 +563,11 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
   }, [])
 
   const showProblem = Boolean(
-    runData && runData.reason !== null && !inputsChanged && !dataChanged
+    runProblem &&
+      problemFingerprint === currentFingerprint &&
+      problemDataFingerprint === currentDataFingerprint
   )
-  const problemInfo =
-    showProblem && runData && runData.reason !== null ? describeBacktestProblem(runData) : null
+  const problemInfo = showProblem && runProblem ? describeBacktestProblem(runProblem) : null
 
   const busy = isRunning || queued
   const busyLabel = isRunning
@@ -497,7 +579,9 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
   const stratHist = blockHistory[strategy.id]
   const canUndoBlocks = Boolean(stratHist && stratHist.past.length > 0)
   const canRedoBlocks = Boolean(stratHist && stratHist.future.length > 0)
-  const hasAnyOutput = Boolean(runError || problemInfo || (runData && runData.reason === null))
+  const hasAnyOutput = Boolean(
+    runError || problemInfo || (runData && runData.reason === null) || runHistory.length > 0
+  )
   const isDesktopCollapsed = !isNarrow && editorCollapsed
   const isNarrowCollapsed = isNarrow && narrowEditorCollapsed
   const strategySummary = useMemo(() => getStrategyOneSentenceSummary(strategy), [strategy])
@@ -697,7 +781,10 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
                       loadDraft(
                         pendingSharedStrategy.strategy,
                         pendingSharedStrategy.settings,
-                        pendingSharedStrategy.benchmark
+                        pendingSharedStrategy.benchmark,
+                        `Loaded shared strategy "${pendingSharedStrategy.strategy.name}"`,
+                        undefined,
+                        true
                       )
                       clearPendingSharedStrategy()
                     }}
@@ -738,7 +825,7 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
             {replacedDraftUndo ? (
               <div className="bt-undo-toast bt-draft-undo-toast" role="status">
                 <span>{replacedDraftUndo.label}.</span>
-                <button type="button" className="btn btn-sm" onClick={restoreReplacedDraft}>
+                <button type="button" className="btn btn-sm" onClick={handleUndoReplacedDraft}>
                   Undo
                 </button>
                 <button
@@ -840,37 +927,22 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
               strategyName={snapshot?.strategyName ?? strategy.name}
               strategy={snapshot?.strategy ?? strategy}
               settings={snapshot?.settings ?? settings}
-              benchmark={snapshot?.benchmark ?? benchmark}
+              benchmark={snapshot ? (snapshot.benchmark ?? null) : benchmark}
               baseCurrency={snapshot ? snapshot.baseCurrency : baseCurrency}
               isStale={isStale}
+              fromEarlierRun={Boolean(problemInfo || runError)}
               isRunning={isRunning}
             />
             <HoldUpSection
               result={runData}
               executedRequest={lastExecutedRequest ?? currentRequest}
+              draftScript={strategy.script}
               runId={lastRunId ?? lastFingerprint ?? currentFingerprint}
               strategyName={snapshot?.strategyName ?? strategy.name}
               onUseParams={handleUseSweepParams}
             />
-            <BacktestCompare
-              history={runHistory}
-              totalRunCount={totalRunCount}
-              onTogglePin={togglePinRun}
-              onRename={renameRun}
-              onRemove={removeRun}
-              onRestore={(item) => {
-                if (item.strategy) {
-                  loadDraft(
-                    item.strategy,
-                    item.settings,
-                    item.benchmark,
-                    `Restored "${item.name}"`
-                  )
-                }
-              }}
-            />
           </>
-        ) : !runError && !problemInfo ? (
+        ) : !runError && !problemInfo && runHistory.length === 0 ? (
           <Card
             title="Try a Strategy"
             subtitle="Pick any template to load and run in one click, or build your own in the editor."
@@ -912,6 +984,17 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
               ) : null}
             </div>
           </Card>
+        ) : null}
+
+        {(runData && runData.reason === null) || runHistory.length > 0 ? (
+          <BacktestCompare
+            history={runHistory}
+            totalRunCount={totalRunCount}
+            onTogglePin={togglePinRun}
+            onRename={renameRun}
+            onRemove={removeRun}
+            onRestore={handleRestoreRun}
+          />
         ) : null}
       </div>
     </div>

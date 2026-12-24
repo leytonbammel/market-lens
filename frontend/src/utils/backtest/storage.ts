@@ -3,13 +3,35 @@ import {
   type BacktestSettings,
   type FillTiming,
 } from '../../api/backtestApi.ts'
-import { canonicalTicker, TICKER_RE } from '../presets.ts'
+import { canonicalTicker, MAX_TICKERS, TICKER_RE } from '../presets.ts'
 import { compileBlocks, sanitizeBlocks, type BlockStrategy } from './blocks.ts'
 
 export const BACKTEST_STORAGE_KEY = 'marketlens-backtest-v1'
 export const DEFAULT_BACKTEST_BENCHMARK = 'SPY'
 export const MAX_STRATEGY_NAME_LENGTH = 80
 export const MAX_SCRIPT_LENGTH = 20_000
+export const MAX_PARAMS = 20
+export const MAX_ASSET_COSTS = MAX_TICKERS
+export const MAX_ASSET_COST_SHARE = 0.1
+
+/**
+ * Single source of truth for backtest input limits, matching `Assumptions` and
+ * `BacktestRequest` in `backend/routers/backtest.py`.
+ */
+export const BACKTEST_LIMITS = {
+  capital: { min: 100, max: 1e12 },
+  fee: { min: 0, max: 0.05 },
+  slippage: { min: 0, max: 0.05 },
+  fixed_fee: { min: 0, max: 1e6 },
+  max_leverage: { min: 0.1, max: 5 },
+  borrow_rate: { min: 0, max: 1 },
+  deposit: { min: 0, max: 1e9 },
+  holdout: { min: 0, max: 0.8 },
+  asset_costs: { min: 0, max: MAX_ASSET_COST_SHARE, maxEntries: MAX_ASSET_COSTS },
+  params: { maxEntries: MAX_PARAMS },
+  tickers: { min: 1, max: MAX_TICKERS },
+  script: { maxLength: MAX_SCRIPT_LENGTH },
+} as const
 
 export type StrategyKind = 'script' | 'blocks'
 
@@ -27,15 +49,13 @@ export interface PersistedBacktestState {
   settings: BacktestSettings
   benchmark: string | null
   autoUpdate?: boolean | null
+  dirty?: boolean
 }
 
 function clampFinite(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
   return Math.min(max, Math.max(min, value))
 }
-
-export const MAX_ASSET_COSTS = 50
-export const MAX_ASSET_COST_SHARE = 0.1
 
 export function sanitizeAssetCosts(raw: unknown): Record<string, number> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
@@ -62,17 +82,20 @@ export function filterAssetCostsForTickers(
   if (!costs) return {}
   const selected = new Set(tickers.map((t) => canonicalTicker(t)))
   const filtered: Record<string, number> = {}
+  let count = 0
   for (const [ticker, share] of Object.entries(costs)) {
+    if (count >= BACKTEST_LIMITS.asset_costs.maxEntries) break
     const canon = canonicalTicker(ticker)
     if (
       selected.has(canon) &&
       TICKER_RE.test(canon) &&
       typeof share === 'number' &&
       Number.isFinite(share) &&
-      share >= 0 &&
-      share <= MAX_ASSET_COST_SHARE
+      share >= BACKTEST_LIMITS.asset_costs.min &&
+      share <= BACKTEST_LIMITS.asset_costs.max
     ) {
       filtered[canon] = share
+      count += 1
     }
   }
   return filtered
@@ -83,17 +106,57 @@ export function sanitizeBacktestSettings(raw: unknown): BacktestSettings {
   const rec = raw as Record<string, unknown>
   const fill: FillTiming = rec.fill === 'same' ? 'same' : 'next'
   return {
-    capital: clampFinite(rec.capital, 1, 1e12, DEFAULT_BACKTEST_SETTINGS.capital),
-    fee: clampFinite(rec.fee, 0, 0.05, DEFAULT_BACKTEST_SETTINGS.fee),
-    slippage: clampFinite(rec.slippage, 0, 0.05, DEFAULT_BACKTEST_SETTINGS.slippage),
-    fixed_fee: clampFinite(rec.fixed_fee, 0, 1e6, DEFAULT_BACKTEST_SETTINGS.fixed_fee),
+    capital: clampFinite(
+      rec.capital,
+      BACKTEST_LIMITS.capital.min,
+      BACKTEST_LIMITS.capital.max,
+      DEFAULT_BACKTEST_SETTINGS.capital
+    ),
+    fee: clampFinite(
+      rec.fee,
+      BACKTEST_LIMITS.fee.min,
+      BACKTEST_LIMITS.fee.max,
+      DEFAULT_BACKTEST_SETTINGS.fee
+    ),
+    slippage: clampFinite(
+      rec.slippage,
+      BACKTEST_LIMITS.slippage.min,
+      BACKTEST_LIMITS.slippage.max,
+      DEFAULT_BACKTEST_SETTINGS.slippage
+    ),
+    fixed_fee: clampFinite(
+      rec.fixed_fee,
+      BACKTEST_LIMITS.fixed_fee.min,
+      BACKTEST_LIMITS.fixed_fee.max,
+      DEFAULT_BACKTEST_SETTINGS.fixed_fee
+    ),
     asset_costs: sanitizeAssetCosts(rec.asset_costs),
     fill,
-    max_leverage: clampFinite(rec.max_leverage, 0.1, 5, DEFAULT_BACKTEST_SETTINGS.max_leverage),
+    max_leverage: clampFinite(
+      rec.max_leverage,
+      BACKTEST_LIMITS.max_leverage.min,
+      BACKTEST_LIMITS.max_leverage.max,
+      DEFAULT_BACKTEST_SETTINGS.max_leverage
+    ),
     allow_short: typeof rec.allow_short === 'boolean' ? rec.allow_short : DEFAULT_BACKTEST_SETTINGS.allow_short,
-    borrow_rate: clampFinite(rec.borrow_rate, 0, 1, DEFAULT_BACKTEST_SETTINGS.borrow_rate),
-    deposit: clampFinite(rec.deposit, 0, 1e9, DEFAULT_BACKTEST_SETTINGS.deposit),
-    holdout: clampFinite(rec.holdout, 0, 0.8, DEFAULT_BACKTEST_SETTINGS.holdout),
+    borrow_rate: clampFinite(
+      rec.borrow_rate,
+      BACKTEST_LIMITS.borrow_rate.min,
+      BACKTEST_LIMITS.borrow_rate.max,
+      DEFAULT_BACKTEST_SETTINGS.borrow_rate
+    ),
+    deposit: clampFinite(
+      rec.deposit,
+      BACKTEST_LIMITS.deposit.min,
+      BACKTEST_LIMITS.deposit.max,
+      DEFAULT_BACKTEST_SETTINGS.deposit
+    ),
+    holdout: clampFinite(
+      rec.holdout,
+      BACKTEST_LIMITS.holdout.min,
+      BACKTEST_LIMITS.holdout.max,
+      DEFAULT_BACKTEST_SETTINGS.holdout
+    ),
   }
 }
 
@@ -102,7 +165,7 @@ export function sanitizeParams(raw: unknown): Record<string, number> {
   const clean: Record<string, number> = {}
   let count = 0
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (count >= 20) break
+    if (count >= BACKTEST_LIMITS.params.maxEntries) break
     const name = key.trim().slice(0, 80)
     if (!name) continue
     if (typeof value === 'number' && Number.isFinite(value)) {
@@ -156,14 +219,17 @@ export function parsePersistedBacktestState(
       settings: { ...DEFAULT_BACKTEST_SETTINGS },
       benchmark: DEFAULT_BACKTEST_BENCHMARK,
       autoUpdate: null,
+      dirty: false,
     }
   }
   const rec = raw as Record<string, unknown>
   const autoUpdate = typeof rec.autoUpdate === 'boolean' ? rec.autoUpdate : null
+  const dirty = typeof rec.dirty === 'boolean' ? rec.dirty : false
   return {
     strategy: sanitizeStrategy(rec.strategy, fallbackStrategy),
     settings: sanitizeBacktestSettings(rec.settings),
     benchmark: sanitizeBenchmark(rec.benchmark),
     autoUpdate,
+    dirty,
   }
 }

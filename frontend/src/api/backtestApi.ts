@@ -238,6 +238,16 @@ export interface RollingYearResult {
   ahead_share: number | null
 }
 
+export type MarketConditionId = 'rising' | 'falling' | 'calm' | 'turbulent'
+
+export interface MarketConditionRow {
+  id: MarketConditionId
+  days: number
+  share: number | null
+  strategy: number | null
+  hold: number | null
+}
+
 export interface TimingResult {
   tries: number
   better_share: number | null
@@ -263,6 +273,7 @@ export interface BacktestSuccessResponse {
   end: string
   requested_start: string
   late_start: boolean
+  late_reason?: 'warm_up' | 'prices' | null
   bust: boolean
   tickers: string[]
   excluded: ExcludedAsset[]
@@ -286,6 +297,7 @@ export interface BacktestSuccessResponse {
   resampled: ResampledSummary | null
   falls?: MarketFall[]
   rolling_year?: RollingYearResult | null
+  conditions?: MarketConditionRow[] | null
   timing?: TimingResult | null
   risk_free: RiskFreeRate | null
   plots: PlotGroup[]

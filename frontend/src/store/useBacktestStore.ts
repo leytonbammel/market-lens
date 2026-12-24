@@ -28,6 +28,7 @@ import {
   resolveTemplateForTickers,
   type BacktestTemplate,
 } from '../utils/backtest/templates.ts'
+import type { DatePresetMode, DateRange } from '../utils/dates.ts'
 import type { SharedStrategyPayload } from '../utils/backtest/shareLink.ts'
 
 export interface BacktestNeeds {
@@ -43,12 +44,21 @@ export interface BlockHistoryEntry {
 const MAX_BLOCK_HISTORY = 50
 const SLIDER_COALESCE_MS = 800
 
+export interface ReplacedMarketUndo {
+  selectedTickers: string[]
+  tickerNames: Record<string, string>
+  datePreset: DatePresetMode
+  customDateRange: DateRange
+  baseCurrency: string | null
+}
+
 export interface ReplacedDraftUndo {
   label: string
   strategy: Strategy
   settings: BacktestSettings
   benchmark: string | null
   dirty: boolean
+  market?: ReplacedMarketUndo
 }
 
 export interface BacktestState {
@@ -72,7 +82,9 @@ export interface BacktestState {
     strategy: Strategy,
     settings: BacktestSettings,
     benchmark: string | null,
-    undoLabel?: string
+    undoLabel?: string,
+    marketUndo?: ReplacedMarketUndo,
+    forceUndo?: boolean
   ) => void
   restoreReplacedDraft: () => void
   clearReplacedDraftUndo: () => void
@@ -168,10 +180,10 @@ export const useBacktestStore = create<BacktestState>()(
           },
         })),
 
-      loadDraft: (strategy, settings, benchmark, undoLabel) =>
+      loadDraft: (strategy, settings, benchmark, undoLabel, marketUndo, forceUndo = false) =>
         set((state) => ({
           replacedDraftUndo:
-            undoLabel && state.dirty
+            undoLabel && (state.dirty || forceUndo)
               ? {
                   label: undoLabel,
                   strategy: {
@@ -182,6 +194,7 @@ export const useBacktestStore = create<BacktestState>()(
                   settings: { ...state.settings },
                   benchmark: state.benchmark,
                   dirty: state.dirty,
+                  market: marketUndo,
                 }
               : null,
           dirty: false,
@@ -582,6 +595,7 @@ export const useBacktestStore = create<BacktestState>()(
         settings: state.settings,
         benchmark: state.benchmark,
         autoUpdate: state.autoUpdate,
+        dirty: state.dirty,
       }),
       merge: (persisted, current) => {
         const clean = parsePersistedBacktestState(persisted, createInitialStrategy())
@@ -591,6 +605,7 @@ export const useBacktestStore = create<BacktestState>()(
           settings: clean.settings,
           benchmark: clean.benchmark,
           autoUpdate: clean.autoUpdate ?? null,
+          dirty: clean.dirty ?? false,
           needs: EMPTY_NEEDS,
           detachedBlocksUndo: null,
           savedScriptUndo: null,

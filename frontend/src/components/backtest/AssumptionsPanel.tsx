@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useState } from 'react'
 import type { BacktestSettings, FillTiming } from '../../api/backtestApi.ts'
 import { formatAssumptionsSummary } from '../../utils/backtest/results.ts'
-import { filterAssetCostsForTickers } from '../../utils/backtest/storage.ts'
+import { BACKTEST_LIMITS, filterAssetCostsForTickers } from '../../utils/backtest/storage.ts'
 import { COMMON_PORTFOLIO_BENCHMARKS } from '../../utils/portfolio.ts'
 import NumberField from './NumberField.tsx'
 
@@ -167,8 +167,8 @@ export default function AssumptionsPanel({
               id={`${baseId}-capital`}
               label="Starting money"
               value={settings.capital}
-              min={1}
-              max={1e12}
+              min={BACKTEST_LIMITS.capital.min}
+              max={BACKTEST_LIMITS.capital.max}
               step={1000}
               onCommit={(val) => onUpdateSettings({ capital: val })}
             />
@@ -177,8 +177,8 @@ export default function AssumptionsPanel({
               id={`${baseId}-deposit`}
               label="Monthly deposit (0 = off)"
               value={settings.deposit}
-              min={0}
-              max={1e9}
+              min={BACKTEST_LIMITS.deposit.min}
+              max={BACKTEST_LIMITS.deposit.max}
               step={100}
               onCommit={(val) => onUpdateSettings({ deposit: val })}
             />
@@ -187,8 +187,8 @@ export default function AssumptionsPanel({
               id={`${baseId}-fee`}
               label="Fee (%)"
               value={roundPct(settings.fee)}
-              min={0}
-              max={5}
+              min={BACKTEST_LIMITS.fee.min * 100}
+              max={BACKTEST_LIMITS.fee.max * 100}
               step={0.05}
               onCommit={(val) => onUpdateSettings({ fee: val / 100 })}
             />
@@ -197,8 +197,8 @@ export default function AssumptionsPanel({
               id={`${baseId}-slip`}
               label="Slippage (%)"
               value={roundPct(settings.slippage)}
-              min={0}
-              max={5}
+              min={BACKTEST_LIMITS.slippage.min * 100}
+              max={BACKTEST_LIMITS.slippage.max * 100}
               step={0.05}
               onCommit={(val) => onUpdateSettings({ slippage: val / 100 })}
             />
@@ -207,8 +207,8 @@ export default function AssumptionsPanel({
               id={`${baseId}-fixed`}
               label="Fixed fee per trade"
               value={settings.fixed_fee}
-              min={0}
-              max={1e6}
+              min={BACKTEST_LIMITS.fixed_fee.min}
+              max={BACKTEST_LIMITS.fixed_fee.max}
               step={1}
               onCommit={(val) => onUpdateSettings({ fixed_fee: val })}
             />
@@ -241,8 +241,8 @@ export default function AssumptionsPanel({
               id={`${baseId}-lev`}
               label="Max exposure (%)"
               value={roundPct(settings.max_leverage, 1)}
-              min={10}
-              max={500}
+              min={BACKTEST_LIMITS.max_leverage.min * 100}
+              max={BACKTEST_LIMITS.max_leverage.max * 100}
               step={10}
               onCommit={(val) => onUpdateSettings({ max_leverage: val / 100 })}
             />
@@ -251,8 +251,8 @@ export default function AssumptionsPanel({
               id={`${baseId}-borrow`}
               label="Borrow rate (% / yr)"
               value={roundPct(settings.borrow_rate, 2)}
-              min={0}
-              max={100}
+              min={BACKTEST_LIMITS.borrow_rate.min * 100}
+              max={BACKTEST_LIMITS.borrow_rate.max * 100}
               step={0.5}
               onCommit={(val) => onUpdateSettings({ borrow_rate: val / 100 })}
             />
@@ -261,8 +261,8 @@ export default function AssumptionsPanel({
               id={`${baseId}-holdout`}
               label="Out-of-sample share (%)"
               value={roundPct(settings.holdout, 1)}
-              min={0}
-              max={80}
+              min={BACKTEST_LIMITS.holdout.min * 100}
+              max={BACKTEST_LIMITS.holdout.max * 100}
               step={5}
               onCommit={(val) => onUpdateSettings({ holdout: val / 100 })}
             />

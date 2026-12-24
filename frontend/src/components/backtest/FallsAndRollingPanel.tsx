@@ -3,6 +3,11 @@ import type { BacktestSuccessResponse } from '../../api/backtestApi.ts'
 import { useChartTokens } from '../../hooks/useTheme.ts'
 import { getSignedTone } from '../../utils/assetStats.ts'
 import {
+  buildConditionsSummary,
+  CONDITIONS_METHOD_LINE,
+} from '../../utils/backtest/holdUp.ts'
+import { escapePlotlyText } from '../../utils/backtest/plotlyText.ts'
+import {
   formatBacktestPct,
   HOLDING_EXPLANATION,
   HOLDING_LABEL,
@@ -21,7 +26,12 @@ export default function FallsAndRollingPanel({
   const tokens = useChartTokens()
   const falls = result.falls ?? []
   const rolling = result.rolling_year ?? null
+  const conditionPairs = useMemo(
+    () => buildConditionsSummary(result.conditions),
+    [result.conditions]
+  )
   const name = strategyName.trim() || 'Strategy'
+  const safeName = escapePlotlyText(name)
 
   const rollingTraces = useMemo(() => {
     if (!rolling) return []
@@ -29,11 +39,11 @@ export default function FallsAndRollingPanel({
       {
         type: 'scatter',
         mode: 'lines',
-        name,
+        name: safeName,
         x: rolling.dates,
         y: rolling.strategy.map((v) => (v === null ? null : v * 100)),
         line: { color: tokens.accent, width: 2 },
-        hovertemplate: `%{x}<br>${name}: %{y:+.1f}%<extra></extra>`,
+        hovertemplate: `%{x}<br>${safeName}: %{y:+.1f}%<extra></extra>`,
       },
       {
         type: 'scatter',
@@ -46,7 +56,7 @@ export default function FallsAndRollingPanel({
         hovertemplate: `%{x}<br>${HOLDING_LABEL}: %{y:+.1f}%<extra></extra>`,
       },
     ]
-  }, [rolling, name, tokens])
+  }, [rolling, safeName, tokens])
 
   const rollingLayout = useMemo(
     () => ({
@@ -67,6 +77,83 @@ export default function FallsAndRollingPanel({
 
   return (
     <div className="bt-holdup-panel">
+      <div className="bt-holdup-section-block">
+        <h4 className="bt-stress-group-title">When it worked</h4>
+        <p className="bt-holdup-explain">{CONDITIONS_METHOD_LINE}</p>
+
+        {!conditionPairs ? (
+          <p className="bt-empty-note">
+            Not enough trading history to split results by market conditions (needs over 200 days
+            of history and at least 60 days in a group).
+          </p>
+        ) : (
+          <div className="bt-conditions-pairs">
+            {conditionPairs.map((pair) => (
+              <div key={pair.id} className="bt-conditions-pair">
+                <p className="bt-luck-note">{pair.sentence}</p>
+                <div className="bt-table-wrap">
+                  <table className="bt-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">{pair.title}</th>
+                        <th scope="col" className="is-num">
+                          Days
+                        </th>
+                        <th scope="col" className="is-num">
+                          Share
+                        </th>
+                        <th scope="col" className="is-num">
+                          Strategy / yr
+                        </th>
+                        <th scope="col" className="is-num">
+                          {HOLDING_LABEL} / yr
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pair.rows.map((row) => (
+                        <tr key={row.id}>
+                          <td>{row.label}</td>
+                          <td className="is-num mono">
+                            {row.days}
+                            {row.isShortSample ? (
+                              <span
+                                className="bt-short-sample"
+                                title="Under two years of trading days"
+                              >
+                                {' '}
+                                (short sample)
+                              </span>
+                            ) : null}
+                          </td>
+                          <td className="is-num mono">
+                            {formatBacktestPct(row.share, 0, false)}
+                          </td>
+                          <td
+                            className={`is-num mono tone-${getSignedTone(row.strategy)}`}
+                            title={
+                              row.strategy === null ? 'Fewer than 60 trading days' : undefined
+                            }
+                          >
+                            {formatBacktestPct(row.strategy, 1, true)}
+                          </td>
+                          <td
+                            className={`is-num mono tone-${getSignedTone(row.hold)}`}
+                            title={row.hold === null ? 'Fewer than 60 trading days' : undefined}
+                          >
+                            {formatBacktestPct(row.hold, 1, true)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       <div className="bt-holdup-section-block">
         <h4 className="bt-stress-group-title">When markets fell</h4>
         <p className="bt-holdup-explain">

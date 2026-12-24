@@ -1,6 +1,7 @@
 import React, { useId, useMemo, useState } from 'react'
 import type { BacktestSuccessResponse } from '../../api/backtestApi.ts'
 import { useChartTokens } from '../../hooks/useTheme.ts'
+import { escapePlotlyText } from '../../utils/backtest/plotlyText.ts'
 import {
   computeDrawdownSeries,
   formatExitReason,
@@ -60,7 +61,7 @@ export default function BacktestChart({
 
   const traces = useMemo(() => {
     const palette = tokens.series
-    const name = strategyName.trim() || 'Strategy'
+    const name = escapePlotlyText(strategyName.trim() || 'Strategy')
 
     if (effectiveMode === 'account' && result.account) {
       return [
@@ -110,7 +111,7 @@ export default function BacktestChart({
 
       let otherIdx = 2
       result.comparisons.forEach((comp) => {
-        const compLabel = getComparisonLabel(comp)
+        const compLabel = escapePlotlyText(getComparisonLabel(comp))
         const color =
           comp.id === 'hold' ? palette[1] : palette[otherIdx++ % palette.length]
         list.push({
@@ -137,11 +138,12 @@ export default function BacktestChart({
         const exitText: string[] = []
 
         for (const trade of result.trades) {
+          const safeTicker = escapePlotlyText(trade.ticker)
           const ey = equityByDate.get(trade.entry)
           if (ey !== undefined) {
             entryX.push(trade.entry)
             entryY.push(ey)
-            entryText.push(`Enter ${trade.side} ${trade.ticker}`)
+            entryText.push(`Enter ${trade.side} ${safeTicker}`)
           }
           if (trade.exit) {
             const xy = equityByDate.get(trade.exit)
@@ -149,7 +151,7 @@ export default function BacktestChart({
               exitX.push(trade.exit)
               exitY.push(xy)
               exitText.push(
-                `Exit ${trade.side} ${trade.ticker} (${formatExitReason(trade.exit_reason)})`
+                `Exit ${trade.side} ${safeTicker} (${escapePlotlyText(formatExitReason(trade.exit_reason))})`
               )
             }
           }
@@ -204,7 +206,7 @@ export default function BacktestChart({
       ]
       let otherIdx = 2
       result.comparisons.forEach((comp) => {
-        const compLabel = getComparisonLabel(comp)
+        const compLabel = escapePlotlyText(getComparisonLabel(comp))
         const color =
           comp.id === 'hold' ? palette[1] : palette[otherIdx++ % palette.length]
         const dd = computeDrawdownSeries(comp.values).map((v) => (v === null ? null : v * 100))
@@ -244,16 +246,19 @@ export default function BacktestChart({
 
     // Stacked area of weights
     const tickers = Object.keys(result.weights)
-    return tickers.map((ticker, idx) => ({
-      type: 'scatter',
-      mode: 'lines',
-      stackgroup: 'weights',
-      name: ticker,
-      x: result.dates,
-      y: result.weights[ticker].map((w) => w * 100),
-      line: { color: palette[idx % palette.length], width: 1.5 },
-      hovertemplate: `%{x}<br>${ticker}: %{y:.1f}%<extra></extra>`,
-    }))
+    return tickers.map((ticker, idx) => {
+      const safeTicker = escapePlotlyText(ticker)
+      return {
+        type: 'scatter',
+        mode: 'lines',
+        stackgroup: 'weights',
+        name: safeTicker,
+        x: result.dates,
+        y: result.weights[ticker].map((w) => w * 100),
+        line: { color: palette[idx % palette.length], width: 1.5 },
+        hovertemplate: `%{x}<br>${safeTicker}: %{y:.1f}%<extra></extra>`,
+      }
+    })
   }, [effectiveMode, result, strategyName, tokens, showTradeMarkers, equityByDate])
 
   const layout = useMemo(() => {
@@ -297,7 +302,7 @@ export default function BacktestChart({
       })
     }
 
-    const valueUnit = baseCurrency ?? '$'
+    const valueUnit = escapePlotlyText(baseCurrency ?? '$')
     const yAxisTitle =
       effectiveMode === 'value' || effectiveMode === 'account'
         ? `Value (${valueUnit})`

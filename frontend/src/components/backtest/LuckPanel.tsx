@@ -107,7 +107,7 @@ export default function LuckPanel({ result }: LuckPanelProps) {
         <h4 className="bt-stress-group-title">Range of outcomes</h4>
         <p className="bt-holdup-explain">
           Draws blocks of about a month at random with repeats to build other histories made of the
-          same months, showing how wide outcomes could be from return order alone.
+          same months, showing how wide outcomes could be.
         </p>
 
         {!resampled ? (

@@ -783,4 +783,210 @@ test.describe('Backtest view', () => {
     await expect(page.getByRole('combobox', { name: 'Price and positions' })).toHaveValue('GLD')
     await expect(page.getByRole('region', { name: 'Price and positions chart' })).toBeFocused()
   })
+
+  test('Task 6.1: automatic updates do not retry after a failure or after Cancel', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockAllApiRoutes(page)
+
+    let runCalls = 0
+    let mode: 'ok' | 'fail' | 'slow' = 'ok'
+    await page.route('**/api/backtest', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      runCalls += 1
+      if (mode === 'fail') {
+        await route.fulfill({
+          status: 422,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            detail: [
+              {
+                type: 'greater_than_equal',
+                loc: ['body', 'settings', 'capital'],
+                msg: 'Input should be greater than or equal to 100',
+              },
+            ],
+          }),
+        })
+        return
+      }
+      if (mode === 'slow') {
+        await new Promise((resolve) => setTimeout(resolve, 4000))
+        await route.fallback()
+        return
+      }
+      await route.fallback()
+    })
+
+    await page.goto('/?t=SPY,GLD&view=backtest')
+    await page.getByRole('button', { name: 'Run backtest' }).click()
+    await expect(page.getByRole('heading', { name: 'Summary' })).toBeVisible()
+    expect(runCalls).toBe(1)
+
+    // Auto-update is now on. Make the next run fail with 422, then change an assumption.
+    mode = 'fail'
+    await page.locator('.bt-assumptions-toggle').click()
+    const depositInput = page.getByLabel('Monthly deposit (0 = off)')
+    await depositInput.fill('250')
+    await depositInput.press('Enter')
+
+    // Wait for the friendly validation sentence (never raw JSON)
+    await expect(
+      page.getByText('Starting money must be greater than or equal to 100.', { exact: true })
+    ).toBeVisible()
+    const callsAfterFail = runCalls
+    expect(callsAfterFail).toBe(2)
+
+    // Wait well past the 600ms auto-update debounce: request count must not increase
+    await page.waitForTimeout(1500)
+    expect(runCalls).toBe(callsAfterFail)
+
+    // Now test Cancel: change deposit again with a slow response, click Cancel, confirm no retry
+    mode = 'slow'
+    await depositInput.fill('500')
+    await depositInput.press('Enter')
+    const cancelBtn = page.getByRole('button', { name: 'Cancel' })
+    await expect(cancelBtn).toBeVisible()
+    await cancelBtn.click()
+    await expect(cancelBtn).toHaveCount(0)
+
+    const callsAfterCancel = runCalls
+    await page.waitForTimeout(1500)
+    expect(runCalls).toBe(callsAfterCancel)
+  })
+
+  test('Task 6.5: problem response keeps last good result and Compare, and auto-update recovers', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockAllApiRoutes(page)
+
+    let returnWarmUp = false
+    await page.route('**/api/backtest', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      if (returnWarmUp) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            reason: 'warm_up',
+            excluded: [],
+            lookback_days: 500,
+          }),
+        })
+        return
+      }
+      await route.fallback()
+    })
+
+    await page.goto('/?t=SPY,GLD&view=backtest')
+    await page.getByRole('button', { name: 'Run backtest' }).click()
+    await expect(page.getByRole('heading', { name: 'Summary' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Compare Runs' })).toBeVisible()
+
+    // Trigger a warm_up problem via an assumption change
+    returnWarmUp = true
+    await page.locator('.bt-assumptions-toggle').click()
+    const depositInput = page.getByLabel('Monthly deposit (0 = off)')
+    await depositInput.fill('300')
+    await depositInput.press('Enter')
+
+    // Problem appears above the earlier good result; Compare stays; starter templates stay hidden
+    await expect(
+      page.getByRole('heading', { name: 'Not enough history to warm up indicators' })
+    ).toBeVisible()
+    await expect(
+      page.getByText(/Showing results from an earlier run/i)
+    ).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Summary' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Compare Runs' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Try a Strategy' })).toHaveCount(0)
+
+    // Fix the condition and change a setting -> automatic update recovers on its own
+    returnWarmUp = false
+    await depositInput.fill('0')
+    await depositInput.press('Enter')
+
+    await expect(
+      page.getByRole('heading', { name: 'Not enough history to warm up indicators' })
+    ).toHaveCount(0)
+    await expect(page.getByText(/Showing results from an earlier run/i)).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: 'Summary' })).toBeVisible()
+  })
+
+  test('Task 6.6: dirty persists across reload so picking a template offers undo', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=SPY,GLD&view=backtest')
+
+    const nameInput = page.getByLabel('Strategy name')
+    await nameInput.fill('My custom draft name')
+    await expect(nameInput).toHaveValue('My custom draft name')
+
+    // Reload the page: dirty flag must persist
+    await page.reload()
+    await expect(page.getByLabel('Strategy name')).toHaveValue('My custom draft name')
+
+    // Pick a different template -> undo toast appears
+    const templateSelect = page.getByLabel('Template', { exact: true })
+    await templateSelect.selectOption('dual-momentum')
+    const undoToast = page.locator('.bt-draft-undo-toast')
+    await expect(undoToast).toBeVisible()
+
+    // Click Undo -> restores the custom draft
+    await undoToast.getByRole('button', { name: 'Undo', exact: true }).click()
+    await expect(page.getByLabel('Strategy name')).toHaveValue('My custom draft name')
+  })
+
+  test('Task 6.7 & 6.13: shared strategy HTML in name creates no link in Plotly legend, and When it worked renders', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockAllApiRoutes(page)
+
+    const evilName = '<a href="https://evil.example">Click</a>'
+    const payload = {
+      v: 1,
+      s: {
+        name: evilName,
+        kind: 'script',
+        script: 'target = 1',
+        params: {},
+      },
+      cfg: { capital: 10000, fee: 0.0005, slippage: 0.0005, fixed_fee: 0, fill: 'next', max_leverage: 1, allow_short: false, borrow_rate: 0.03, deposit: 0, holdout: 0.3 },
+      b: 'SPY',
+    }
+    const token =
+      'p.' +
+      Buffer.from(JSON.stringify(payload), 'utf8')
+        .toString('base64')
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '')
+
+    await page.goto(`/?t=SPY,GLD&view=backtest&strategy=${token}`)
+    const sharedBanner = page.getByRole('region', { name: 'Shared strategy' })
+    await expect(sharedBanner).toBeVisible()
+    await sharedBanner.getByRole('button', { name: 'Load into editor' }).click()
+
+    // Item 6: undo toast appears when loading a shared strategy into editor
+    await expect(page.locator('.bt-draft-undo-toast')).toBeVisible()
+
+    // Run backtest and inspect Plotly legend: no live <a> element for evil.example
+    await page.getByRole('button', { name: 'Run backtest' }).click()
+    await expect(page.locator('#bt-sec-chart .js-plotly-plot')).toBeVisible()
+    await expect(page.locator('#bt-sec-chart .js-plotly-plot a[href*="evil.example"]')).toHaveCount(
+      0
+    )
+    await expect(page.locator('#bt-sec-chart .js-plotly-plot a')).toHaveCount(0)
+
+    // Item 13: "When it worked" table in Does it hold up? > Falls & 1-year
+    await page.getByRole('tab', { name: 'Falls & 1-year' }).click()
+    await expect(page.getByRole('heading', { name: 'When it worked' })).toBeVisible()
+    await expect(page.getByText(/Holding above or below its 200-day average/i)).toBeVisible()
+    await expect(page.getByText(/short sample/i).first()).toBeVisible()
+  })
 })

@@ -2,6 +2,7 @@ import React, { useEffect, useId, useMemo, useState } from 'react'
 import type { BacktestSuccessResponse, TradeRow } from '../../api/backtestApi.ts'
 import { useAssetPriceForRun } from '../../api/marketApi.ts'
 import { useChartTokens } from '../../hooks/useTheme.ts'
+import { escapePlotlyText } from '../../utils/backtest/plotlyText.ts'
 import {
   buildPositionMarksAndSpans,
   buildSpanPolygonCoords,
@@ -257,14 +258,15 @@ export default function PricePositionsChart({
       }
     }
 
+    const safeTicker = escapePlotlyText(activeTicker)
     list.push({
       type: 'scatter',
       mode: 'lines',
-      name: activeTicker,
+      name: safeTicker,
       x: reconstructed.dates,
       y: reconstructed.prices,
       line: { color: tokens.series[0], width: 2 },
-      hovertemplate: `%{x}<br>${activeTicker}: %{y:.5~g}<extra></extra>`,
+      hovertemplate: `%{x}<br>${safeTicker}: %{y:.5~g}<extra></extra>`,
       xaxis: 'x',
       yaxis: 'y',
     })
@@ -359,7 +361,7 @@ export default function PricePositionsChart({
         fill: 'tozeroy',
         fillcolor: hexToRgba(tokens.series[1], 0.16),
         line: { color: tokens.series[1], width: 1.5, shape: 'hv' },
-        hovertemplate: `%{x}<br>${activeTicker} weight: %{y:.1f}%<extra></extra>`,
+        hovertemplate: `%{x}<br>${safeTicker} weight: %{y:.1f}%<extra></extra>`,
         xaxis: 'x',
         yaxis: 'y2',
       })
@@ -384,7 +386,7 @@ export default function PricePositionsChart({
     const yTitle = reconstructed.isRebased
       ? 'Price (rebased = 100)'
       : priceCurrency
-        ? `Price (${priceCurrency})`
+        ? `Price (${escapePlotlyText(priceCurrency)})`
         : 'Price'
 
     const yRange =

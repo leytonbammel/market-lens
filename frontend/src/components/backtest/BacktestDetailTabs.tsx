@@ -6,6 +6,7 @@ import type {
 } from '../../api/backtestApi.ts'
 import { useChartTokens } from '../../hooks/useTheme.ts'
 import { getSignedTone } from '../../utils/assetStats.ts'
+import { escapePlotlyText } from '../../utils/backtest/plotlyText.ts'
 import {
   buildMonthlyMatrix,
   buildTradesCsv,
@@ -697,14 +698,18 @@ export default function BacktestDetailTabs({
             <div key={group.name} className="bt-plot-group">
               <h3 className="bt-section-title">{group.name}</h3>
               <Plot
-                data={group.lines.map((line, idx) => ({
-                  type: 'scatter',
-                  mode: 'lines',
-                  name: line.ticker,
-                  x: result.dates,
-                  y: line.values,
-                  line: { color: tokens.series[idx % tokens.series.length], width: 2 },
-                }))}
+                data={group.lines.map((line, idx) => {
+                  const safeLineName = escapePlotlyText(line.ticker ?? group.name)
+                  return {
+                    type: 'scatter',
+                    mode: 'lines',
+                    name: safeLineName,
+                    x: result.dates,
+                    y: line.values,
+                    line: { color: tokens.series[idx % tokens.series.length], width: 2 },
+                    hovertemplate: `%{x}<br>${safeLineName}: %{y}<extra></extra>`,
+                  }
+                })}
                 layout={{
                   margin: { l: 54, r: 16, t: 12, b: 36 },
                   hovermode: 'x unified',

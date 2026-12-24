@@ -2,9 +2,11 @@ import { create } from 'zustand'
 import {
   postBacktestRun,
   type BacktestMetrics,
+  type BacktestProblemResponse,
   type BacktestRequest,
   type BacktestResponse,
   type BacktestSettings,
+  type BacktestSuccessResponse,
   type TradeSummary,
 } from '../api/backtestApi.ts'
 import {
@@ -57,7 +59,10 @@ export interface BacktestRunHistoryItem {
 }
 
 export interface BacktestRunStoreState {
-  data: BacktestResponse | null
+  data: BacktestSuccessResponse | null
+  problem: BacktestProblemResponse | null
+  problemFingerprint: string | null
+  problemDataFingerprint: string | null
   error: Error | null
   isRunning: boolean
   queued: boolean
@@ -65,6 +70,8 @@ export interface BacktestRunStoreState {
   lastExecutedRequest: BacktestRequest | null
   lastFingerprint: string | null
   lastDataFingerprint: string | null
+  lastAttemptFingerprint: string | null
+  lastAttemptDataFingerprint: string | null
   snapshot: BacktestRunSnapshot | null
   history: BacktestRunHistoryItem[]
   seenVariations: string[]
@@ -183,6 +190,9 @@ export function describeRunDiff(
 
 export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
   data: null,
+  problem: null,
+  problemFingerprint: null,
+  problemDataFingerprint: null,
   error: null,
   isRunning: false,
   queued: false,
@@ -190,6 +200,8 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
   lastExecutedRequest: null,
   lastFingerprint: null,
   lastDataFingerprint: null,
+  lastAttemptFingerprint: null,
+  lastAttemptDataFingerprint: null,
   snapshot: null,
   history: [],
   seenVariations: [],
@@ -243,6 +255,9 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
     activeRunId += 1
     set({
       data: null,
+      problem: null,
+      problemFingerprint: null,
+      problemDataFingerprint: null,
       error: null,
       isRunning: false,
       queued: false,
@@ -250,6 +265,8 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
       lastExecutedRequest: null,
       lastFingerprint: null,
       lastDataFingerprint: null,
+      lastAttemptFingerprint: null,
+      lastAttemptDataFingerprint: null,
       snapshot: null,
     })
   },
@@ -263,7 +280,13 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
     const myRunId = ++activeRunId
     const fingerprint = buildRequestFingerprint(request)
 
-    set({ isRunning: true, queued: false, error: null })
+    set({
+      isRunning: true,
+      queued: false,
+      error: null,
+      lastAttemptFingerprint: fingerprint,
+      lastAttemptDataFingerprint: dataFingerprint,
+    })
 
     try {
       const response = await postBacktestRun(request, controller.signal)
@@ -360,11 +383,24 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
           nextHistory = appendRunHistory(others, histItem)
         }
 
+        if (response.reason !== null) {
+          return {
+            problem: response,
+            problemFingerprint: fingerprint,
+            problemDataFingerprint: dataFingerprint,
+            isRunning: false,
+            runSeq: nextSeq,
+          }
+        }
+
         return {
           data: response,
+          problem: null,
+          problemFingerprint: null,
+          problemDataFingerprint: null,
           isRunning: false,
-          lastRunId: response.reason === null ? runId : state.lastRunId,
-          lastExecutedRequest: response.reason === null ? executedRequest : state.lastExecutedRequest,
+          lastRunId: runId,
+          lastExecutedRequest: executedRequest,
           lastFingerprint: fingerprint,
           lastDataFingerprint: dataFingerprint,
           snapshot: {

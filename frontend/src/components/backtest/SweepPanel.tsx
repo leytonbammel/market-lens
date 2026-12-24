@@ -12,6 +12,7 @@ import {
   SWEEP_METRICS,
   type SweepMetricKey,
 } from '../../utils/backtest/holdUp.ts'
+import { escapePlotlyText } from '../../utils/backtest/plotlyText.ts'
 import {
   describeBacktestProblem,
   formatBacktestNumber,
@@ -27,6 +28,8 @@ export interface SweepPanelProps {
   sweep: SweepResponse | null
   isLoading: boolean
   error: Error | null
+  canUseParams?: boolean
+  useParamsDisabledReason?: string | null
   onRun: (grid: Record<string, number[]>) => void
   onUseParams: (values: Record<string, number>) => void
 }
@@ -42,6 +45,8 @@ export default function SweepPanel({
   sweep,
   isLoading,
   error,
+  canUseParams = true,
+  useParamsDisabledReason = null,
   onRun,
   onUseParams,
 }: SweepPanelProps) {
@@ -169,6 +174,7 @@ export default function SweepPanel({
 
     if (!is2D) {
       const pName = gridKeys[0]
+      const safePName = escapePlotlyText(pName)
       const xs = validSweep.grid[pName]
       const cellByX = new Map<number, SweepCell>()
       for (const c of validSweep.cells) cellByX.set(c.params[pName], c)
@@ -187,7 +193,7 @@ export default function SweepPanel({
           y: ys,
           line: { color: tokens.accent, width: 2 },
           marker: { size: 7, color: tokens.accent },
-          hovertemplate: `${pName}=%{x}<br>${metricSpec.label}: %{y:.2f}${metric === 'sharpe' ? '' : '%'}<extra></extra>`,
+          hovertemplate: `${safePName}=%{x}<br>${metricSpec.label}: %{y:.2f}${metric === 'sharpe' ? '' : '%'}<extra></extra>`,
         },
       ]
       if (currentCell && currentCell[metric] !== null) {
@@ -232,7 +238,7 @@ export default function SweepPanel({
           margin: { l: 56, r: 16, t: 16, b: 44 },
           showlegend: true,
           legend: { orientation: 'h', yanchor: 'bottom', y: 1.02, xanchor: 'left', x: 0 },
-          xaxis: { title: { text: pName, font: { size: 11, color: tokens.textMuted } }, showgrid: true },
+          xaxis: { title: { text: safePName, font: { size: 11, color: tokens.textMuted } }, showgrid: true },
           yaxis: {
             title: { text: metricSpec.label, font: { size: 11, color: tokens.textMuted } },
             ticksuffix: metric === 'sharpe' ? '' : '%',
@@ -245,6 +251,8 @@ export default function SweepPanel({
 
     // 2D heatmap — explicit category axes so cells are evenly spaced and markers align
     const [pX, pY] = gridKeys
+    const safePX = escapePlotlyText(pX)
+    const safePY = escapePlotlyText(pY)
     const xs = validSweep.grid[pX]
     const ys = validSweep.grid[pY]
     const xCats = xs.map(String)
@@ -300,7 +308,7 @@ export default function SweepPanel({
           [0.5, neutral],
           [1, '#338ced'],
         ],
-        hovertemplate: `${pX}=%{x}, ${pY}=%{y}<br>${metricSpec.label}: %{text}<extra></extra>`,
+        hovertemplate: `${safePX}=%{x}, ${safePY}=%{y}<br>${metricSpec.label}: %{text}<extra></extra>`,
         colorbar: {
           title: { text: metricSpec.label, side: 'right' },
           thickness: 12,
@@ -347,13 +355,13 @@ export default function SweepPanel({
       layout: {
         margin: { l: 64, r: 54, t: 18, b: 48 },
         xaxis: {
-          title: { text: pX, font: { size: 11, color: tokens.textMuted } },
+          title: { text: safePX, font: { size: 11, color: tokens.textMuted } },
           type: 'category',
           categoryorder: 'array',
           categoryarray: xCats,
         },
         yaxis: {
-          title: { text: pY, font: { size: 11, color: tokens.textMuted } },
+          title: { text: safePY, font: { size: 11, color: tokens.textMuted } },
           type: 'category',
           categoryorder: 'array',
           categoryarray: yCats,
@@ -581,11 +589,18 @@ export default function SweepPanel({
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
+                      disabled={!canUseParams}
+                      title={useParamsDisabledReason ?? undefined}
                       onClick={() => onUseParams(effectiveSelectedCell.params)}
                     >
                       Use these values
                     </button>
                   </div>
+                  {!canUseParams && useParamsDisabledReason ? (
+                    <p className="bt-disabled-reason" role="status">
+                      {useParamsDisabledReason}
+                    </p>
+                  ) : null}
                 </div>
               ) : null}
 

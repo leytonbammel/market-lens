@@ -7,7 +7,7 @@ import {
   filterReferenceItems,
   type FunctionRefItem,
 } from '../../utils/backtest/reference.ts'
-import type { StrategyKind } from '../../utils/backtest/storage.ts'
+import { MAX_SCRIPT_LENGTH, type StrategyKind } from '../../utils/backtest/storage.ts'
 import {
   BACKTEST_TEMPLATES,
   getTemplateById,
@@ -489,6 +489,7 @@ export default function StrategyEditor({
                   id={scriptInputId}
                   className="bt-textarea mono"
                   value={script}
+                  maxLength={MAX_SCRIPT_LENGTH}
                   onChange={(e) => onChangeScript(e.target.value)}
                   onKeyDown={handleKeyDown}
                   onScroll={syncEditorLayers}

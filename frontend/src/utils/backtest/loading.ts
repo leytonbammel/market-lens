@@ -78,7 +78,7 @@ export function getLoadingTickers(
   return neededTickers.filter((ticker) => {
     if (isCsvTicker(ticker)) return false
     const entry = statuses[ticker]
-    return Boolean(entry && !isJobTerminal(entry.state))
+    return !entry || !isJobTerminal(entry.state)
   })
 }
 

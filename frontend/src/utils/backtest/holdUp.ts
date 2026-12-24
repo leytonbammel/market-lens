@@ -2,6 +2,8 @@ import type {
   BacktestSuccessResponse,
   CheckParam,
   CompactMetrics,
+  MarketConditionId,
+  MarketConditionRow,
   StressGroup,
   StressResponse,
   SweepCell,
@@ -40,6 +42,20 @@ export const SWEEP_METRICS: ReadonlyArray<{
 ]
 
 export const MAX_SWEEP_COMBINATIONS = 144
+
+/**
+ * Effective yearly return for a stress row: treats any full wipe-out (`total_return <= -1`)
+ * as -1 (-100%/yr) even when the API left `ann_return` null.
+ */
+export function effectiveStressAnnReturn(row: CompactMetrics): number | null {
+  if (row.total_return !== null && Number.isFinite(row.total_return) && row.total_return <= -1) {
+    return -1
+  }
+  if (row.ann_return !== null && Number.isFinite(row.ann_return)) {
+    return row.ann_return
+  }
+  return null
+}
 
 /**
  * Documented thresholds for the "Does it hold up?" checklist.
@@ -127,27 +143,35 @@ export function evaluateHoldUpChecklist(input: {
       rule: stressRule,
     })
   } else {
-    const baseAnn = stress.base.ann_return
+    const baseAnn = effectiveStressAnnReturn(stress.base)
     const stressRows = stress.groups.flatMap((g) =>
       g.rows
         .filter((r) => !(g.id === 'costs' && r.label === 'No costs'))
         .map((r) => ({ groupId: g.id, ...r }))
     )
-    const measured = stressRows.filter((r) => r.ann_return !== null && Number.isFinite(r.ann_return))
-    if (baseAnn === null || measured.length === 0) {
+    const judged = stressRows
+      .map((row) => ({ row, ann: effectiveStressAnnReturn(row) }))
+      .filter((entry): entry is { row: (typeof stressRows)[number]; ann: number } => entry.ann !== null)
+    const unjudgedCount = stressRows.length - judged.length
+    const unjudgedNote =
+      unjudgedCount > 0
+        ? ` (${unjudgedCount} ${unjudgedCount === 1 ? 'row' : 'rows'} could not be judged)`
+        : ''
+    if (baseAnn === null || judged.length === 0) {
       items.push({
         id: 'stress',
         label: 'Changed assumptions',
         tab: 'stress',
         status: 'mixed',
-        detail: 'Completed, but yearly return was not available for all stress rows.',
+        detail:
+          unjudgedCount > 0
+            ? `Completed, but ${unjudgedCount} of ${stressRows.length} ${stressRows.length === 1 ? 'row' : 'rows'} could not be judged.`
+            : 'Completed, but yearly return was not available for all stress rows.',
         rule: stressRule,
       })
     } else {
-      const worstRow = measured.reduce((w, r) =>
-        (r.ann_return ?? Infinity) < (w.ann_return ?? Infinity) ? r : w
-      )
-      const worstAnn = worstRow.ann_return!
+      const worstEntry = judged.reduce((w, entry) => (entry.ann < w.ann ? entry : w))
+      const worstAnn = worstEntry.ann
       let status: CheckStatus = 'held_up'
       if (baseAnn <= 0 || worstAnn <= 0) {
         status = 'did_not'
@@ -163,7 +187,7 @@ export function evaluateHoldUpChecklist(input: {
         label: 'Changed assumptions',
         tab: 'stress',
         status,
-        detail: `Base ${formatBacktestPct(baseAnn, 1, true)}/yr; lowest was ${formatBacktestPct(worstAnn, 1, true)}/yr (${worstRow.label})${holdPart}.`,
+        detail: `Base ${formatBacktestPct(baseAnn, 1, true)}/yr; lowest was ${formatBacktestPct(worstAnn, 1, true)}/yr (${worstEntry.row.label})${holdPart}${unjudgedNote}.`,
         rule: stressRule,
       })
     }
@@ -351,10 +375,12 @@ export function evaluateHoldUpChecklist(input: {
 
 /** Neutral one-sentence summary for a stress group. */
 export function summarizeStressGroup(group: StressGroup, base: CompactMetrics): string {
-  const rows = group.rows.filter((r) => r.ann_return !== null)
+  const rows = group.rows
+    .map((r) => ({ ...r, ann_return: effectiveStressAnnReturn(r) }))
+    .filter((r) => r.ann_return !== null)
   if (rows.length === 0) return 'Yearly return could not be computed for these scenarios.'
 
-  const baseAnn = base.ann_return
+  const baseAnn = effectiveStressAnnReturn(base)
   const baseText = formatBacktestPct(baseAnn, 1, false)
 
   if (group.id === 'costs') {
@@ -612,4 +638,113 @@ export function computeRangeBarGeometry(input: {
     p95Pct: toPct(input.p95),
     actualPct: input.actual !== null && Number.isFinite(input.actual) ? toPct(input.actual) : null,
   }
+}
+
+/** Whether "Use these values" from a sweep may be applied to the current draft script. */
+export function canApplySweepParams(
+  sweptScript: string | null | undefined,
+  draftScript: string
+): { allowed: boolean; reason: string | null } {
+  if (sweptScript === null || sweptScript === undefined) {
+    return { allowed: true, reason: null }
+  }
+  if (sweptScript !== draftScript) {
+    return {
+      allowed: false,
+      reason: 'Draft script changed since this sweep ran — run the strategy and sweep again first.',
+    }
+  }
+  return { allowed: true, reason: null }
+}
+
+/** Fewer than two years of trading days (~252/yr) is flagged as a short sample. */
+export const SHORT_CONDITION_SAMPLE_DAYS = 504
+
+export const CONDITIONS_METHOD_LINE =
+  'Each day is sorted by what was known at the close before it: Holding above or below its 200-day average; its last 21 days calmer or wilder than usual until then.'
+
+const CONDITION_LABELS: Record<MarketConditionId, string> = {
+  rising: 'Rising market',
+  falling: 'Falling market',
+  calm: 'Calm market',
+  turbulent: 'Turbulent market',
+}
+
+export interface ConditionDisplayRow extends MarketConditionRow {
+  label: string
+  isShortSample: boolean
+}
+
+export interface ConditionPairSummary {
+  id: 'trend' | 'volatility'
+  title: string
+  rows: [ConditionDisplayRow, ConditionDisplayRow]
+  sentence: string
+}
+
+function describeConditionPair(
+  a: ConditionDisplayRow,
+  b: ConditionDisplayRow
+): string {
+  const aName = a.label.toLowerCase()
+  const bName = b.label.toLowerCase()
+  const hasA = a.strategy !== null && Number.isFinite(a.strategy)
+  const hasB = b.strategy !== null && Number.isFinite(b.strategy)
+
+  if (!hasA && !hasB) {
+    return `Neither ${aName} nor ${bName} days reached the 60-day minimum to report a yearly return.`
+  }
+  if (hasA && !hasB) {
+    return `In ${aName} days (${a.days} days) it returned ${formatBacktestPct(a.strategy, 1, true)}/yr (${HOLDING_LABEL} ${formatBacktestPct(a.hold, 1, true)}/yr); ${bName} days had fewer than 60 days.`
+  }
+  if (!hasA && hasB) {
+    return `In ${bName} days (${b.days} days) it returned ${formatBacktestPct(b.strategy, 1, true)}/yr (${HOLDING_LABEL} ${formatBacktestPct(b.hold, 1, true)}/yr); ${aName} days had fewer than 60 days.`
+  }
+  return `In ${aName} days it returned ${formatBacktestPct(a.strategy, 1, true)}/yr (${HOLDING_LABEL} ${formatBacktestPct(a.hold, 1, true)}/yr), versus ${formatBacktestPct(b.strategy, 1, true)}/yr (${HOLDING_LABEL} ${formatBacktestPct(b.hold, 1, true)}/yr) in ${bName} days.`
+}
+
+/** Group the 4 market-condition rows into two pairs with plain descriptive sentences. */
+export function buildConditionsSummary(
+  conditions: readonly MarketConditionRow[] | null | undefined
+): ConditionPairSummary[] | null {
+  if (!conditions || conditions.length === 0) return null
+  const byId = new Map<MarketConditionId, MarketConditionRow>()
+  for (const row of conditions) {
+    byId.set(row.id, row)
+  }
+
+  const toDisplay = (id: MarketConditionId): ConditionDisplayRow | null => {
+    const row = byId.get(id)
+    if (!row) return null
+    return {
+      ...row,
+      label: CONDITION_LABELS[id],
+      isShortSample: row.days < SHORT_CONDITION_SAMPLE_DAYS,
+    }
+  }
+
+  const pairs: ConditionPairSummary[] = []
+  const rising = toDisplay('rising')
+  const falling = toDisplay('falling')
+  if (rising && falling) {
+    pairs.push({
+      id: 'trend',
+      title: 'Rising vs falling',
+      rows: [rising, falling],
+      sentence: describeConditionPair(rising, falling),
+    })
+  }
+
+  const calm = toDisplay('calm')
+  const turbulent = toDisplay('turbulent')
+  if (calm && turbulent) {
+    pairs.push({
+      id: 'volatility',
+      title: 'Calm vs turbulent',
+      rows: [calm, turbulent],
+      sentence: describeConditionPair(calm, turbulent),
+    })
+  }
+
+  return pairs.length > 0 ? pairs : null
 }

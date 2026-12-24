@@ -984,6 +984,14 @@ export async function mockAllApiRoutes(page: Page) {
               },
               ahead_share: 0.72,
             },
+        conditions: isBust
+          ? null
+          : [
+              { id: 'rising', days: 560, share: 0.68, strategy: 0.15, hold: 0.19 },
+              { id: 'falling', days: 260, share: 0.32, strategy: 0.03, hold: -0.14 },
+              { id: 'calm', days: 520, share: 0.63, strategy: 0.12, hold: 0.13 },
+              { id: 'turbulent', days: 300, share: 0.37, strategy: 0.07, hold: -0.01 },
+            ],
         timing: isBust
           ? null
           : {

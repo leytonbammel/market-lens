@@ -2908,3 +2908,20 @@
   gap: var(--space-2);
   margin-top: var(--space-4);
 }
+
+.bt-conditions-pairs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.bt-conditions-pair {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.bt-short-sample {
+  font-size: 11px;
+  color: var(--text-muted);
+}
