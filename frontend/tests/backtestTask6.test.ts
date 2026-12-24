@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_BACKTEST_SETTINGS,
   type BacktestSuccessResponse,
@@ -23,6 +23,7 @@ import {
 } from '../src/utils/backtest/shareLink.ts'
 import {
   BACKTEST_LIMITS,
+  filterAssetCostsForTickers,
   parsePersistedBacktestState,
   sanitizeAssetCosts,
   sanitizeBacktestSettings,
@@ -30,6 +31,15 @@ import {
   sanitizeStrategy,
   type Strategy,
 } from '../src/utils/backtest/storage.ts'
+import {
+  captureMarketUndo,
+  restoreMarketFromRun,
+  undoRestoredMarket,
+} from '../src/utils/backtest/restoreMarket.ts'
+import { useBacktestRunStore } from '../src/store/useBacktestRunStore.ts'
+import { useBacktestStore } from '../src/store/useBacktestStore.ts'
+import { useMarketStore } from '../src/store/useMarketStore.ts'
+import { getTemplateById } from '../src/utils/backtest/templates.ts'
 import { MAX_TICKERS, sanitizeTickers } from '../src/utils/presets.ts'
 
 function makeBaseResult(): BacktestSuccessResponse {
@@ -179,8 +189,11 @@ describe('Item 2: backtest request limits match backend/routers/backtest.py', ()
     expect(high.holdout).toBe(0.8)
 
     const manyCosts: Record<string, number> = {}
-    for (let i = 0; i < 40; i += 1) manyCosts[`T${i}`] = 0.01
-    expect(Object.keys(sanitizeAssetCosts(manyCosts)).length).toBe(25)
+    for (let i = 0; i < 60; i += 1) manyCosts[`T${i}`] = 0.01
+    // Storage & share links keep up to 50 asset costs; request filtering limits to selected (<=25)
+    expect(Object.keys(sanitizeAssetCosts(manyCosts)).length).toBe(50)
+    const selected30 = Array.from({ length: 30 }, (_, i) => `T${i}`)
+    expect(Object.keys(filterAssetCostsForTickers(manyCosts, selected30)).length).toBe(25)
     expect(sanitizeAssetCosts({ SPY: 0.11, QQQ: -0.01, GLD: 0.1 })).toEqual({ GLD: 0.1 })
 
     const manyParams: Record<string, number> = {}
@@ -457,5 +470,187 @@ describe('Item 13: buildConditionsSummary ("When it worked")', () => {
     const pairs = buildConditionsSummary(rows)!
     expect(pairs[0].sentence).toContain('fewer than 60 days')
     expect(pairs[1].sentence).toContain('60-day minimum')
+  })
+})
+
+describe('Fix round 1: Restore & Undo preserve market state, request metadata, and dirty flag', () => {
+  it('Item 1 & 8: preserves weights, focus pair and preset on same-asset Restore, and restores them on Undo after different-asset Restore', () => {
+    const market = useMarketStore.getState()
+    market.replaceTickers(
+      [
+        { ticker: 'SPY', name: 'SPDR S&P 500 ETF Trust' },
+        { ticker: 'GLD', name: 'SPDR Gold Shares' },
+        { ticker: 'ZZZ', name: '' },
+      ],
+      { SPY: 0.5, GLD: 0.3, ZZZ: 0.2 }
+    )
+    market.setFocusPair({ a: 'SPY', b: 'GLD' })
+    const preset = {
+      response: {
+        method: 'inverse_volatility' as const,
+        weights: { SPY: 0.5, GLD: 0.3, ZZZ: 0.2 },
+        excluded: [],
+        observations: 250,
+        start: '2022-01-01',
+        end: '2024-01-01',
+        reason: null,
+        frequency: 'daily' as const,
+        limited_by: null,
+        note: '',
+        data_version: 'v1',
+        holdout: null,
+      },
+      weights: { SPY: 0.5, GLD: 0.3, ZZZ: 0.2 },
+      tickersKey: 'SPY,GLD,ZZZ',
+      rangeKey: '2022-01-01:2024-01-01',
+      riskFree: null,
+    }
+    market.setAppliedWeightPreset(preset)
+    market.setBaseCurrency('USD')
+    market.setDatePreset('2Y')
+
+    // 1. Restore with the SAME assets leaves weights, focus pair, preset and tickerNames untouched
+    restoreMarketFromRun(
+      {
+        tickers: ['SPY', 'GLD', 'ZZZ'],
+        requestedTickers: ['SPY', 'GLD', 'ZZZ'],
+        start: '2022-01-01',
+        end: '2024-01-01',
+        baseCurrency: 'EUR',
+      },
+      useMarketStore.getState()
+    )
+    let state = useMarketStore.getState()
+    expect(state.portfolioWeights).toEqual({ SPY: 0.5, GLD: 0.3, ZZZ: 0.2 })
+    expect(state.focusPair).toEqual({ a: 'SPY', b: 'GLD' })
+    expect(state.appliedWeightPreset).toEqual(preset)
+    expect(state.tickerNames.ZZZ).toBeUndefined()
+    expect(state.baseCurrency).toBe('EUR')
+
+    // 2. Restore with DIFFERENT assets keeps weights of staying assets and does not save ticker as name
+    const undoSnap = captureMarketUndo(useMarketStore.getState())
+    restoreMarketFromRun(
+      {
+        tickers: ['SPY'],
+        requestedTickers: ['SPY', 'QQQ'],
+        start: '2023-03-01',
+        end: '2024-06-01',
+        requestedStart: '2022-01-01',
+        requestedEnd: '2024-06-01',
+        baseCurrency: null,
+      },
+      useMarketStore.getState()
+    )
+    state = useMarketStore.getState()
+    expect(state.selectedTickers).toEqual(['SPY', 'QQQ'])
+    expect(state.portfolioWeights).toEqual({ SPY: 0.5 })
+    expect(state.tickerNames.QQQ).toBeUndefined()
+    expect(state.customDateRange).toEqual({ start: '2022-01-01', end: '2024-06-01' })
+    expect(state.baseCurrency).toBeNull()
+
+    // 3. Undo restores original assets, weights, focus pair, preset, dates and baseCurrency exactly
+    undoRestoredMarket(undoSnap, useMarketStore.getState())
+    state = useMarketStore.getState()
+    expect(state.selectedTickers).toEqual(['SPY', 'GLD', 'ZZZ'])
+    expect(state.portfolioWeights).toEqual({ SPY: 0.5, GLD: 0.3, ZZZ: 0.2 })
+    expect(state.focusPair).toEqual({ a: 'SPY', b: 'GLD' })
+    expect(state.appliedWeightPreset).toEqual(preset)
+    expect(state.tickerNames.ZZZ).toBeUndefined()
+    expect(state.baseCurrency).toBe('EUR')
+  })
+
+  it('Item 2: useBacktestRunStore stores request tickers and dates while keeping response dates for display', async () => {
+    const resp = makeBaseResult()
+    resp.tickers = ['SPY']
+    resp.excluded = [{ ticker: 'FRED:DGS10', reason: 'not_investable' }]
+    resp.start = '2021-06-01'
+    resp.end = '2023-12-29'
+    resp.requested_start = '2021-01-04'
+    resp.late_start = true
+    resp.late_reason = 'warm_up'
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify(resp), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    )
+
+    try {
+      useBacktestRunStore.getState().reset()
+      await useBacktestRunStore.getState().run(
+        {
+          script: 'target = 1',
+          params: {},
+          tickers: ['SPY', 'FRED:DGS10'],
+          start: '2021-01-04',
+          end: '2023-12-29',
+          settings: DEFAULT_BACKTEST_SETTINGS,
+          benchmark: null,
+          base: null,
+          rf: null,
+        },
+        {
+          strategyName: 'Late start test',
+          baseCurrency: null,
+          settings: DEFAULT_BACKTEST_SETTINGS,
+          benchmark: null,
+        },
+        'fp-1'
+      )
+
+      const item = useBacktestRunStore.getState().history[0]
+      expect(item.start).toBe('2021-06-01')
+      expect(item.end).toBe('2023-12-29')
+      expect(item.requestedStart).toBe('2021-01-04')
+      expect(item.requestedEnd).toBe('2023-12-29')
+      expect(item.tickers).toEqual(['SPY'])
+      expect(item.requestedTickers).toEqual(['SPY', 'FRED:DGS10'])
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
+
+  it('Item 5: loadDraft with markDirty keeps dirty=true so next template pick offers undo', () => {
+    const store = useBacktestStore.getState()
+    const shared: Strategy = {
+      id: 'shared-1',
+      name: 'Shared Momentum',
+      kind: 'script',
+      script: 'target = 1',
+      blocks: null,
+      params: {},
+    }
+    store.loadDraft(shared, DEFAULT_BACKTEST_SETTINGS, 'SPY', 'Loaded shared strategy', {
+      forceUndo: true,
+      markDirty: true,
+    })
+    expect(useBacktestStore.getState().dirty).toBe(true)
+
+    const tpl = getTemplateById('dual-momentum')!
+    useBacktestStore.getState().applyTemplate(tpl, ['SPY', 'GLD'])
+    const afterTpl = useBacktestStore.getState()
+    expect(afterTpl.replacedDraftUndo).not.toBeNull()
+    expect(afterTpl.replacedDraftUndo?.strategy.name).toBe('Shared Momentum')
+  })
+
+  it('Item 9: share links keep up to 50 asset costs', async () => {
+    const manyCosts: Record<string, number> = {}
+    for (let i = 0; i < 40; i += 1) manyCosts[`A${i}`] = 0.005
+    const fallback: Strategy = {
+      id: 'x',
+      name: 'X',
+      kind: 'script',
+      script: 'target = 1',
+      blocks: null,
+      params: {},
+    }
+    const token = await encodeSharedStrategy({
+      strategy: fallback,
+      settings: { ...DEFAULT_BACKTEST_SETTINGS, asset_costs: manyCosts },
+      benchmark: 'SPY',
+    })
+    const decoded = await decodeSharedStrategy(token)
+    expect(Object.keys(decoded?.settings.asset_costs ?? {}).length).toBe(40)
   })
 })

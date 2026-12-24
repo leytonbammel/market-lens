@@ -45,8 +45,11 @@ export interface BacktestRunHistoryItem {
   benchmark: string | null
   baseCurrency: string | null
   tickers: string[]
+  requestedTickers?: string[]
   start: string
   end: string
+  requestedStart?: string
+  requestedEnd?: string
   metrics: BacktestMetrics
   holdAgainst?: RunHoldAgainst | null
   tradeSummary: TradeSummary
@@ -64,6 +67,8 @@ export interface BacktestRunStoreState {
   problemFingerprint: string | null
   problemDataFingerprint: string | null
   error: Error | null
+  errorFingerprint: string | null
+  errorDataFingerprint: string | null
   isRunning: boolean
   queued: boolean
   lastRunId: string | null
@@ -83,7 +88,7 @@ export interface BacktestRunStoreState {
     snapshot: Omit<BacktestRunSnapshot, 'runId' | 'params'>,
     dataFingerprint: string
   ) => Promise<BacktestResponse | null>
-  cancel: () => void
+  cancel: (attemptFingerprint?: string, attemptDataFingerprint?: string | null) => void
   setQueued: (queued: boolean) => void
   triggerRun: () => void
   clearRunTrigger: () => void
@@ -194,6 +199,8 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
   problemFingerprint: null,
   problemDataFingerprint: null,
   error: null,
+  errorFingerprint: null,
+  errorDataFingerprint: null,
   isRunning: false,
   queued: false,
   lastRunId: null,
@@ -238,13 +245,22 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
       history: s.history.filter((item) => item.id !== id),
     })),
 
-  cancel: () => {
+  cancel: (attemptFingerprint, attemptDataFingerprint) => {
     if (activeController) {
       activeController.abort()
       activeController = null
     }
     activeRunId += 1
-    set({ isRunning: false, queued: false })
+    set((state) => ({
+      isRunning: false,
+      queued: false,
+      lastAttemptFingerprint:
+        attemptFingerprint !== undefined ? attemptFingerprint : state.lastAttemptFingerprint,
+      lastAttemptDataFingerprint:
+        attemptDataFingerprint !== undefined
+          ? attemptDataFingerprint
+          : state.lastAttemptDataFingerprint,
+    }))
   },
 
   reset: () => {
@@ -259,6 +275,8 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
       problemFingerprint: null,
       problemDataFingerprint: null,
       error: null,
+      errorFingerprint: null,
+      errorDataFingerprint: null,
       isRunning: false,
       queued: false,
       lastRunId: null,
@@ -284,6 +302,8 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
       isRunning: true,
       queued: false,
       error: null,
+      errorFingerprint: null,
+      errorDataFingerprint: null,
       lastAttemptFingerprint: fingerprint,
       lastAttemptDataFingerprint: dataFingerprint,
     })
@@ -362,8 +382,11 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
             benchmark: request.benchmark,
             baseCurrency: snapshot.baseCurrency,
             tickers: [...response.tickers],
+            requestedTickers: [...request.tickers],
             start: response.start,
             end: response.end,
+            requestedStart: request.start,
+            requestedEnd: request.end,
             metrics: response.metrics,
             holdAgainst: holdComp
               ? {
@@ -427,7 +450,12 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
         return null
       }
       const normalized = err instanceof Error ? err : new Error(String(err))
-      set({ error: normalized, isRunning: false })
+      set({
+        error: normalized,
+        errorFingerprint: fingerprint,
+        errorDataFingerprint: dataFingerprint,
+        isRunning: false,
+      })
       return null
     } finally {
       if (activeController === controller) {

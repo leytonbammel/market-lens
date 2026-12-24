@@ -11,11 +11,12 @@ export const DEFAULT_BACKTEST_BENCHMARK = 'SPY'
 export const MAX_STRATEGY_NAME_LENGTH = 80
 export const MAX_SCRIPT_LENGTH = 20_000
 export const MAX_PARAMS = 20
-export const MAX_ASSET_COSTS = MAX_TICKERS
+export const MAX_STORED_ASSET_COSTS = 50
+export const MAX_ASSET_COSTS = MAX_STORED_ASSET_COSTS
 export const MAX_ASSET_COST_SHARE = 0.1
 
 /**
- * Single source of truth for backtest input limits, matching `Assumptions` and
+ * Single source of truth for backtest request limits, matching `Assumptions` and
  * `BacktestRequest` in `backend/routers/backtest.py`.
  */
 export const BACKTEST_LIMITS = {
@@ -27,7 +28,7 @@ export const BACKTEST_LIMITS = {
   borrow_rate: { min: 0, max: 1 },
   deposit: { min: 0, max: 1e9 },
   holdout: { min: 0, max: 0.8 },
-  asset_costs: { min: 0, max: MAX_ASSET_COST_SHARE, maxEntries: MAX_ASSET_COSTS },
+  asset_costs: { min: 0, max: MAX_ASSET_COST_SHARE, maxEntries: MAX_TICKERS },
   params: { maxEntries: MAX_PARAMS },
   tickers: { min: 1, max: MAX_TICKERS },
   script: { maxLength: MAX_SCRIPT_LENGTH },

@@ -989,4 +989,161 @@ test.describe('Backtest view', () => {
     await expect(page.getByText(/Holding above or below its 200-day average/i)).toBeVisible()
     await expect(page.getByText(/short sample/i).first()).toBeVisible()
   })
+
+  test('Fix round 1 (3): cancelling while Loading prices does not start the run once loading finishes', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockAllApiRoutes(page)
+
+    let runCalls = 0
+    let releaseJob = false
+    await page.route('**/api/backtest', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      runCalls += 1
+      await route.fallback()
+    })
+    await page.route('**/api/assets/load', async (route) => {
+      const body = route.request().postDataJSON() as { tickers?: string[] } | null
+      if (body?.tickers?.includes('TLT')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            jobs: [{ job_id: 'job-tlt-slow', ticker: 'TLT', state: 'running' }],
+            fresh: body.tickers.filter((t) => t !== 'TLT'),
+          }),
+        })
+        return
+      }
+      await route.fallback()
+    })
+    await page.route('**/api/assets/jobs**', async (route) => {
+      if (route.request().url().includes('job-tlt-slow')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([
+            {
+              job_id: 'job-tlt-slow',
+              ticker: 'TLT',
+              state: releaseJob ? 'ok' : 'running',
+              detail: null,
+            },
+          ]),
+        })
+        return
+      }
+      await route.fallback()
+    })
+
+    await page.goto('/?t=SPY,GLD&view=backtest')
+    // Complete one run so autoUpdate is turned on
+    await page.getByRole('button', { name: 'Run backtest' }).click()
+    await expect(page.getByRole('heading', { name: 'Summary' })).toBeVisible()
+    expect(runCalls).toBe(1)
+
+    // Switch benchmark to TLT which triggers slow price loading, then queue a run and Cancel while loading
+    await page.locator('.bt-assumptions-toggle').click()
+    const benchInput = page.getByLabel('Benchmark ticker (blank for none)')
+    await benchInput.fill('TLT')
+    await benchInput.press('Enter')
+
+    await expect(page.getByText(/Waiting for price history: TLT/i)).toBeVisible()
+    await page.getByRole('button', { name: 'Run backtest' }).click()
+    await expect(page.getByRole('button', { name: /Loading prices/i })).toBeVisible()
+    await page.getByRole('button', { name: 'Cancel' }).click()
+    await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(0)
+
+    // Now finish loading TLT prices; the cancelled run must NOT auto-start
+    releaseJob = true
+    await expect(page.getByText(/Waiting for price history: TLT/i)).toHaveCount(0, {
+      timeout: 5000,
+    })
+    await page.waitForTimeout(1200)
+    expect(runCalls).toBe(1)
+  })
+
+  test('Fix round 1 (4): after reload with auto-update on, a failed first run still allows later edits to auto-run', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockAllApiRoutes(page)
+
+    let failNext = false
+    await page.route('**/api/backtest', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      if (failNext) {
+        await route.fulfill({
+          status: 500,
+          contentType: 'application/json',
+          body: JSON.stringify({ detail: 'Temporary error' }),
+        })
+        return
+      }
+      await route.fallback()
+    })
+
+    await page.goto('/?t=SPY,GLD&view=backtest')
+    await page.getByRole('button', { name: 'Run backtest' }).click()
+    await expect(page.getByRole('heading', { name: 'Summary' })).toBeVisible()
+
+    // Reload with autoUpdate persisted as true; make the first run after reload fail
+    failNext = true
+    await page.reload()
+    await expect(page.getByLabel('Update automatically')).toBeChecked()
+    await page.getByRole('button', { name: 'Run backtest' }).click()
+    await expect(page.getByRole('heading', { name: 'Backtest Error' })).toBeVisible()
+
+    // Now allow runs to succeed and edit a setting -> auto-update must run and succeed
+    failNext = false
+    await page.locator('.bt-assumptions-toggle').click()
+    const depositInput = page.getByLabel('Monthly deposit (0 = off)')
+    await depositInput.fill('200')
+    await depositInput.press('Enter')
+
+    await expect(page.getByRole('heading', { name: 'Summary' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Backtest Error' })).toHaveCount(0)
+  })
+
+  test('Fix round 1 (7): returning draft to the displayed result drops error and earlier-run label', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockAllApiRoutes(page)
+
+    let failRequest = false
+    await page.route('**/api/backtest', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      if (failRequest) {
+        await route.fulfill({
+          status: 500,
+          contentType: 'application/json',
+          body: JSON.stringify({ detail: 'Server failure' }),
+        })
+        return
+      }
+      await route.fallback()
+    })
+
+    await page.goto('/?t=SPY,GLD&view=backtest')
+    await page.getByRole('button', { name: 'Run backtest' }).click()
+    await expect(page.getByRole('heading', { name: 'Summary' })).toBeVisible()
+
+    // Change deposit to 250 with failing backend -> error + "earlier run" label appear
+    failRequest = true
+    await page.locator('.bt-assumptions-toggle').click()
+    const depositInput = page.getByLabel('Monthly deposit (0 = off)')
+    await depositInput.fill('250')
+    await depositInput.press('Enter')
+    await expect(page.getByRole('heading', { name: 'Backtest Error' })).toBeVisible()
+    await expect(page.getByText(/Showing results from an earlier run/i)).toBeVisible()
+
+    // Revert deposit back to 0 (matching displayed result) -> error and earlier-run label drop
+    await depositInput.fill('0')
+    await depositInput.press('Enter')
+    await expect(page.getByRole('heading', { name: 'Backtest Error' })).toHaveCount(0)
+    await expect(page.getByText(/Showing results from an earlier run/i)).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: 'Summary' })).toBeVisible()
+  })
 })

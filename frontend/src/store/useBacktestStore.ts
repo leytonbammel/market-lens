@@ -29,6 +29,8 @@ import {
   type BacktestTemplate,
 } from '../utils/backtest/templates.ts'
 import type { DatePresetMode, DateRange } from '../utils/dates.ts'
+import type { AppliedWeightPreset } from '../utils/portfolio.ts'
+import type { FocusPair } from '../utils/urlState.ts'
 import type { SharedStrategyPayload } from '../utils/backtest/shareLink.ts'
 
 export interface BacktestNeeds {
@@ -47,9 +49,18 @@ const SLIDER_COALESCE_MS = 800
 export interface ReplacedMarketUndo {
   selectedTickers: string[]
   tickerNames: Record<string, string>
+  portfolioWeights: Record<string, number>
+  focusPair: FocusPair | null
+  appliedWeightPreset: AppliedWeightPreset | null
   datePreset: DatePresetMode
   customDateRange: DateRange
   baseCurrency: string | null
+}
+
+export interface LoadDraftOptions {
+  marketUndo?: ReplacedMarketUndo
+  forceUndo?: boolean
+  markDirty?: boolean
 }
 
 export interface ReplacedDraftUndo {
@@ -83,8 +94,7 @@ export interface BacktestState {
     settings: BacktestSettings,
     benchmark: string | null,
     undoLabel?: string,
-    marketUndo?: ReplacedMarketUndo,
-    forceUndo?: boolean
+    options?: LoadDraftOptions
   ) => void
   restoreReplacedDraft: () => void
   clearReplacedDraftUndo: () => void
@@ -180,10 +190,10 @@ export const useBacktestStore = create<BacktestState>()(
           },
         })),
 
-      loadDraft: (strategy, settings, benchmark, undoLabel, marketUndo, forceUndo = false) =>
+      loadDraft: (strategy, settings, benchmark, undoLabel, options) =>
         set((state) => ({
           replacedDraftUndo:
-            undoLabel && (state.dirty || forceUndo)
+            undoLabel && (state.dirty || options?.forceUndo)
               ? {
                   label: undoLabel,
                   strategy: {
@@ -194,10 +204,10 @@ export const useBacktestStore = create<BacktestState>()(
                   settings: { ...state.settings },
                   benchmark: state.benchmark,
                   dirty: state.dirty,
-                  market: marketUndo,
+                  market: options?.marketUndo,
                 }
               : null,
-          dirty: false,
+          dirty: Boolean(options?.markDirty),
           strategy: {
             ...strategy,
             blocks: strategy.blocks ? cloneBlocks(strategy.blocks) : null,
