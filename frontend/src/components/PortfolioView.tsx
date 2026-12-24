@@ -10,7 +10,14 @@ import {
 } from '../api/marketApi.ts'
 import { printPage } from '../hooks/useIsPrinting.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
+import { useBacktestStore } from '../store/useBacktestStore.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
+import {
+  buildPortfolioWeightStrategy,
+  formatPortfolioBacktestNote,
+  PORTFOLIO_WEIGHTS_UNDO_LABEL,
+  weightsToPercentages,
+} from '../utils/backtest/portfolioWeights.ts'
 import {
   formatPercent,
   formatSignedPercent,
@@ -122,6 +129,7 @@ export default function PortfolioView({
   const setBenchmark = useMarketStore((s) => s.setPortfolioBenchmark)
   const appliedPreset = useMarketStore((s) => s.appliedWeightPreset)
   const setAppliedPreset = useMarketStore((s) => s.setAppliedWeightPreset)
+  const setActiveView = useMarketStore((s) => s.setActiveView)
   const baseCurrency = useMarketStore((s) => s.baseCurrency)
   const riskFree = useMarketStore((s) => s.riskFree)
   const dateRange = useResolvedDateRange()
@@ -365,6 +373,49 @@ export default function PortfolioView({
     () => computeNormalizedShares(selectedTickers, previewWeights, new Set(excludedMap.keys())),
     [selectedTickers, previewWeights, excludedMap]
   )
+
+  const hasUncommittedInput = useMemo(
+    () => previewWeights.some((w, i) => w !== committedWeights[i]),
+    [previewWeights, committedWeights]
+  )
+
+  const backtestPercentages = useMemo(() => {
+    if (hasAnyInvalidDraft) return null
+    const canUseAnswerWeights = Boolean(
+      data &&
+        !data.reason &&
+        !isPlaceholderData &&
+        !hasUncommittedInput &&
+        Object.keys(data.weights).length > 0
+    )
+    if (canUseAnswerWeights && data) {
+      return weightsToPercentages(selectedTickers, data.weights)
+    }
+    return weightsToPercentages(selectedTickers, committedWeights)
+  }, [
+    hasAnyInvalidDraft,
+    data,
+    isPlaceholderData,
+    hasUncommittedInput,
+    selectedTickers,
+    committedWeights,
+  ])
+
+  const backtestDisabledReason = hasAnyInvalidDraft
+    ? (invalidHint ?? 'Fix invalid weights before testing in Backtest.')
+    : previewTotal <= 0 || !hasValidPositiveWeights || !backtestPercentages
+      ? 'Enter at least one positive weight to test in Backtest.'
+      : null
+
+  const handleTestInBacktest = () => {
+    if (backtestDisabledReason || !backtestPercentages) return
+    const nextStrategy = buildPortfolioWeightStrategy(backtestPercentages)
+    const { settings, benchmark: btBenchmark, loadDraft } = useBacktestStore.getState()
+    loadDraft(nextStrategy, settings, btBenchmark, PORTFOLIO_WEIGHTS_UNDO_LABEL, {
+      markDirty: true,
+    })
+    setActiveView('backtest')
+  }
 
   const periodLabels = getPortfolioPeriodLabels(data?.frequency)
   const hasSeries = Boolean(data && !data.reason && data.dates.length >= 2)
@@ -952,6 +1003,21 @@ export default function PortfolioView({
                 Input sum: {formatWeightForInput(previewTotal)}
               </span>
               <span>{formatWeightFooterStatus(previewTotal)}</span>
+            </div>
+
+            <div className="weight-backtest-row">
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={backtestDisabledReason !== null}
+                title={backtestDisabledReason ?? undefined}
+                onClick={handleTestInBacktest}
+              >
+                Test in Backtest
+              </button>
+              <span className="descriptive-note">
+                {formatPortfolioBacktestNote(activePreset, presetSampleStatus)}
+              </span>
             </div>
 
             <p className="descriptive-note">

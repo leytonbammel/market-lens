@@ -1486,4 +1486,47 @@ test.describe('Backtest view', () => {
     await page.keyboard.press('Escape')
     await expect(listbox).toHaveCount(0)
   })
+
+  test('Portfolio "Test in Backtest" loads 70/30 weights into Blocks editor with total 100% and Undo restores earlier strategy', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=SPY,QQQ&view=backtest')
+    await expect(page.getByRole('heading', { name: 'Backtest Strategy' })).toBeVisible()
+
+    // Make an edit in Backtest so there is an unsaved earlier strategy to restore via Undo
+    await page.getByLabel('Strategy name').fill('Earlier custom strategy')
+    await expect(page.getByLabel('Strategy name')).toHaveValue('Earlier custom strategy')
+
+    // Switch to Portfolio tab and set 70/30 weights
+    await page.getByRole('tab', { name: 'Portfolio' }).click()
+    await expect(page.getByRole('heading', { name: 'Portfolio Weights' })).toBeVisible()
+
+    const spyWeight = page.getByLabel('Weight for SPY')
+    const qqqWeight = page.getByLabel('Weight for QQQ')
+    await spyWeight.fill('70')
+    await qqqWeight.fill('30')
+    await qqqWeight.blur()
+
+    // Verify helper note and click "Test in Backtest"
+    await expect(
+      page.getByText('Opens these weights as a strategy, reset to them each month.')
+    ).toBeVisible()
+    await page.getByRole('button', { name: 'Test in Backtest' }).click()
+
+    // Backtest tab opens with Blocks editor showing Own weights 70 / 30 and Total: 100%
+    await expect(page.getByRole('heading', { name: 'Backtest Strategy' })).toBeVisible()
+    await expect(page.getByLabel('Strategy name')).toHaveValue('Portfolio weights')
+    await expect(page.locator('.bt-own-weights-total')).toHaveText('Total: 100%')
+    await expect(page.locator('.bt-own-weight-row').filter({ hasText: 'SPY' }).locator('input')).toHaveValue('70')
+    await expect(page.locator('.bt-own-weight-row').filter({ hasText: 'QQQ' }).locator('input')).toHaveValue('30')
+
+    // Undo toast brings back the earlier strategy
+    const undoToast = page.locator('.bt-draft-undo-toast')
+    await expect(undoToast).toBeVisible()
+    await expect(undoToast).toContainText('Loaded weights from Portfolio.')
+    await undoToast.getByRole('button', { name: 'Undo', exact: true }).click()
+    await expect(page.getByLabel('Strategy name')).toHaveValue('Earlier custom strategy')
+  })
 })

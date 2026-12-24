@@ -26,6 +26,21 @@ function makeBlocks(patch: Partial<BlockStrategy>): BlockStrategy {
   return { ...createDefaultBlockStrategy(), ...patch }
 }
 
+export function buildOwnWeightsBlocks(
+  weights: Readonly<Record<string, number>>
+): BlockStrategy {
+  return makeBlocks({
+    style: 'mix',
+    mix: {
+      method: 'own_weights',
+      n: 60,
+      volatility: 0.12,
+      weights: { ...weights },
+    },
+    rebalance: 'monthly',
+  })
+}
+
 export const BACKTEST_TEMPLATES: readonly BacktestTemplate[] = [
   {
     id: 'equal-rebalance',
@@ -549,11 +564,7 @@ w_1 = param("SPY weight (%)", 60, 0, 100, 5)
 w_2 = param("QQQ weight (%)", 40, 0, 100, 5)
 target(where(is_asset("SPY"), w_1 / 100, where(is_asset("QQQ"), w_2 / 100, 0)))
 rebalance("monthly")`,
-    blocks: makeBlocks({
-      style: 'mix',
-      mix: { method: 'own_weights', n: 60, volatility: 0.12, weights: { SPY: 60, QQQ: 40 } },
-      rebalance: 'monthly',
-    }),
+    blocks: buildOwnWeightsBlocks({ SPY: 60, QQQ: 40 }),
   },
   {
     id: 'volume-breakout',
@@ -640,16 +651,9 @@ export function resolveTemplateForTickers(
         : picks.length === 2
           ? [60, 40]
           : picks.map((_, i) => Math.floor(100 / picks.length) + (i < 100 % picks.length ? 1 : 0))
-    const blocks = makeBlocks({
-      style: 'mix',
-      mix: {
-        method: 'own_weights',
-        n: 60,
-        volatility: 0.12,
-        weights: Object.fromEntries(picks.map((ticker, i) => [ticker, defaults[i]])),
-      },
-      rebalance: 'monthly',
-    })
+    const blocks = buildOwnWeightsBlocks(
+      Object.fromEntries(picks.map((ticker, i) => [ticker, defaults[i]]))
+    )
     return { ...template, blocks, script: compileBlocks(blocks) }
   }
   return template

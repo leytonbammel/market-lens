@@ -1787,6 +1787,13 @@ button {
   color: var(--text-muted);
 }
 
+.weight-backtest-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .metrics-grid.portfolio-metrics-grid {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
@@ -3560,6 +3567,7 @@ dialog.import-dialog {
   .section-nav,
   .portfolio-toolbar,
   .weight-presets,
+  .weight-backtest-row,
   .card-actions,
   .calendar-expand-bar,
   .currency-notice-control,

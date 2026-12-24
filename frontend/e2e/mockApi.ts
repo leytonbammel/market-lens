@@ -425,16 +425,25 @@ export async function mockAllApiRoutes(page: Page) {
 
     if (path === '/portfolio') {
       const tickers = (url.searchParams.get('tickers') ?? '').split(',').filter(Boolean)
+      const rawWeights = (url.searchParams.get('weights') ?? '')
+        .split(',')
+        .map((s) => Number(s))
       const usable = tickers.filter(isInvestableTicker)
       const excluded = tickers
         .filter((t) => !isInvestableTicker(t))
         .map((ticker) => ({ ticker, reason: 'not_investable' }))
-      const w = usable.length > 0 ? 1 / usable.length : 0
+      const usableRaw = usable.map((t) => {
+        const idx = tickers.indexOf(t)
+        const val = idx >= 0 ? rawWeights[idx] : Number.NaN
+        return Number.isFinite(val) && val >= 0 ? val : 0
+      })
+      const rawSum = usableRaw.reduce((acc, v) => acc + v, 0)
       const weights: Record<string, number> = {}
       const riskContribution: Record<string, number> = {}
-      usable.forEach((t) => {
-        weights[t] = w
-        riskContribution[t] = w
+      usable.forEach((t, i) => {
+        const share = rawSum > 0 ? usableRaw[i] / rawSum : usable.length > 0 ? 1 / usable.length : 0
+        weights[t] = share
+        riskContribution[t] = share
       })
       return json({
         dates: SAMPLE_DATES,
