@@ -19,8 +19,11 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
   walk-forward, range of outcomes, timing, falls. Saved strategies, share links, run comparison.
 - Quiet days are simulated together: monthly strategies run about three times faster.
 - Trading costs per asset (`settings.asset_costs`) and functions (`def`) in scripts.
+- Each comparison also gives alpha with its 95% range, the return of holding at the strategy's
+  volatility, and up and down capture by month (`_against` in `backtest.py`).
 
 ## In progress
+- Show those comparison figures: "How much came from the market".
 - Phone layout (results near the top after a run), volatility stops and pairs as blocks.
 - Controls for costs per asset, and functions in the script reference.
 

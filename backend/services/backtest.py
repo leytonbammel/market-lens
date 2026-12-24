@@ -737,16 +737,56 @@ def resample(returns: np.ndarray, seed: int = 7) -> dict[str, Any] | None:
     }
 
 
-def _against(growth: pd.Series, other: pd.Series) -> dict[str, Any]:
-    """Beta and correlation of daily returns, on the days of both lines."""
-    both = pd.concat([growth, other], axis=1, join="inner").pct_change().dropna().to_numpy()
+def _against(growth: pd.Series, other: pd.Series, risk_free: stats.RiskFree) -> dict[str, Any]:
+    """How much of a result came from moving with `other`, on the days of both lines.
+
+    `alpha` is the yearly return beyond `beta` times that of `other` (both above cash), with a
+    95% range. `same_risk_return` is what `other` returned when mixed with cash, or bought with
+    borrowed cash, to be as volatile as the strategy.
+    """
+    keys = ("beta", "correlation", "alpha", "alpha_low", "alpha_high", "same_risk_return",
+            "same_risk_share", "up_capture", "down_capture")
+    result: dict[str, Any] = dict.fromkeys(keys)
+    lines = pd.concat([growth, other], axis=1, join="inner")
+    both = lines.pct_change().dropna().to_numpy()
     if len(both) < MIN_RETURNS or both.std(axis=0).min() < stats._EPS:
-        return {"beta": None, "correlation": None}
+        return result
+    own, base = both.T
     cov = np.cov(both.T)
-    return {
-        "beta": stats._num(cov[0, 1] / cov[1, 1]),
-        "correlation": stats._num(np.corrcoef(both.T)[0, 1]),
-    }
+    beta = cov[0, 1] / cov[1, 1]
+    result["beta"] = stats._num(beta)
+    result["correlation"] = stats._num(np.corrcoef(both.T)[0, 1])
+    first, last = lines.index[0], lines.index[-1]
+    if (last - first).days < stats.MIN_ANNUALISE_DAYS:
+        return result
+    known = risk_free.over(first, last)
+    rate = known["rate"] if known else 0.0
+    yearly = len(both) / ((last - first).days / 365.25)
+    if rate is not None:
+        cash = math.expm1(math.log1p(rate) / yearly)
+        rest = own - cash - beta * (base - cash)
+        alpha = rest.mean()
+        spread = base - base.mean()
+        error = math.sqrt(
+            (rest - alpha) @ (rest - alpha) / (len(both) - 2)
+            * (1 / len(both) + (base.mean() - cash) ** 2 / (spread @ spread))
+        )
+        result["alpha"] = stats._num(alpha * yearly, 6)
+        result["alpha_low"] = stats._num((alpha - 1.96 * error) * yearly, 6)
+        result["alpha_high"] = stats._num((alpha + 1.96 * error) * yearly, 6)
+        share = own.std() / base.std()
+        mixed = 1 + cash + share * (base - cash)
+        if mixed.min() > 0:
+            result["same_risk_share"] = stats._num(share)
+            result["same_risk_return"] = stats._num(
+                math.expm1(np.log(mixed).sum() / len(both) * yearly), 6
+            )
+    months = lines.groupby(lines.index.to_period("M")).last()
+    months = pd.concat([lines.iloc[:1], months]).pct_change().iloc[1:].dropna().to_numpy()
+    for name, chosen in (("up_capture", months[:, 1] > 0), ("down_capture", months[:, 1] < 0)):
+        if chosen.sum() >= 6:
+            result[name] = stats._num(months[chosen, 0].mean() / months[chosen, 1].mean())
+    return result
 
 
 @dataclass
@@ -864,7 +904,7 @@ def report(
             "label": label,
             "values": [stats._num(v, 2) for v in scaled.reindex(index).to_numpy()],
             "metrics": measure(scaled, risk_free, settings.capital),
-            **_against(line, scaled),
+            **_against(line, scaled, risk_free),
         }
 
     comparisons = [compared("hold", "Hold all, equal weights", hold)]

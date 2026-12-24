@@ -138,6 +138,37 @@ def test_a_stop_with_daily_targets_is_explained():
     assert not any("opens again" in w for w in said("monthly"))
 
 
+def test_a_result_is_split_into_market_and_the_rest():
+    days = pd.bdate_range("2015-01-01", periods=1500)
+    rng = np.random.default_rng(3)
+    market, own = rng.normal(0.0004, 0.01, 1499), rng.normal(0, 0.002, 1499)
+    cash = 1.03 ** (1 / 261) - 1
+    line = lambda r: pd.Series(np.concatenate([[1], np.cumprod(1 + r)]), days)  # noqa: E731
+    bills = pd.Series(3.0, pd.bdate_range("2014-12-01", periods=1600))
+    free = stats.RiskFree(bills)
+    strategy = cash + 0.5 * (market - cash) + own - own.mean() + 0.0001
+    out = backtest._against(line(strategy), line(market), free)
+    fit = np.polyfit(market, strategy, 1)
+    assert out["beta"] == pytest.approx(fit[0], abs=1e-4)
+    yearly = 1499 / ((days[-1] - days[0]).days / 365.25)
+    rate = free.over(days[0], days[-1])["rate"]
+    daily = (1 + rate) ** (1 / yearly) - 1
+    assert out["alpha"] == pytest.approx((fit[1] - daily * (1 - fit[0])) * yearly, abs=1e-6)
+    assert out["alpha_low"] < out["alpha"] < out["alpha_high"]
+    assert out["up_capture"] == pytest.approx(0.55, abs=0.12)
+    # Half in the market is as volatile as half in the market, and returns the same.
+    half = backtest._against(line(daily + 0.5 * (market - daily)), line(market), free)
+    assert half["same_risk_share"] == pytest.approx(0.5, abs=1e-4)
+    years = (days[-1] - days[0]).days / 365.25
+    assert half["same_risk_return"] == pytest.approx(
+        np.prod(1 + daily + 0.5 * (market - daily)) ** (1 / years) - 1, abs=1e-6)
+    assert half["alpha"] == pytest.approx(0, abs=1e-6)
+    # Too short for yearly figures, and a line that never moves.
+    short = backtest._against(line(strategy)[:22], line(market)[:22], free)
+    assert short["beta"] is not None and short["alpha"] is None
+    assert set(backtest._against(line(strategy), line(market * 0), free).values()) == {None}
+
+
 SCRIPTS = [
     "enter(close > sma(close, 20))",
     "enter(crosses_above(sma(close, 5), sma(close, 20)))\nexit(rsi(close, 5) > 70)\nallocate('held')",
