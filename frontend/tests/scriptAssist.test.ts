@@ -265,3 +265,15 @@ describe('stepsOverParen', () => {
     expect(at('plot("(", close|)')).toBe(true)
   })
 })
+
+describe('the current argument of a signature with optional parts', () => {
+  it('is shown without the bracket that opens the optional part', () => {
+    expect(callAt('drawdown(', 9)?.parts?.active).toBe('x')
+    for (const item of BACKTEST_REFERENCE) {
+      for (const commas of ['', ',', ',,', ',,,', ',,,,']) {
+        const text = `${item.name}(${commas}`
+        expect(callAt(text, text.length)?.parts?.active ?? '').not.toMatch(/[[\]]/)
+      }
+    }
+  })
+})

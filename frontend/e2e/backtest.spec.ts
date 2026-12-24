@@ -1460,9 +1460,27 @@ test.describe('Backtest view', () => {
     await page.keyboard.type('# sm')
     await expect(listbox).toHaveCount(0)
 
-    // Ctrl+Space opens suggestions even with 0 characters
+    // Ctrl+Space opens suggestions even with 0 characters, and typing then narrows them down
     await editor.fill('')
     await editor.click()
+    await page.keyboard.press('Control+Space')
+    await expect(listbox).toBeVisible()
+    await page.keyboard.type('s')
+    await expect(listbox.getByRole('option').first()).toContainText(/^s/)
+    // With Shift the arrows select text, and Enter makes a new line
+    await page.keyboard.press('Shift+ArrowDown')
+    await page.keyboard.press('Shift+Enter')
+    await expect(editor).toHaveValue('s\n')
+
+    // A completion that no longer fits is not put in by halves
+    const full = '#'.repeat(19_997) + '\n'
+    await editor.fill(full)
+    await editor.press('Control+End')
+    await page.keyboard.type('sm')
+    await page.keyboard.press('Tab')
+    await expect(editor).toHaveValue(full + 'sm')
+
+    await editor.fill('')
     await page.keyboard.press('Control+Space')
     await expect(listbox).toBeVisible()
     await page.keyboard.press('Escape')

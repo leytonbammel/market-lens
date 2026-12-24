@@ -56,6 +56,7 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
   shown below, full highlighting, and undo of a completion in one step.
 
 ## Ideas, by value
+- Portfolio tab: a button that tests the weights set there as an "Own weights" strategy.
 - Open, high and low prices: intraday stops and fills at the open. Needs a database change.
 
 ## Known limits

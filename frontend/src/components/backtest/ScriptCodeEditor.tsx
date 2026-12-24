@@ -9,6 +9,7 @@ import React, {
   useRef,
   useState,
 } from 'react'
+import { flushSync } from 'react-dom'
 import {
   callAt,
   stepsOverParen,
@@ -195,7 +196,8 @@ const ScriptCodeEditor = forwardRef<ScriptCodeEditorHandle, ScriptCodeEditorProp
       }
       return {
         placement,
-        bottom: Math.max(0, Math.round(editorHeight - caretTop + 2)),
+        // `bottom` counts from below a horizontal scrollbar, which clientHeight leaves out
+        bottom: Math.max(0, Math.round(ta.offsetHeight - caretTop + 2)),
         left: Math.round(left),
         width: Math.round(width),
         maxHeight,
@@ -275,13 +277,12 @@ const ScriptCodeEditor = forwardRef<ScriptCodeEditorHandle, ScriptCodeEditorProp
         } else {
           suppressAssistOnceRef.current = false
           const next = `${currentVal.slice(0, start)}${insertion}${currentVal.slice(end)}`
-          onChangeScript(next)
-          setCaret(finalCaret)
-          window.requestAnimationFrame(() => {
-            if (el.value !== next) return // typed on since: the caret is already further along
-            el.focus()
-            el.setSelectionRange(finalCaret, finalCaret)
+          // At once, so that a key typed next already finds the caret in its place
+          flushSync(() => {
+            onChangeScript(next)
+            setCaret(finalCaret)
           })
+          el.setSelectionRange(finalCaret, finalCaret)
         }
       },
       [onChangeScript]
@@ -332,6 +333,8 @@ const ScriptCodeEditor = forwardRef<ScriptCodeEditorHandle, ScriptCodeEditorProp
           caretOffset = item.label.length + 1
         }
         closeAssist()
+        // Half a name is worse than none
+        if (currentVal.length - (currentCaret - start) + insertion.length > MAX_SCRIPT_LENGTH) return
         replaceRangeWithUndo(start, currentCaret, insertion, caretOffset)
       },
       [closeAssist, replaceRangeWithUndo]
@@ -370,7 +373,6 @@ const ScriptCodeEditor = forwardRef<ScriptCodeEditorHandle, ScriptCodeEditorProp
       setCaret(nextCaret)
 
       const native = event.nativeEvent as InputEvent
-      const isComposing = Boolean(native?.isComposing)
       const inputType = typeof native?.inputType === 'string' ? native.inputType : ''
 
       if (suppressAssistOnceRef.current) {
@@ -379,13 +381,10 @@ const ScriptCodeEditor = forwardRef<ScriptCodeEditorHandle, ScriptCodeEditorProp
         return
       }
 
-      if (isComposing) {
-        closeAssist()
-        return
-      }
-
+      // Most phone keyboards compose every word, so composing counts as typing
       const isTyping =
         inputType === 'insertText' ||
+        inputType === 'insertCompositionText' ||
         inputType === 'deleteContentBackward' ||
         inputType === 'deleteContentForward'
 
@@ -394,7 +393,7 @@ const ScriptCodeEditor = forwardRef<ScriptCodeEditorHandle, ScriptCodeEditorProp
         return
       }
 
-      openAssistAt(nextVal, nextCaret, 2)
+      openAssistAt(nextVal, nextCaret, assist.open ? 1 : 2)
     }
 
     const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -432,7 +431,8 @@ const ScriptCodeEditor = forwardRef<ScriptCodeEditorHandle, ScriptCodeEditorProp
         }
       }
 
-      if (assist.open) {
+      const modified = event.shiftKey || event.altKey || event.ctrlKey || event.metaKey
+      if (assist.open && !modified) {
         if (event.key === 'ArrowDown') {
           event.preventDefault()
           setAssist((prev) => ({
@@ -451,7 +451,7 @@ const ScriptCodeEditor = forwardRef<ScriptCodeEditorHandle, ScriptCodeEditorProp
           }))
           return
         }
-        if (event.key === 'Tab' && !event.shiftKey) {
+        if (event.key === 'Tab') {
           event.preventDefault()
           const item = assist.items[assist.activeIndex]
           if (item) acceptSuggestion(item)
@@ -554,10 +554,7 @@ const ScriptCodeEditor = forwardRef<ScriptCodeEditorHandle, ScriptCodeEditorProp
               maxLength={MAX_SCRIPT_LENGTH}
               onChange={handleChange}
               onKeyDown={handleKeyDown}
-              onPaste={() => {
-                suppressAssistOnceRef.current = true
-                closeAssist()
-              }}
+              onPaste={closeAssist}
               onClick={(e) => {
                 setCaret(e.currentTarget.selectionStart ?? 0)
                 closeAssist()

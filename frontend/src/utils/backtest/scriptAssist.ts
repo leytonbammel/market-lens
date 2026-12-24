@@ -620,7 +620,7 @@ function splitSignatureArg(signature: string, argIndex: number): CallSignaturePa
     let s = rawStart
     let e = rawEnd
     while (s < e && (inside[s] === ' ' || inside[s] === '[')) s += 1
-    while (e > s && (inside[e - 1] === ' ' || inside[e - 1] === ']')) e -= 1
+    while (e > s && (inside[e - 1] === ' ' || inside[e - 1] === ']' || inside[e - 1] === '[')) e -= 1
     if (e > s) {
       spans.push({ start: openIdx + 1 + s, end: openIdx + 1 + e, text: inside.slice(s, e) })
     }
