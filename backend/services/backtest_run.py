@@ -1,6 +1,7 @@
 """Loads the prices of a backtest and runs it off the event loop."""
 import asyncio
 import itertools
+import time
 from datetime import date, timedelta
 from typing import Any
 
@@ -12,6 +13,7 @@ from services.backtest_lang import Program, ScriptError, check
 
 # Simulations keep a processor busy, and the other pages need one too.
 _slots = asyncio.Semaphore(2)
+MAX_CHECK_SECONDS = 20.0
 
 
 def problem(error: ScriptError) -> dict[str, Any]:
@@ -20,8 +22,11 @@ def problem(error: ScriptError) -> dict[str, Any]:
 
 def widest(script: str, params: dict[str, float], grid: dict[str, list[float]]) -> Program:
     """The checked script, with the history and series that any combination of `grid` needs."""
+    end = time.monotonic() + MAX_CHECK_SECONDS
     program = check(script, params)
     for values in itertools.product(*grid.values()) if grid else ():
+        if time.monotonic() > end:
+            raise ScriptError("This takes too long. Try fewer combinations or a simpler script.")
         try:
             other = check(script, {**params, **dict(zip(grid, values))})
         except ScriptError:
@@ -49,9 +54,9 @@ async def execute(
     grid: dict[str, list[float]],
     base: str | None,
     rf: str | None,
+    program: Program,
 ) -> tuple[dict[str, Any], bool]:
     """The result, and whether every ticker had data (so it is safe to cache)."""
-    program = await asyncio.to_thread(widest, script, params, grid)
     wanted = list(dict.fromkeys([*tickers, *program.series, *([benchmark] if benchmark else [])]))
     begin = loaded_from(start, program)
     prices, kinds = await correlation._shared_prices(wanted, begin, end, base)

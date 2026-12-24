@@ -75,7 +75,9 @@ def rolling_year(line: pd.Series, hold: pd.Series) -> dict[str, Any] | None:
     }
 
 
-def timing(weights: np.ndarray, prices: np.ndarray, seed: int = 11) -> dict[str, Any] | None:
+def timing(
+    weights: np.ndarray, prices: np.ndarray, seed: int = 11, years: float | None = None
+) -> dict[str, Any] | None:
     """Whether the days on which the assets were held were better than others.
 
     The weights are slid along the calendar by a random distance, wrapping round. Each slide
@@ -87,7 +89,7 @@ def timing(weights: np.ndarray, prices: np.ndarray, seed: int = 11) -> dict[str,
     days = len(weights) - 1
     if days < MIN_TIMING_DAYS or not held.any() or np.isnan(prices).any():
         return None
-    if np.abs(weights[1:] - weights[1:].mean(axis=0)).mean() < 0.01:
+    if np.abs(weights[1:] - weights[1:].mean(axis=0)).sum(axis=1).mean() < 0.02:
         return None  # always the same mix: there is no timing to judge
     moves = prices[1:] / prices[:-1] - 1
     before = weights[:-1]
@@ -101,7 +103,7 @@ def timing(weights: np.ndarray, prices: np.ndarray, seed: int = 11) -> dict[str,
 
     actual = growth(before)
     others = np.array([growth(np.roll(before, s, axis=0)) for s in shifts])
-    years = days / 252
+    years = years or days / 252
     return {
         "tries": int(count),
         "better_share": stats._num(float((others >= actual).mean())),

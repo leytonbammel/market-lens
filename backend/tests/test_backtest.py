@@ -169,6 +169,94 @@ def test_a_result_is_split_into_market_and_the_rest():
     assert set(backtest._against(line(strategy), line(market * 0), free).values()) == {None}
 
 
+def test_a_deposit_does_not_undo_a_wipe_out():
+    turn = int(np.argmax(DAYS.month != DAYS[0].month))
+    price = np.where(np.arange(len(DAYS)) < turn, 100.0, 70.0)
+    how = replace(FREE, max_leverage=5, deposit=30_000)
+    result = report(pd.DataFrame({"A": pd.Series(price, DAYS), "B": walk(DAYS, 1)}),
+                    "target(where(is_asset('A'), 5, 0))", how)
+    assert result["bust"] and result["metrics"]["total_return"] == -1
+    account = result["account"]
+    assert account["total_paid_in"] == FREE.capital and account["final_value"] == 0
+    assert account["hold_values"][-1] is None and account["hold_final_value"] < FREE.capital
+
+
+@pytest.mark.parametrize("script", [
+    'target(0.5)\nrebalance("yearly")',
+    'target(where(close > sma(close, 50), 0.5, 0))\nrebalance("yearly")',
+    'target(0.5)\nrebalance("yearly")\nstop_loss(0.05)',
+    'target(0.5)\nrebalance("monthly", 0.05)',
+    "enter(close > sma(close, 20))\nstop_loss(0.05)",
+    "enter(close > sma(close, 20))\nallocate('held')",
+])
+@pytest.mark.parametrize("fill", ["next", "same"])
+def test_a_tiny_deposit_changes_nothing(script, fill):
+    columns = {"A": walk(DAYS, 1), "B": walk(DAYS, 2)}
+    how = replace(FREE, fill=fill)
+    plain = simulated(columns, script, how)
+    tiny = simulated(columns, script, replace(how, deposit=1e-4))
+    np.testing.assert_allclose(tiny.weights, plain.weights, atol=1e-6)
+    np.testing.assert_allclose(tiny.equity, plain.equity, rtol=1e-6)
+
+
+def test_deposits_go_into_what_is_held():
+    columns = {"A": walk(DAYS, 1), "B": walk(DAYS, 2)}
+    result = simulated(columns, 'target(where(is_asset("A"), 0.3, 0.2))\nrebalance("yearly")',
+                       replace(FREE, deposit=5000))
+    day = np.flatnonzero(result.deposits)[2]
+    before, after = result.weights[day - 1], result.weights[day + 1]
+    assert result.weights[day].sum() < before.sum() - 0.05  # still in cash
+    np.testing.assert_allclose(after, before, atol=0.01)
+    assert result.traded[day + 1] == pytest.approx(5000 * before.sum(), rel=0.03)
+
+
+def test_figures_after_a_wipe_out_stop_there():
+    from_market = walk(DAYS, 1)
+    line = from_market.copy()
+    line.iloc[300:] = 0.0
+    free = stats.RiskFree(None)
+    cut = backtest._against(line, from_market, free)
+    assert cut == backtest._against(line.iloc[:301], from_market.iloc[:301], free)
+
+
+def test_a_very_high_money_weighted_return():
+    days = pd.date_range("2024-01-01", periods=101)
+    result = simulated({"A": pd.Series(1.012 ** np.arange(101.0), days)}, "target(1)",
+                       replace(FREE, deposit=0.01, fill="same"))
+    rate = backtest._money_weighted(result, FREE.capital)
+    assert rate == pytest.approx(1.012 ** 365.25 - 1, rel=0.01)
+
+
+def test_timing_with_many_assets_and_seven_day_weeks():
+    rng = np.random.default_rng(1)
+    days = 1200
+    price = np.cumprod(1 + rng.normal(0.001, 0.02, days))
+    on = np.repeat(rng.random(days // 20) > 0.4, 20) * 0.9
+    one = backtest_insight.timing(on[:, None], price[:, None], years=days / 365.25)
+    many = backtest_insight.timing(np.tile(on[:, None] / 25, 25), np.tile(price[:, None], 25),
+                                   years=days / 365.25)
+    assert one == many
+    moves = price[1:] / price[:-1] - 1
+    assert one["actual"] == pytest.approx(
+        np.prod(1 + on[:-1] * moves) ** (365.25 / days) - 1, abs=1e-5)
+
+
+def test_cost_multiples_that_mean_nothing_are_left_out():
+    frame = pd.DataFrame({"A": walk(DAYS, 1)})
+    out = backtest_checks.stress(frame, {}, ["A"], [], "target(1)", {},
+                                 replace(FREE, fee=0.04, slippage=0.04),
+                                 DAYS[0].date(), DAYS[-1].date(), None)
+    rows = next(g["rows"] for g in out["groups"] if g["id"] == "costs")
+    assert [r["label"] for r in rows] == ["No costs", "2× the costs"]
+
+
+def test_a_sweep_that_takes_too_long_to_check_is_stopped(monkeypatch):
+    from services import backtest_run
+    monkeypatch.setattr(backtest_run, "MAX_CHECK_SECONDS", 0.0)
+    with pytest.raises(backtest_run.ScriptError, match="too long"):
+        backtest_run.widest('n = param("N", 5, 1, 50)\ntarget(sma(close, n))', {}, {"N": [5, 6]})
+
+
 SCRIPTS = [
     "enter(close > sma(close, 20))",
     "enter(crosses_above(sma(close, 5), sma(close, 20)))\nexit(rsi(close, 5) > 70)\nallocate('held')",

@@ -295,3 +295,15 @@ def test_functions_cannot_multiply_the_work():
     lines += [f"def f{i}(x):\n    return f{i-1}(x) + f{i-1}(x)" for i in range(1, 25)]
     with pytest.raises(ScriptError):
         check("\n".join([*lines, "target(f24(1))"]))
+
+
+@pytest.mark.parametrize("script", [
+    "\n".join(f"def f{i}({', '.join(f'a{j}=-close' for j in range(15))}):\n    return 1"
+              for i in range(20)) + "\ntarget(1)",
+    f"target(max({', '.join(['-close'] * 60)}))",
+    "for a in [" + ", ".join(["-close"] * 90) + "]:\n    for b in ["
+    + ", ".join(["-close"] * 90) + "]:\n        c = a\ntarget(1)",
+])
+def test_the_number_of_kept_tables_is_limited(script):
+    with pytest.raises(ScriptError, match="at most"):
+        check(script)

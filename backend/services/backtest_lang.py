@@ -24,6 +24,7 @@ MAX_STEPS = 5_000
 MAX_WINDOW = 2_000
 MAX_LOOP = 100
 MAX_NAMES = 150  # each may hold a full table of values
+MAX_ARGUMENTS = 20
 MAX_PARAMS = 20
 MAX_SERIES = 10
 MAX_PLOTS = 6
@@ -296,6 +297,7 @@ class _Interpreter:
         self.own: dict[str, ast.FunctionDef] = {}
         self.defaults: dict[str, list[Any]] = {}
         self.calls: list[str] = []
+        self.held = 0  # tables kept outside `names`: defaults, loop items, waiting functions
         self.program = Program()
         self.steps = 0
         self.depth = 0
@@ -407,8 +409,8 @@ class _Interpreter:
             self.fail(f'"{target.id}" is built in. Choose another name.', target)
         if value is None:
             self.fail("This function gives no value, so it cannot be named.")
-        if target.id not in self.names and len(self.names) >= MAX_NAMES:
-            self.fail(f"A script can set at most {MAX_NAMES} names.")
+        if target.id not in self.names:
+            self.room(1)
         self.names[target.id] = value
 
     def define(self, statement: ast.FunctionDef):
@@ -429,6 +431,10 @@ class _Interpreter:
         for argument in order:
             if argument in self.known_names or argument == name:
                 self.fail(f'"{argument}" is already in use. Choose another name.')
+        if len(order) > MAX_ARGUMENTS:
+            self.fail(f"A function can have at most {MAX_ARGUMENTS} inputs.")
+        self.room(len(given.defaults))
+        self.held += len(given.defaults)
         self.defaults[name] = [self.eval(value) for value in given.defaults]
         self.own[name] = statement
         self.known_names.add(name)
@@ -448,7 +454,9 @@ class _Interpreter:
             if argument not in taken:
                 named[argument] = value
         inputs = dict(zip(order, self.positional(name, args, named, order)))
-        before, depth = self.names, self.depth
+        before, depth, held = self.names, self.depth, self.held
+        self.held += len(before) - len(self.main)
+        self.room(len(inputs))
         self.names = {**self.main, **inputs}
         self.calls.append(name)
         try:
@@ -456,10 +464,14 @@ class _Interpreter:
         except _Return as result:
             return result.value
         finally:
-            self.names, self.depth = before, depth
+            self.names, self.depth, self.held = before, depth, held
             self.calls.pop()
         self.node = node
         self.fail(f"{name}() ended without a return line.")
+
+    def room(self, more: int):
+        if len(self.names) + self.held + more > MAX_NAMES:
+            self.fail(f"A script can set at most {MAX_NAMES} names.")
 
     def decide(self, test: ast.expr) -> bool:
         value = self.eval(test)
@@ -476,6 +488,7 @@ class _Interpreter:
             self.fail("A loop cannot have else.")
         source = statement.iter
         if isinstance(source, (ast.List, ast.Tuple)):
+            self.room(len(source.elts))
             items = [self.eval(item) for item in source.elts]
         elif isinstance(source, ast.Call) and _name(source.func) == "range" and not source.keywords:
             ends = [self.number(self.eval(a), "range()", whole=True) for a in source.args]
@@ -491,10 +504,13 @@ class _Interpreter:
             self.fail("A loop goes over range(...) or a list such as [20, 50, 100].", source)
         if len(items) > MAX_LOOP:
             self.fail(f"A loop can run at most {MAX_LOOP} times.", source)
+        kept = sum(isinstance(item, Val) for item in items)
+        self.held += kept
         for item in items:
             self.node = statement
             self.assign(statement.target, item)
             self.block(statement.body)
+        self.held -= kept
 
     # expressions
 
@@ -589,6 +605,8 @@ class _Interpreter:
             k.arg is None for k in node.keywords
         ):
             self.fail("* and ** cannot be used.")
+        if len(node.args) + len(node.keywords) > MAX_ARGUMENTS:
+            self.fail(f"A function takes at most {MAX_ARGUMENTS} values.")
         if name in self.own:
             return self.call_own(name, node)
         if self.calls and name in _MAIN_ONLY:

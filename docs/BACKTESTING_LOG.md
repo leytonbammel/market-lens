@@ -21,11 +21,14 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
 - Trading costs per asset (`settings.asset_costs`) and functions (`def`) in scripts.
 - Each comparison also gives alpha with its 95% range, the return of holding at the strategy's
   volatility, and up and down capture by month (`_against` in `backtest.py`).
+- Phone layout with results first, volatility stops and pairs as blocks, costs per asset.
+- "How much came from the market", and a price chart of each asset with its trades.
+- Second audit (independent simulator, 699 random runs agree). Fixed: a deposit could undo a wipe-out
+  or force a rebalance, statistics after a wipe-out, yearly timing figures on 7-day calendars, very
+  high money-weighted returns, limits on memory and on the time to check a sweep.
 
 ## In progress
-- Show those comparison figures: "How much came from the market".
-- Phone layout (results near the top after a run), volatility stops and pairs as blocks.
-- Controls for costs per asset, and functions in the script reference.
+- Nothing. Take the next idea below.
 
 ## Ideas, by value
 - Block editing of a script (script to blocks) for simple scripts.
@@ -33,3 +36,4 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
 
 ## Known limits
 - A test that ends inside a halt of more than 10 days closes that asset as "no more prices".
+- `NaN` typed into a raw API request returns 500 instead of 422. The page cannot send it.

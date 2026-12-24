@@ -18,6 +18,7 @@ from services.backtest import (
 from services.backtest_lang import Context, ScriptError, parse, run
 
 MAX_COMBINATIONS = 144
+MAX_COST = 0.16  # a share of the traded value; beyond it a multiple of the costs says nothing
 MAX_SECONDS = 45.0
 FOLDS = 5
 OVERFIT_BLOCKS = 8
@@ -209,11 +210,12 @@ def stress(
     costs += [("2× the costs", 2.0), ("5× the costs", 5.0)] if known else [("0.5% per trade", 5.0)]
     add("costs", [
         (label, outcome(market, replace(
-            usual, fee=min(usual.fee * k, 0.08), slippage=min(usual.slippage * k, 0.08),
+            usual, fee=usual.fee * k, slippage=usual.slippage * k,
             fixed_fee=usual.fixed_fee * k,
-            asset_costs={t: min(c * k, 0.16) for t, c in usual.asset_costs.items()},
+            asset_costs={t: c * k for t, c in usual.asset_costs.items()},
         ), first, last))
         for label, k in costs
+        if k * max([usual.fee + usual.slippage, *own.values()]) <= MAX_COST or k <= 1
     ])
     add("delay", [
         (f"{n} day{'s' if n > 1 else ''} later", outcome(market, replace(settings, delay=n), first, last))

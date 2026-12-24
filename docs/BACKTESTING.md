@@ -38,8 +38,8 @@ negative shift, and `test_backtest_lang.py` checks each one by changing later da
   value, taken from equity at the fill; a full position is sized so that cash does not go negative.
 - Cash earns the T-bill yield when the risk-free setting is on, otherwise nothing. Borrowed
   cash pays `borrow_rate` on top of that yield, short positions pay `borrow_rate`. Gross exposure is capped by `max_leverage` (1 by default).
-- `deposit` adds money on the first trading day of each month, invested at the next fill by the
-  current weights. Returns, risk and `equity` leave deposits out (time-weighted); `account` has the
+- `deposit` adds money on the first trading day of each month, invested at the next fill in
+  proportion to what is held then (a deposit never rebalances, and what is in cash stays in cash). Returns, risk and `equity` leave deposits out (time-weighted); `account` has the
   money itself and its money-weighted yearly return.
 - Shorts need `allow_short`. If equity reaches 0 the test stops there.
 - Wording: enter, exit, hold, increase, reduce. Never "buy" or "sell".

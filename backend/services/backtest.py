@@ -379,6 +379,9 @@ def simulate(
     bars_held = np.zeros(count, dtype=int)
     pending = np.full(count, np.nan)
     wait = np.zeros(count, dtype=int)  # own bars left until the fill
+    # New money goes into what is held, in proportion: positions wait to grow by this factor.
+    grow = np.ones(count)
+    grow_wait = np.zeros(count, dtype=int)
     reasons = [""] * count
     equity = np.zeros(size)
     weights = np.zeros((size, count))
@@ -420,11 +423,15 @@ def simulate(
 
     def fill(i: int):
         ready = ~np.isnan(pending) & trades_at[i] & (wait <= 0)
-        if not ready.any():
+        topped = (grow != 1) & np.isnan(pending) & trades_at[i] & (grow_wait <= 0)
+        if not (ready | topped).any():
             return
+        grown = book.units * prices[i] * grow / book.equity(prices[i])
+        wanted_now = np.where(ready, pending, np.where(topped, grown, np.nan))
+        grow[ready | topped] = 1.0
         waiting = ~np.isnan(pending) & ~ready
         before = np.sign(book.units)
-        value, cost = book.resize(i, prices[i], np.where(ready, pending, np.nan), reasons)
+        value, cost = book.resize(i, prices[i], wanted_now, reasons)
         traded[i] += value
         costs[i] += cost
         after = np.sign(book.units)
@@ -443,7 +450,7 @@ def simulate(
         return bool((flat & wanted[i] | ~flat & left[i]).any() or blocked.any())
 
     def decide(i: int, freed: bool):
-        resize = resizes[i] or deposits[i] > 0  # new money is invested by the same weights
+        resize = resizes[i]
         if not (stops or resize or freed) and (target is not None or not may_act(i)):
             return  # most days: this only saves time
         can = trades_at[i]
@@ -486,7 +493,8 @@ def simulate(
         if not program.drift:
             return True
         value = book.units * prices[i]
-        return bool(np.abs(value / (book.cash + value.sum()) - goal).max() >= program.drift)
+        before = book.cash + value.sum() - deposits[i]  # new money is not a drift
+        return bool(np.abs(value / before - goal).max() >= program.drift)
 
     def stop_reason(i: int, j: int, side: int) -> str | None:
         price = prices[i][j]
@@ -543,7 +551,7 @@ def simulate(
     def coast(i: int) -> int:
         """Fills in the quiet days after day `i` and returns the next one to look at."""
         borrows = book.cash < -1e-9 * settings.capital  # less is rounding
-        if borrows or not np.isnan(pending).all() or (book.units < 0).any():
+        if borrows or not np.isnan(pending).all() or (book.units < 0).any() or (grow != 1).any():
             return i + 1
         end = i + 1
         while end < size:
@@ -586,25 +594,35 @@ def simulate(
         waiting = not np.isnan(pending).all()
         if waiting:
             wait[trades_at[i]] -= 1
+        grow_wait[trades_at[i]] -= 1
         if program.max_hold:
             bars_held[trades_at[i]] += 1
-        book.cash += deposits[i]
+        worth = book.equity(prices[i])
+        if worth <= 0:  # new money does not undo a wipe-out
+            bust = True
+            break
+        if deposits[i]:
+            book.cash += deposits[i]
+            held = book.units != 0
+            grow[held] *= (worth + deposits[i]) / worth
+            grow_wait[held] = lag
         if settings.fill == "same":
             decide(i, bool(gone.any()))
             fill(i)
         else:
-            if waiting:
+            if waiting or (grow != 1).any():
                 fill(i)
             decide(i, bool(gone.any()))
         equity[i] = book.equity(prices[i])
         if equity[i] <= 0:
-            equity[i:] = 0.0
             bust = True
-            deposits[i:] = 0.0
-            warnings.append(f"The account was wiped out on {index[i]:%Y-%m-%d}. The test stops there.")
             break
         weights[i] = book.units * prices[i] / equity[i]
         i = coast(i) if jumps else i + 1
+    if bust:
+        equity[i:] = 0.0
+        deposits[i:] = 0.0
+        warnings.append(f"The account was wiped out on {index[i]:%Y-%m-%d}. The test stops there.")
     final = i if bust else size - 1
     book.mark_open(final, prices[final])
     return Simulation(index, equity, weights, traded, costs, book.trades, book.pnl, warnings, bust, deposits)
@@ -748,6 +766,9 @@ def _against(growth: pd.Series, other: pd.Series, risk_free: stats.RiskFree) -> 
             "same_risk_share", "up_capture", "down_capture")
     result: dict[str, Any] = dict.fromkeys(keys)
     lines = pd.concat([growth, other], axis=1, join="inner")
+    gone = lines.iloc[:, 0].to_numpy() <= 0
+    if gone.any():  # nothing happens after a wipe-out
+        lines = lines.iloc[: int(np.argmax(gone)) + 1]
     both = lines.pct_change().dropna().to_numpy()
     if len(both) < MIN_RETURNS or both.std(axis=0).min() < stats._EPS:
         return result
@@ -840,21 +861,33 @@ def _money_weighted(sim: Simulation, capital: float) -> float | None:
         return None
     paid = sim.deposits.copy()
     paid[0] += capital
-    low, high = -0.99, 10.0
-    for _ in range(80):
+
+    def grown(rate: float) -> float:
+        with np.errstate(over="ignore"):
+            return float((paid * (1 + rate) ** left).sum())
+
+    low, high = -0.9999, 10.0
+    while grown(high) < sim.equity[-1]:
+        low, high = high, high * 10
+        if high > 1e9:
+            return None
+    for _ in range(100):
         rate = (low + high) / 2
-        low, high = (rate, high) if (paid * (1 + rate) ** left).sum() < sim.equity[-1] else (low, rate)
+        low, high = (rate, high) if grown(rate) < sim.equity[-1] else (low, rate)
     return rate
 
 
 def _account(sim: Simulation, hold: Simulation, capital: float) -> dict[str, Any]:
-    """The money in the account when there are deposits."""
+    """The money in the account when there are deposits. Both stop at a wipe-out."""
+    over = int(np.argmax(sim.equity <= 0)) if sim.bust else len(sim.equity) - 1
     return {
         "values": [stats._num(v, 2) for v in sim.equity],
-        "hold_values": [stats._num(v, 2) for v in hold.equity],
+        "hold_values": [
+            stats._num(v, 2) if i <= over else None for i, v in enumerate(hold.equity)
+        ],
         "paid_in": [stats._num(v, 2) for v in capital + np.cumsum(sim.deposits)],
         "final_value": stats._num(sim.equity[-1], 2),
-        "hold_final_value": stats._num(hold.equity[-1], 2),
+        "hold_final_value": stats._num(hold.equity[over] - (hold.deposits[over] if sim.bust else 0), 2),
         "total_paid_in": stats._num(capital + sim.deposits.sum(), 2),
         "money_weighted_return": stats._num(_money_weighted(sim, capital), 6),
     }
@@ -967,7 +1000,7 @@ def report(
         "falls": backtest_insight.falls(hold, line),
         "rolling_year": backtest_insight.rolling_year(line, hold),
         "timing": None if sim.bust
-        else backtest_insight.timing(sim.weights, market.close.data[rows]),
+        else backtest_insight.timing(sim.weights, market.close.data[rows], years=years),
         "risk_free": risk_free.over(index[0], index[-1]),
         "plots": [
             {

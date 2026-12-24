@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 from datetime import date
@@ -97,13 +98,15 @@ async def _run(mode: str, request: BacktestRequest) -> dict[str, Any]:
     tickers = list(dict.fromkeys(request.tickers))
     grid = getattr(request, "grid", {})
     try:
-        program = _checked(request)
+        program = await asyncio.to_thread(_checked, request)
         names = {p["name"] for p in program.params}
         for name in [*request.params, *grid]:
             if name not in names:
                 raise ScriptError(f'The script has no parameter "{name[:60]}".')
         if grid:
-            program = backtest_run.widest(request.script, request.params, grid)
+            program = await asyncio.to_thread(
+                backtest_run.widest, request.script, request.params, grid
+            )
         everything = list(
             dict.fromkeys([*tickers, *program.series, *filter(None, [request.benchmark])])
         )
@@ -111,13 +114,13 @@ async def _run(mode: str, request: BacktestRequest) -> dict[str, Any]:
         body = json.dumps(request.model_dump(mode="json"), sort_keys=True)
         digest = hashlib.sha256(body.encode()).hexdigest()[:32]
         versions = await price_key(everything, request.base, request.rf)
-        key = f"backtest:v3:{mode}:{digest}:{versions}:{date.today()}"
+        key = f"backtest:v4:{mode}:{digest}:{versions}:{date.today()}"
         return await cached(
             key,
             lambda: backtest_run.execute(
                 mode, tickers, request.script, request.params,
                 Settings(**request.settings.model_dump()), request.start, request.end,
-                request.benchmark, grid, request.base, request.rf,
+                request.benchmark, grid, request.base, request.rf, program,
             ),
         )
     except ScriptError as error:
