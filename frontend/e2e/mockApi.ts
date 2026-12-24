@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test'
+import { createDefaultBlockStrategy } from '../src/utils/backtest/blocksMeta.ts'
 
 export const SAMPLE_DATES = [
   '2025-07-01',
@@ -475,6 +476,11 @@ export async function mockAllApiRoutes(page: Page) {
         },
         data_version: 'mock-v1',
       })
+    }
+
+    if (path === '/backtest/blocks' && route.request().method() === 'POST') {
+      const body = route.request().postDataJSON() as { script?: string } | null
+      return json(mockBlocksResponse(body?.script ?? ''))
     }
 
     if (path === '/backtest/check' && route.request().method() === 'POST') {
@@ -1019,4 +1025,37 @@ export async function mockAllApiRoutes(page: Page) {
 
     return json({ detail: `Unmocked endpoint: ${path}` }, 404)
   })
+}
+
+/**
+ * What POST /backtest/blocks answers. A script containing REFUSE gets no blocks, SCRIPT_ERR a script
+ * error, DIFFERENT blocks whose mark differs from the script's, PLOTS says it draws lines.
+ */
+export function mockBlocksResponse(script: string) {
+  if (script.includes('SYNTAX_ERR') || script.includes('unknown_fn(')) {
+    const idx = script.split('\n').findIndex((l) => l.includes('SYNTAX_ERR') || l.includes('unknown_fn('))
+    return {
+      ok: false,
+      error: { message: 'Unknown function or invalid expression.', line: idx + 1, column: 1 },
+    }
+  }
+  if (script.includes('REFUSE')) {
+    return {
+      ok: true,
+      error: null,
+      blocks: null,
+      reason: 'Blocks cannot say a custom function.',
+      mark: null,
+      plots: false,
+    }
+  }
+  const mark = script.includes('DIFFERENT') ? 'mark-script' : 'mark-same'
+  return {
+    ok: true,
+    error: null,
+    blocks: createDefaultBlockStrategy(),
+    reason: null,
+    mark,
+    plots: script.includes('PLOTS'),
+  }
 }

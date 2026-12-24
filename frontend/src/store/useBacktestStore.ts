@@ -72,6 +72,26 @@ export interface ReplacedDraftUndo {
   market?: ReplacedMarketUndo
 }
 
+/** What a script was before it became blocks, so the conversion can be undone exactly. */
+export interface ConvertedScriptUndo {
+  strategyId: string
+  script: string
+  params: Record<string, number>
+  /** The script the converted blocks compile to; the undo is only valid while it is current. */
+  blocksScript: string
+}
+
+export interface ConvertedFrom {
+  strategyId: string
+  script: string
+  params: Record<string, number>
+}
+
+function sameParams(a: Record<string, number>, b: Record<string, number>): boolean {
+  const ak = Object.keys(a)
+  return ak.length === Object.keys(b).length && ak.every((k) => k in b && Object.is(a[k], b[k]))
+}
+
 export interface BacktestState {
   strategy: Strategy
   settings: BacktestSettings
@@ -82,6 +102,7 @@ export interface BacktestState {
   replacedDraftUndo: ReplacedDraftUndo | null
   detachedBlocksUndo: BlockStrategy | null
   savedScriptUndo: string | null
+  convertedScriptUndo: ConvertedScriptUndo | null
   blockHistory: Record<string, BlockHistoryEntry>
   blockParamBaseline: Record<string, number>
   lastSliderEdit: { strategyId: string; paramName: string; at: number } | null
@@ -108,6 +129,9 @@ export interface BacktestState {
   restoreBlocksFromUndo: () => void
   switchToBlocksFromScript: () => void
   restoreSavedScript: () => void
+  applyConvertedBlocks: (from: ConvertedFrom, blocks: BlockStrategy) => boolean
+  undoConvertedScript: () => boolean
+  clearConvertedScriptUndo: () => void
   setStrategyName: (name: string) => void
   setParam: (name: string, value: number) => void
   resetParams: () => void
@@ -146,7 +170,7 @@ const INITIAL_STRATEGY = createInitialStrategy()
 
 export const useBacktestStore = create<BacktestState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       strategy: INITIAL_STRATEGY,
       settings: { ...DEFAULT_BACKTEST_SETTINGS },
       benchmark: DEFAULT_BACKTEST_BENCHMARK,
@@ -156,6 +180,7 @@ export const useBacktestStore = create<BacktestState>()(
       replacedDraftUndo: null,
       detachedBlocksUndo: null,
       savedScriptUndo: null,
+      convertedScriptUndo: null,
       blockHistory: {},
       blockParamBaseline: INITIAL_STRATEGY.blocks
         ? extractBlockParamValues(INITIAL_STRATEGY.blocks)
@@ -413,6 +438,67 @@ export const useBacktestStore = create<BacktestState>()(
             lastSliderEdit: null,
           }
         }),
+
+      applyConvertedBlocks: (from, blocks) => {
+        const state = get()
+        const cur = state.strategy
+        // The answer is only for the script it was asked about: drop it if anything moved.
+        if (
+          cur.kind !== 'script' ||
+          cur.id !== from.strategyId ||
+          cur.script !== from.script ||
+          !sameParams(cur.params, from.params)
+        ) {
+          return false
+        }
+        const next = cloneBlocks(blocks)
+        const blocksScript = compileBlocks(next)
+        set({
+          dirty: true,
+          convertedScriptUndo: {
+            strategyId: cur.id,
+            script: cur.script,
+            params: { ...cur.params },
+            blocksScript,
+          },
+          savedScriptUndo: null,
+          blockParamBaseline: extractBlockParamValues(next),
+          strategy: { ...cur, kind: 'blocks', blocks: next, script: blocksScript, params: {} },
+          lastSliderEdit: null,
+        })
+        return true
+      },
+
+      undoConvertedScript: () => {
+        const state = get()
+        const undo = state.convertedScriptUndo
+        const cur = state.strategy
+        if (
+          !undo ||
+          cur.id !== undo.strategyId ||
+          cur.kind !== 'blocks' ||
+          cur.script !== undo.blocksScript
+        ) {
+          set({ convertedScriptUndo: null })
+          return false
+        }
+        set({
+          dirty: true,
+          convertedScriptUndo: null,
+          strategy: {
+            ...cur,
+            kind: 'script',
+            blocks: null,
+            script: undo.script,
+            params: { ...undo.params },
+          },
+          blockParamBaseline: {},
+          lastSliderEdit: null,
+        })
+        return true
+      },
+
+      clearConvertedScriptUndo: () => set({ convertedScriptUndo: null }),
 
       setStrategyName: (name) =>
         set((state) => ({

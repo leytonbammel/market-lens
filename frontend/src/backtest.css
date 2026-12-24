@@ -2925,3 +2925,18 @@
   font-size: 11px;
   color: var(--text-muted);
 }
+
+.bt-convert-busy {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.bt-convert-banner {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+.bt-convert-banner .btn {
+  min-height: 44px;
+}

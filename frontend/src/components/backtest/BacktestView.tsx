@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import '../../backtest.css'
-import { useScriptCheck, type BacktestRequest } from '../../api/backtestApi.ts'
+import { postBacktestBlocks, useScriptCheck, type BacktestRequest } from '../../api/backtestApi.ts'
+import { scriptToBlocks } from '../../utils/backtest/scriptToBlocks.ts'
 import { useUploadedSeries } from '../../api/marketApi.ts'
 import { useBacktestRunStore, type BacktestRunHistoryItem } from '../../store/useBacktestRunStore.ts'
 import { useBacktestStore } from '../../store/useBacktestStore.ts'
@@ -41,7 +42,7 @@ import BacktestResults from './BacktestResults.tsx'
 import HoldUpSection from './HoldUpSection.tsx'
 import ParameterControls from './ParameterControls.tsx'
 import SavedStrategiesBar from './SavedStrategiesBar.tsx'
-import StrategyEditor, { TEMPLATE_GROUPS } from './StrategyEditor.tsx'
+import StrategyEditor, { TEMPLATE_GROUPS, type ConvertScriptOutcome } from './StrategyEditor.tsx'
 
 export interface BacktestViewProps {
   statuses: Readonly<Record<string, TickerIngestionStatus>>
@@ -113,6 +114,7 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
   const needs = useBacktestStore((s) => s.needs)
   const detachedBlocksUndo = useBacktestStore((s) => s.detachedBlocksUndo)
   const savedScriptUndo = useBacktestStore((s) => s.savedScriptUndo)
+  const convertedScriptUndo = useBacktestStore((s) => s.convertedScriptUndo)
   const blockHistory = useBacktestStore((s) => s.blockHistory)
   const blockParamBaseline = useBacktestStore((s) => s.blockParamBaseline)
   const dirty = useBacktestStore((s) => s.dirty)
@@ -511,6 +513,42 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
     }
   }, [restoreReplacedDraft])
 
+  const handleConvertScript = useCallback(async (): Promise<ConvertScriptOutcome> => {
+    const start = useBacktestStore.getState().strategy
+    if (start.kind !== 'script') return { status: 'stale' }
+    const from = { strategyId: start.id, script: start.script, params: { ...start.params } }
+    const asked = checkResult?.ok ? resolvedParams : start.params
+    const result = await scriptToBlocks(from.script, { ...asked }, postBacktestBlocks)
+    if (!result.ok) {
+      const now = useBacktestStore.getState().strategy
+      const same =
+        now.kind === 'script' &&
+        now.id === from.strategyId &&
+        now.script === from.script &&
+        JSON.stringify(now.params) === JSON.stringify(from.params)
+      return same ? { status: 'refused', reason: result.reason } : { status: 'stale' }
+    }
+    return useBacktestStore.getState().applyConvertedBlocks(from, result.blocks)
+      ? { status: 'converted', plots: result.plots }
+      : { status: 'stale' }
+  }, [checkResult, resolvedParams])
+
+  const handleUndoConversion = useCallback((): string | null => {
+    const restored = useBacktestStore.getState().undoConvertedScript()
+    return restored ? useBacktestStore.getState().strategy.script : null
+  }, [])
+
+  useEffect(() => {
+    if (
+      convertedScriptUndo &&
+      (strategy.id !== convertedScriptUndo.strategyId ||
+        strategy.kind !== 'blocks' ||
+        strategy.script !== convertedScriptUndo.blocksScript)
+    ) {
+      useBacktestStore.getState().clearConvertedScriptUndo()
+    }
+  }, [convertedScriptUndo, strategy.id, strategy.kind, strategy.script])
+
   const handleRestoreRun = useCallback(
     (item: BacktestRunHistoryItem) => {
       if (!item.strategy) return
@@ -837,6 +875,9 @@ export default function BacktestView({ statuses, neededTickers }: BacktestViewPr
               canRedoBlocks={canRedoBlocks}
               hasDetachedBlocksUndo={detachedBlocksUndo !== null}
               hasSavedScriptUndo={savedScriptUndo !== null}
+              hasConvertedUndo={convertedScriptUndo !== null}
+              onConvertScriptToBlocks={handleConvertScript}
+              onUndoConversion={handleUndoConversion}
               checkResult={checkResult}
               isChecking={checkQuery.isFetching || checkQuery.isPendingDebounce}
               onChangeName={setStrategyName}

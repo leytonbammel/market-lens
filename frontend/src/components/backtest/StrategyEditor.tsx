@@ -28,6 +28,7 @@ export interface StrategyEditorProps {
   canRedoBlocks: boolean
   hasDetachedBlocksUndo: boolean
   hasSavedScriptUndo: boolean
+  hasConvertedUndo: boolean
   checkResult: CheckResponse | undefined
   isChecking: boolean
   onChangeName: (name: string) => void
@@ -38,10 +39,29 @@ export interface StrategyEditorProps {
   onConvertToScript: () => void
   onRestoreBlocks: () => void
   onSwitchToBlocksFromScript: () => void
+  /** Try to turn the script into blocks that ask for exactly the same. */
+  onConvertScriptToBlocks: () => Promise<ConvertScriptOutcome>
+  /** Bring back the script from before the conversion; returns it, or null when it cannot. */
+  onUndoConversion: () => string | null
   onRestoreSavedScript: () => void
   onApplyTemplate: (template: BacktestTemplate) => void
   onRunShortcut: () => void
 }
+
+export type ConvertScriptOutcome =
+  | { status: 'converted'; plots: boolean }
+  | { status: 'refused'; reason: string }
+  | { status: 'stale' }
+
+type ConvertState =
+  | { kind: 'idle' }
+  | { kind: 'busy' }
+  | { kind: 'refused'; reason: string; forScript: string }
+  | { kind: 'converted'; plots: boolean }
+  | { kind: 'undone'; forScript: string }
+
+export const CONVERTED_NOTICE = 'Converted to blocks. It asks for exactly the same as the script.'
+export const PLOTS_NOTICE = 'The lines drawn by plot() are left out.'
 
 export const TEMPLATE_GROUPS: readonly TemplateGroup[] = [
   'Baseline',
@@ -107,6 +127,7 @@ export default function StrategyEditor({
   canRedoBlocks,
   hasDetachedBlocksUndo,
   hasSavedScriptUndo,
+  hasConvertedUndo,
   checkResult,
   isChecking,
   onChangeName,
@@ -117,6 +138,8 @@ export default function StrategyEditor({
   onConvertToScript,
   onRestoreBlocks,
   onSwitchToBlocksFromScript,
+  onConvertScriptToBlocks,
+  onUndoConversion,
   onRestoreSavedScript,
   onApplyTemplate,
   onRunShortcut,
@@ -132,14 +155,35 @@ export default function StrategyEditor({
   const escapeNextTabRef = useRef(false)
 
   const [viewMode, setViewMode] = useState<'blocks' | 'script'>(strategyKind)
-  const [confirmBlocksSwitch, setConfirmBlocksSwitch] = useState(false)
+  const [convert, setConvert] = useState<ConvertState>({ kind: 'idle' })
+  const convertingRef = useRef(false)
+  const mountedRef = useRef(true)
+  const scriptTabRef = useRef<HTMLButtonElement>(null)
+  const strategyIdRef = useRef(strategyId)
   const [refOpen, setRefOpen] = useState(false)
   const [refQuery, setRefQuery] = useState('')
 
   useEffect(() => {
     setViewMode(strategyKind)
-    setConfirmBlocksSwitch(false)
   }, [strategyKind, strategyId])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  // A refusal belongs to the script it was given for; any edit or another strategy removes it.
+  useEffect(() => {
+    const changedStrategy = strategyIdRef.current !== strategyId
+    strategyIdRef.current = strategyId
+    setConvert((c) =>
+      (c.kind === 'refused' || c.kind === 'undone') && (changedStrategy || c.forScript !== script)
+        ? { kind: 'idle' }
+        : c
+    )
+  }, [strategyId, script])
 
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
 
@@ -268,20 +312,57 @@ export default function StrategyEditor({
     insertAtCursor(item.insertText)
   }
 
+  const startConversion = async () => {
+    if (convertingRef.current) return
+    convertingRef.current = true
+    setConvert({ kind: 'busy' })
+    let outcome: ConvertScriptOutcome
+    try {
+      outcome = await onConvertScriptToBlocks()
+    } catch {
+      outcome = { status: 'refused', reason: 'The script could not be converted. It is unchanged.' }
+    }
+    convertingRef.current = false
+    if (!mountedRef.current) return
+    if (outcome.status === 'converted') setConvert({ kind: 'converted', plots: outcome.plots })
+    else if (outcome.status === 'refused')
+      setConvert({ kind: 'refused', reason: outcome.reason, forScript: script })
+    else setConvert({ kind: 'idle' })
+  }
+
   const handleSelectMode = (mode: 'blocks' | 'script') => {
     if (mode === 'blocks' && strategyKind === 'script') {
-      setConfirmBlocksSwitch(true)
+      void startConversion()
       return
     }
-    setConfirmBlocksSwitch(false)
+    if (convertingRef.current) return
     setViewMode(mode)
   }
 
-  const confirmSwitchToBlocks = () => {
-    setConfirmBlocksSwitch(false)
+  const startFreshBlocks = () => {
+    setConvert({ kind: 'idle' })
     onSwitchToBlocksFromScript()
     setViewMode('blocks')
   }
+
+  const undoConversion = () => {
+    const restored = onUndoConversion()
+    setConvert(restored === null ? { kind: 'idle' } : { kind: 'undone', forScript: restored })
+    setViewMode('script')
+    window.requestAnimationFrame(() => scriptTabRef.current?.focus())
+  }
+
+  const showConverted = convert.kind === 'converted' && strategyKind === 'blocks' && hasConvertedUndo
+  const convertMessage =
+    convert.kind === 'busy'
+      ? 'Converting the script to blocks…'
+      : convert.kind === 'refused'
+        ? `Staying in the script. ${convert.reason}`
+        : showConverted
+          ? `${CONVERTED_NOTICE}${convert.plots ? ` ${PLOTS_NOTICE}` : ''}`
+          : convert.kind === 'undone'
+            ? 'Your script is back, as it was.'
+            : ''
 
   return (
     <div className="bt-editor">
@@ -291,12 +372,14 @@ export default function StrategyEditor({
             type="button"
             role="tab"
             aria-selected={viewMode === 'blocks'}
+            aria-busy={convert.kind === 'busy'}
             className={viewMode === 'blocks' ? 'segmented-btn is-active' : 'segmented-btn'}
             onClick={() => handleSelectMode('blocks')}
           >
             Blocks
           </button>
           <button
+            ref={scriptTabRef}
             type="button"
             role="tab"
             aria-selected={viewMode === 'script'}
@@ -320,28 +403,49 @@ export default function StrategyEditor({
         </span>
       </div>
 
-      {confirmBlocksSwitch && strategyKind === 'script' ? (
-        <div className="bt-detach-banner" role="region" aria-label="Switch to Blocks confirmation">
-          <div className="bt-detach-copy">
-            <strong>Switch to Blocks?</strong>
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {convertMessage}
+      </div>
+
+      {convert.kind === 'busy' ? (
+        <p className="bt-convert-busy" aria-hidden="true">
+          Converting the script to blocks…
+        </p>
+      ) : null}
+
+      {convert.kind === 'refused' && strategyKind === 'script' ? (
+        <div className="bt-detach-banner bt-convert-banner" role="group" aria-label="Script not converted">
+          <div className="bt-detach-copy" aria-hidden="true">
+            <strong>Staying in the script</strong>
+            <span>{convert.reason}</span>
             <span>
               {hasDetachedBlocksUndo
-                ? 'This restores the last blocks for this strategy. Your current script is kept so you can restore it anytime.'
-                : 'Handwritten scripts are not converted into blocks, so this starts a fresh block strategy. Your script is kept so you can restore it anytime.'}
+                ? 'You can go back to the last blocks for this strategy. Your script is kept so you can restore it anytime.'
+                : 'You can start a fresh block strategy instead. Your script is kept so you can restore it anytime.'}
             </span>
           </div>
           <div className="bt-detach-actions">
-            <button type="button" className="btn btn-primary btn-sm" onClick={confirmSwitchToBlocks}>
-              Use Blocks
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => setConfirmBlocksSwitch(false)}
-            >
-              Stay in script
+            <button type="button" className="btn btn-sm" onClick={startFreshBlocks}>
+              {hasDetachedBlocksUndo ? 'Use the last blocks' : 'Start a fresh block strategy'}
             </button>
           </div>
+        </div>
+      ) : null}
+
+      {showConverted && convert.kind === 'converted' ? (
+        <div className="bt-undo-toast bt-convert-banner">
+          <span aria-hidden="true">
+            {CONVERTED_NOTICE}
+            {convert.plots ? ` ${PLOTS_NOTICE}` : ''}
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-label="Undo conversion to blocks"
+            onClick={undoConversion}
+          >
+            Undo
+          </button>
         </div>
       ) : null}
 

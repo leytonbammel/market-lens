@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
-import { mockAllApiRoutes } from './mockApi.ts'
+import { mockAllApiRoutes, mockBlocksResponse } from './mockApi.ts'
 
 async function switchToEditableScript(page: import('@playwright/test').Page) {
   await page.getByRole('tab', { name: 'Script' }).click()
@@ -134,15 +134,14 @@ test.describe('Backtest view', () => {
     await expect(page.getByLabel('Strategy script')).toBeVisible()
 
     // Non-destructive Script -> Blocks confirm & Restore my script
-    await page.getByLabel('Strategy script').fill('# custom script\nenter(close > sma(close, 33))')
+    const custom = '# custom script REFUSE\nenter(close > sma(close, 33))'
+    await page.getByLabel('Strategy script').fill(custom)
     await page.getByRole('tab', { name: 'Blocks' }).click()
-    await expect(page.getByText(/Switch to Blocks\?/i)).toBeVisible()
-    await page.getByRole('button', { name: 'Use Blocks' }).click()
+    await expect(page.getByRole('button', { name: /Start a fresh block strategy|Use the last blocks/ })).toBeVisible()
+    await page.getByRole('button', { name: /Start a fresh block strategy|Use the last blocks/ }).click()
     await expect(page.getByRole('button', { name: 'Restore my script' })).toBeVisible()
     await page.getByRole('button', { name: 'Restore my script' }).click()
-    await expect(page.getByLabel('Strategy script')).toHaveValue(
-      '# custom script\nenter(close > sma(close, 33))'
-    )
+    await expect(page.getByLabel('Strategy script')).toHaveValue(custom)
 
     // Collapsible two-column editor on desktop (>= 1200px)
     await page.getByRole('button', { name: 'Hide editor' }).click()
@@ -1145,5 +1144,82 @@ test.describe('Backtest view', () => {
     await expect(page.getByRole('heading', { name: 'Backtest Error' })).toHaveCount(0)
     await expect(page.getByText(/Showing results from an earlier run/i)).toHaveCount(0)
     await expect(page.getByRole('heading', { name: 'Summary' })).toBeVisible()
+  })
+
+  test('Task 7: a script turns into blocks with a notice, and Undo brings back the script and its values', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=SPY,GLD&view=backtest')
+    await switchToEditableScript(page)
+    const script = '# PLOTS\nenter(close > sma(close, param("Trend days", 150, 20, 300, 10)))'
+    await page.getByLabel('Strategy script').fill(script)
+    await expect(page.getByText('Valid (')).toBeVisible()
+    await page.getByRole('tab', { name: 'Blocks' }).click()
+
+    const live = page.locator('.sr-only[role="status"]')
+    await expect(live).toContainText('Converted to blocks. It asks for exactly the same as the script.')
+    await expect(live).toContainText('The lines drawn by plot() are left out.')
+    await expect(page.getByRole('tab', { name: 'Blocks' })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByLabel('Strategy name')).toHaveValue(/.+/)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+
+    await page.getByRole('button', { name: 'Undo conversion to blocks' }).focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('tab', { name: 'Script' })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByLabel('Strategy script')).toHaveValue(script)
+    await expect(live).toContainText('Your script is back, as it was.')
+  })
+
+  test('Task 7: a refusal keeps the script, gives the reason and offers a fresh block strategy', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=SPY,GLD&view=backtest')
+    await switchToEditableScript(page)
+    const script = '# REFUSE\nenter(close > 1)'
+    await page.getByLabel('Strategy script').fill(script)
+    await page.getByRole('tab', { name: 'Blocks' }).click()
+    await expect(page.locator('.sr-only[role="status"]')).toContainText(
+      'Blocks cannot say a custom function.'
+    )
+    await expect(page.getByRole('tab', { name: 'Script' })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByLabel('Strategy script')).toHaveValue(script)
+    const fresh = page.getByRole('button', { name: /Start a fresh block strategy|Use the last blocks/ })
+    await fresh.focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('tab', { name: 'Blocks' })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('button', { name: 'Restore my script' })).toBeVisible()
+  })
+
+  test('Task 7: a script edited while the answer is pending is not replaced', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockAllApiRoutes(page)
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let calls = 0
+    await page.route('**/backtest/blocks', async (route) => {
+      calls += 1
+      await gate
+      await route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify(mockBlocksResponse('enter(close > 1)')),
+      })
+    })
+    await page.goto('/?t=SPY,GLD&view=backtest')
+    await switchToEditableScript(page)
+    await page.getByLabel('Strategy script').fill('enter(close > 1)')
+    await page.getByRole('tab', { name: 'Blocks' }).click()
+    await page.getByRole('tab', { name: 'Blocks' }).click()
+    await expect.poll(() => calls).toBe(1)
+    await page.getByLabel('Strategy script').fill('enter(close > 2)')
+    release()
+    await expect(page.locator('.sr-only[role="status"]')).not.toContainText('Converting')
+    await expect(page.getByRole('tab', { name: 'Script' })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByLabel('Strategy script')).toHaveValue('enter(close > 2)')
   })
 })

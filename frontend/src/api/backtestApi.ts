@@ -72,6 +72,18 @@ export type CheckResponse =
       uses_short: boolean
     }
 
+/** The script as blocks (a proposal only), or why blocks cannot say it. */
+export type BlocksResponse =
+  | { ok: false; error: ScriptErrorInfo }
+  | {
+      ok: true
+      error: null
+      blocks: unknown | null
+      reason: string | null
+      mark: string | null
+      plots: boolean
+    }
+
 export interface BacktestRequest {
   script: string
   params: Record<string, number>
@@ -395,6 +407,13 @@ export function postBacktestCheck(
   signal?: AbortSignal
 ): Promise<CheckResponse> {
   return postJson<CheckResponse>('/backtest/check', request, signal)
+}
+
+export function postBacktestBlocks(
+  request: CheckRequest,
+  signal?: AbortSignal
+): Promise<BlocksResponse> {
+  return postJson<BlocksResponse>('/backtest/blocks', request, signal)
 }
 
 export function postBacktestRun(
