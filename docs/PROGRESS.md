@@ -2,7 +2,7 @@
 
 ## Status
 Branch `improvements` (local, never pushed, not merged). Tasks 1-29 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23 after Task 29: 635 backend tests, 236 frontend tests, 33 Playwright E2E tests, build, live development stack. The production stack was last checked at 83198ac.
+Verified 2026-12-23 after Task 29: 635 backend tests, 236 frontend tests, 34 Playwright E2E tests, build, live development stack. The production stack was last checked at 83198ac.
 Upgrade from `main` last checked at `1e01459` (before FRED search and ingest locks).
 
 - [x] Task 1 statistics

@@ -130,7 +130,7 @@ export default function CommandPalette({
   const isTopSettled =
     !isWaitingForRemote ||
     topItem?.payload.kind !== 'asset' ||
-    staticItems.some((item) => item.id === topItem.id) ||
+    (!/^fred:/i.test(trimmedQuery) && staticItems.some((item) => item.id === topItem.id)) ||
     isFirstOptionFinal(topItem.payload, trimmedQuery)
   const activeIndex =
     chosenIndex !== null && chosenIndex < orderedItems.length

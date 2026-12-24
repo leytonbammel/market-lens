@@ -608,6 +608,23 @@ test.describe('MarketLens smoke suite', () => {
       await expect(options.first()).toHaveAttribute('aria-selected', 'true')
       await expect(page).not.toHaveURL(/[?&]t=/)
     })
+
+    test('the command palette waits for a fred: id that a built-in series only starts with', async ({
+      page,
+    }) => {
+      const release = await mockSlowFred(page, [], [asset('FRED:DGS1', '1-Year Yield')])
+      await page.keyboard.press('Control+k')
+      const input = page.getByRole('combobox', { name: /Type a command/ })
+      await input.fill('fred:dgs1')
+      const options = page.getByRole('listbox', { name: /palette results/ }).getByRole('option')
+      await expect(options.first()).toContainText('FRED:DGS10')
+      await expect(options.first()).toHaveAttribute('aria-selected', 'false')
+      release()
+      await expect(options.first()).toContainText('FRED:DGS11-Year')
+      await expect(options.first()).toHaveAttribute('aria-selected', 'true')
+      await input.press('Enter')
+      await expect(page).toHaveURL(/[?&]t=FRED(:|%3A)DGS1&/)
+    })
   })
 
   test('a name that could not be looked up is asked for again', async ({ page }) => {
