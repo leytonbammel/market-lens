@@ -41,13 +41,16 @@ export const SAMPLE_HOLDOUT = {
   walk_forward: {
     reason: null,
     needed: null,
+    frequency: 'daily',
     observations: 105,
     splits: [
       sampleSplit('2025-09-12', '2025-10-21', [0.012, 0.009], [0.07, 0.11]),
       sampleSplit('2025-10-22', '2025-12-01', [-0.004, 0.008], [0.072, 0.114]),
     ],
     higher_return: 1,
+    return_tests: 2,
     lower_volatility: 2,
+    volatility_tests: 2,
   },
 }
 

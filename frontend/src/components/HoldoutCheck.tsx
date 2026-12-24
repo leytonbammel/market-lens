@@ -1,5 +1,5 @@
 import { Fragment } from 'react'
-import type { HoldoutResult, PortfolioFrequency, WalkForward, WeightPresetResponse } from '../api/marketApi.ts'
+import type { HoldoutResult, WalkForward, WeightPresetResponse } from '../api/marketApi.ts'
 import { formatPercent, formatSignedPercent, formatSignedRatio } from '../utils/assetStats.ts'
 import {
   formatHoldoutBasis,
@@ -19,13 +19,7 @@ const ROWS: { label: string; format: (result: HoldoutResult) => string }[] = [
 ]
 
 /** The same test repeated, each time fitted to all returns before the tested ones. */
-function WalkForwardTests({
-  walk,
-  frequency,
-}: {
-  walk: WalkForward
-  frequency: PortfolioFrequency | null
-}) {
+function WalkForwardTests({ walk }: { walk: WalkForward }) {
   return (
     <>
       <h3 className="holdout-title" id="walk-forward-title">
@@ -61,10 +55,10 @@ function WalkForwardTests({
           </thead>
           <tbody>
             {walk.splits.map(({ fit, test, preset, equal_weight: equal }) => (
-              <tr key={test.start} title={`Fitted to the first ${fit.observations} returns`}>
+              <tr key={test.start} title={`Fitted to the first ${fit.observations} ${walk.frequency} returns`}>
                 <th scope="row">
-                  {formatPortfolioDate(test.start, frequency)} to{' '}
-                  {formatPortfolioDate(test.end, frequency)}
+                  {formatPortfolioDate(test.start, walk.frequency)} to{' '}
+                  {formatPortfolioDate(test.end, walk.frequency)}
                 </th>
                 <td className="is-num mono">{formatSignedPercent(preset.total_return)}</td>
                 <td className="is-num mono">{formatSignedPercent(equal.total_return)}</td>
@@ -121,9 +115,7 @@ export default function HoldoutCheck({ preset }: { preset: WeightPresetResponse 
                 ))}
               </tbody>
             </table>
-            {holdout.walk_forward && (
-              <WalkForwardTests walk={holdout.walk_forward} frequency={holdout.frequency} />
-            )}
+            {holdout.walk_forward && <WalkForwardTests walk={holdout.walk_forward} />}
             <p className="descriptive-note">
               These are not the weights applied above, which use the whole range. A few historical
               tests can favour either mix by chance.

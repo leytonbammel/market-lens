@@ -736,13 +736,25 @@ export function buildPortfolioPrintSummary(args: {
 /** How often the preset beat equal weight over the walk-forward splits, or why there are none. */
 export function formatWalkForward(walk: WalkForward): string {
   if (walk.reason === 'too_few_returns') {
-    return `Not enough data for repeated tests: they need ${walk.needed} returns, and the range has ${walk.observations}.`
+    return `Not enough data for repeated tests: they need ${walk.needed} ${walk.frequency} returns, and the range has ${walk.observations}.`
   }
   if (walk.reason) return 'No repeated tests: no asset has price changes before them.'
-  const count = walk.splits.length
+  const { higher_return, return_tests, lower_volatility, volatility_tests } = walk
   const late = new Set(walk.splits.flatMap((split) => split.excluded.map((item) => item.ticker)))
+  const results = [
+    return_tests > 0 &&
+      `beat equal weight on return in ${higher_return} of ${return_tests} ${return_tests === 1 ? 'test' : 'tests'}`,
+    volatility_tests > 0 &&
+      `had lower volatility in ${lower_volatility} of ${volatility_tests}${return_tests > 0 ? '' : volatility_tests === 1 ? ' test' : ' tests'}`,
+  ].filter(Boolean)
   return (
-    `Refitted before each test to all earlier returns. Beat equal weight on return in ${walk.higher_return} of ${count} ${count === 1 ? 'test' : 'tests'}, and had lower volatility in ${walk.lower_volatility} of ${count}.` +
+    `Refitted before each test to all earlier ${walk.frequency} returns. ` +
+    (results.length > 0
+      ? `The preset ${results.join(', and ')}.`
+      : 'No test can compare the preset with equal weight.') +
+    (Math.min(return_tests, volatility_tests) < walk.splits.length
+      ? ' Not counted: tests with a single asset, where both mixes are the same, or without a figure for both.'
+      : '') +
     (late.size > 0
       ? ` Left out of tests before their first price change: ${[...late].join(', ')}.`
       : '')

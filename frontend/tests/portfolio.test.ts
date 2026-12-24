@@ -477,19 +477,42 @@ describe('holdout check', () => {
   const walk: WalkForward = {
     reason: null,
     needed: null,
+    frequency: 'monthly',
     observations: 200,
     splits: [split, split, split],
     higher_return: 1,
+    return_tests: 3,
     lower_volatility: 3,
+    volatility_tests: 3,
   }
 
   it('counts how often the preset beat equal weight', () => {
     expect(formatWalkForward(walk)).toBe(
-      'Refitted before each test to all earlier returns. Beat equal weight on return in 1 of 3 tests, and had lower volatility in 3 of 3.'
+      'Refitted before each test to all earlier monthly returns. The preset beat equal weight on return in 1 of 3 tests, and had lower volatility in 3 of 3.'
     )
-    expect(formatWalkForward({ ...walk, splits: [split], higher_return: 0, lower_volatility: 1 })).toBe(
-      'Refitted before each test to all earlier returns. Beat equal weight on return in 0 of 1 test, and had lower volatility in 1 of 1.'
+  })
+
+  it('counts only the tests that compare two mixes, and says so', () => {
+    const uncounted =
+      ' Not counted: tests with a single asset, where both mixes are the same, or without a figure for both.'
+    expect(
+      formatWalkForward({ ...walk, return_tests: 1, lower_volatility: 1, volatility_tests: 2 })
+    ).toBe(
+      'Refitted before each test to all earlier monthly returns. The preset beat equal weight on return in 1 of 1 test, and had lower volatility in 1 of 2.' +
+        uncounted
     )
+    expect(
+      formatWalkForward({ ...walk, higher_return: 0, return_tests: 0, volatility_tests: 3 })
+    ).toContain('The preset had lower volatility in 3 of 3 tests.' + uncounted)
+    expect(
+      formatWalkForward({
+        ...walk,
+        higher_return: 0,
+        return_tests: 0,
+        lower_volatility: 0,
+        volatility_tests: 0,
+      })
+    ).toContain('No test can compare the preset with equal weight.' + uncounted)
   })
 
   it('names the assets that some of the splits left out', () => {
@@ -502,7 +525,7 @@ describe('holdout check', () => {
   it('says why there is no walk-forward result', () => {
     expect(
       formatWalkForward({ ...walk, reason: 'too_few_returns', needed: 39, observations: 35, splits: [] })
-    ).toBe('Not enough data for repeated tests: they need 39 returns, and the range has 35.')
+    ).toBe('Not enough data for repeated tests: they need 39 monthly returns, and the range has 35.')
     expect(formatWalkForward({ ...walk, reason: 'no_assets', splits: [] })).toContain('no asset has price')
   })
 })

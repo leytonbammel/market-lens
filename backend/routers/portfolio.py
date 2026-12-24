@@ -60,7 +60,7 @@ async def get_preset_weights(
     ticker_list = parse_tickers(tickers)
     if not ticker_list:
         raise HTTPException(status_code=422, detail="Enter at least one ticker.")
-    cache_key = f"preset:v7:{method}:{version_key(ticker_list)}:{start}:{end}"
+    cache_key = f"preset:v8:{method}:{version_key(ticker_list)}:{start}:{end}"
     return await cached(
         cache_key, lambda: correlation.preset_weights(ticker_list, method, start, end)
     )

@@ -294,7 +294,7 @@ test.describe('MarketLens smoke suite', () => {
     await expect(holdout.getByRole('row', { name: /Max drawdown/ })).toHaveText(
       /-2\.1%\s*-4\.5%/
     )
-    await expect(holdout).toContainText('Beat equal weight on return in 1 of 2 tests')
+    await expect(holdout).toContainText('beat equal weight on return in 1 of 2 tests')
     const splits = holdout.getByRole('table', { name: 'Walk-forward tests' }).locator('tbody tr')
     await expect(splits).toHaveCount(2)
     await expect(splits.first()).toHaveText(

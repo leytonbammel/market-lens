@@ -1209,7 +1209,10 @@ def _walk_forward(series: dict[str, pd.Series], method: str) -> dict[str, Any]:
     them, from the middle of the common returns to their end. An asset that had not moved
     before a split is left out of both mixes in that split only, and a split without any other
     asset is left out. "higher_return" and "lower_volatility" count the splits in which the
-    preset beat equal weight as shown, so equal rounded values are not a win. With no splits,
+    preset beat equal weight as shown, so equal rounded values are not a win. They are out of
+    "return_tests" and "volatility_tests": the splits with both values and at least two assets,
+    as a single asset has the same weight in both mixes. "frequency" can be lower than that of
+    the 70/30 test, which leaves out assets that these splits include later. With no splits,
     "reason" is too_few_returns ("needed" is then the least number of returns) or no_assets.
     """
     levels = _align(series)
@@ -1218,13 +1221,17 @@ def _walk_forward(series: dict[str, pd.Series], method: str) -> dict[str, Any]:
     first = max(len(returns) // 2, needed)
     rest = len(returns) - first
     parts = min(WALK_FORWARD_SPLITS, rest // MIN_OBSERVATIONS)
+    slowest = _slowest(series)
     result: dict[str, Any] = {
         "reason": None,
         "needed": None,
+        "frequency": FREQUENCIES[slowest[1]] if slowest else "daily",
         "observations": len(returns),
         "splits": [],
         "higher_return": 0,
+        "return_tests": 0,
         "lower_volatility": 0,
+        "volatility_tests": 0,
     }
     if parts < 2:
         # Half of the returns, rounded up, must hold two test parts.
@@ -1253,12 +1260,17 @@ def _walk_forward(series: dict[str, pd.Series], method: str) -> dict[str, Any]:
     if not result["splits"]:
         return {**result, "reason": "no_assets"}
 
-    def count(key: str, beats: Callable[[float, float], bool]) -> int:
-        pairs = [(s["preset"][key], s["equal_weight"][key]) for s in result["splits"]]
-        return sum(None not in pair and beats(*pair) for pair in pairs)  # None: it overflowed
+    def count(key: str, beats: Callable[[float, float], bool]) -> tuple[int, int]:
+        pairs = [
+            (s["preset"][key], s["equal_weight"][key])
+            for s in result["splits"]
+            if len(s["weights"]) > 1
+        ]
+        pairs = [pair for pair in pairs if None not in pair]  # None: it overflowed
+        return sum(beats(*pair) for pair in pairs), len(pairs)
 
-    result["higher_return"] = count("total_return", operator.gt)
-    result["lower_volatility"] = count("ann_vol", operator.lt)
+    result["higher_return"], result["return_tests"] = count("total_return", operator.gt)
+    result["lower_volatility"], result["volatility_tests"] = count("ann_vol", operator.lt)
     return result
 
 

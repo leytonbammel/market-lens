@@ -274,11 +274,17 @@ export interface WalkForward {
   reason: 'too_few_returns' | 'no_assets' | null
   /** The least number of returns, with `too_few_returns`. */
   needed: number | null
+  /** Can be lower than the 70/30 test's, which leaves out assets that these splits include. */
+  frequency: PortfolioFrequency
   observations: number
   splits: WalkForwardSplit[]
-  /** In how many splits the preset had the higher return, or the lower volatility. */
+  /** In how many of `return_tests` the preset had the higher return. */
   higher_return: number
+  /** Splits that compare two different mixes and have both returns. */
+  return_tests: number
+  /** In how many of `volatility_tests` the preset had the lower volatility. */
   lower_volatility: number
+  volatility_tests: number
 }
 
 export interface WeightPresetResponse {

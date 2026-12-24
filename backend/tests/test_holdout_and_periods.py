@@ -183,6 +183,7 @@ def test_walk_forward_matches_numpy(method):
         higher += np.prod(1 + test @ w) > np.prod(1 + test.mean(axis=1))
         lower += np.std(test @ w) < np.std(test.mean(axis=1))
     assert (got["higher_return"], got["lower_volatility"]) == (higher, lower)
+    assert (got["return_tests"], got["volatility_tests"]) == (5, 5)
     assert 0 < lower  # the volatile asset gets less weight
 
 
@@ -216,8 +217,44 @@ def test_walk_forward_leaves_out_splits_without_a_moving_asset():
     late.iloc[:250] = 50.0
     got = walk_forward({"LATE": late})
     assert [s["fit"]["observations"] for s in got["splits"]] == [279, 319, 359]
-    # Alone, an asset has the same weight in both mixes: a tie is not a win.
+    # Alone, an asset has the same weight in both mixes: there is nothing to win.
     assert (got["higher_return"], got["lower_volatility"]) == (0, 0)
+    assert (got["return_tests"], got["volatility_tests"]) == (0, 0)
+
+
+def test_walk_forward_counts_only_splits_that_compare_two_mixes():
+    late = walk(DAYS, 3, vol=0.02)
+    late.iloc[:300] = 50.0  # the first three splits hold A alone
+    got = walk_forward({"A": walk(DAYS, 1), "LATE": late})
+    assert [len(s["weights"]) for s in got["splits"]] == [1, 1, 1, 2, 2]
+    assert (got["return_tests"], got["volatility_tests"]) == (2, 2)
+
+
+def test_walk_forward_does_not_count_a_figure_that_could_not_be_calculated(monkeypatch):
+    real, calls = stats._against_equal_weight, []
+
+    def overflow(*args):
+        out = real(*args)
+        calls.append(1)
+        if len(calls) == 2:  # the first call is the 70/30 test
+            out["equal_weight"]["total_return"] = None
+        return out
+
+    monkeypatch.setattr(stats, "_against_equal_weight", overflow)
+    got = walk_forward({"A": walk(DAYS, 1), "B": walk(DAYS, 2)})
+    assert len(got["splits"]) == 5
+    assert (got["return_tests"], got["volatility_tests"]) == (4, 5)
+
+
+def test_walk_forward_has_its_own_frequency():
+    months = pd.date_range("2015-01-01", periods=100, freq="MS")
+    days = pd.bdate_range("2015-01-01", months[-1] + pd.offsets.MonthEnd())
+    late = walk(months, 3)
+    late.iloc[:80] = 50.0  # left out of the 70/30 test, which can then use daily values
+    got = holdout({"A": walk(days, 1), "B": walk(days, 2), "LATE": late})
+    assert got["frequency"] == "daily"
+    assert got["walk_forward"]["frequency"] == "monthly"
+    assert walk_forward({"A": walk(DAYS, 1), "B": walk(DAYS, 2)})["frequency"] == "daily"
 
 
 @pytest.mark.parametrize("returns, splits", [(38, 0), (39, 2), (59, 3), (99, 5), (300, 5)])
