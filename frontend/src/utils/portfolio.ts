@@ -236,11 +236,11 @@ export function computeNormalizedShares(
 export function formatPortfolioExclusionReason(reason: PortfolioExclusionReason): string {
   switch (reason) {
     case 'not_investable':
-      return 'not investable (rate, spread, index, or economic level)'
+      return 'not investable: rate, spread, index, or economic level'
     case 'no_data':
       return 'no data in selected range'
     case 'non_positive_price':
-      return 'non-positive price in range (return undefined)'
+      return 'non-positive price in range, so its returns are undefined'
     case 'no_variation':
       return 'price never changed'
     default:
