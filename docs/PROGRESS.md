@@ -3,6 +3,7 @@
 ## Status
 Branch `improvements` (local, never pushed, not merged). Tasks 1-23 of `docs/ROADMAP.md` are done.
 Verified 2026-12-23 at 4893c97: 501 backend tests, 208 frontend tests, 20 Playwright E2E tests, build.
+Production stack last checked at `e732d93`; upgrade from `main` at `c1af9ad` (both predate later waves).
 
 - [x] Task 1 statistics
 - [x] Task 2 ingestion/backend
@@ -46,6 +47,10 @@ Judgment calls (cost if wrong):
 - FRED has its own `worker-fred` service (about 215 MB more memory).
 - Network errors and 502/503/504 are retried without limit (a dead backend shows loading, not an error).
 - FRED prices are daily quotes only: monthly averages (`WTISPLC`) and all indexes, `FRED:SP500` included, cannot be held (use `^GSPC` or `SPY`).
+- `FRED:SP500`, monthly average prices and other index/level series cannot be held.
+- "X per Y" FRED units count as prices only for listed currencies (an unlisted one is treated as an index).
+- A non-price FRED series with any value <= 0 uses first differences (and shows as a rate).
+- The preset holdout is one 70/30 split (either mix can win by chance).
 
 ## Open items
 - Scanner returns the top 25 rows (`significant_total` counts all).
@@ -61,7 +66,8 @@ Judgment calls (cost if wrong):
 - Preset messages (what the weights were fitted to) are not kept over a reload; the weights are.
 
 ## Next steps
-No wave is in flight. Ideas not started: weight holdings in the correlation "diversification" card; export a portfolio report;
+Wave 9 (next): FRED series search; walk-forward holdout; server-side dedupe of in-flight ingest jobs; calendar "show all";
+printable portfolio report. Then re-run the production check. Other ideas: weight holdings in the correlation "diversification" card; export a portfolio report;
 a second holdout split (walk-forward) so one split cannot win by chance; dedupe in-flight ingest jobs on the server.
 The branch is not merged or pushed.
 
