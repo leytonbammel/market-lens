@@ -2,7 +2,7 @@
 
 ## Status
 Branch `improvements` (local, never pushed, not merged). Tasks 1-32 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23 after Tasks 31 and 32: 668 backend tests, 261 frontend tests, 57 Playwright E2E tests (including axe accessibility audit across all five views and both themes), build, and Chromium PDF print pagination check. The production stack was last checked at 83198ac.
+Verified 2026-12-23 after the review fixes for Tasks 28-32: 674 backend tests, 261 frontend tests, 60 Playwright E2E tests, and the build. The PDF print pagination check was last run after Tasks 31 and 32, the production stack at 83198ac.
 Upgrade from `main` last checked at `1e01459` (before FRED search and ingest locks).
 
 - [x] Task 1 statistics
@@ -55,7 +55,8 @@ Judgment calls (cost if wrong):
 - "X per Y" FRED units count as prices only for listed currencies (an unlisted one is treated as an index).
 - A non-price FRED series with any value <= 0 uses first differences (and shows as a rate).
 - Index points (`^N225`) and exchange rates are never converted to the base currency, only named in the notice and the printed report (a portfolio that holds them still mixes; use an ETF). Converting indices was rejected: Yahoo labels gauges such as `^VIX` the same way, so one missing from our list would be ruined silently.
-- An exchange-rate jump over 5% is treated as a bad quote if the next day takes back over 70% of it, or if after two or three days less than 10% of it is left (a real one would be ignored; one on the newest days still counts). 30% for runs would drop real AUD and MXN moves of October 2008.
+- An exchange-rate jump over 5% is treated as a bad quote if after one to three days less than 10% of it is left; for a jump over 12% (log) that reverses the next day, less than 30%. A looser limit drops real moves (`BRLUSD=X`, 2008-10-07, 15% left; AUD and MXN in October 2008). Cost: smaller one-day jumps with 10-30% left are now kept, and some may be bad quotes (`JPYUSD=X` 2008-10-08, `EURUSD=X` 2008-09-08, `IDRUSD=X` 2024-12-26). One on the newest days always counts.
+- A ticker without currency metadata is asked for again at most once an hour (a currency that Yahoo left out once can be missing that long; Retry is immediate).
 - The T-bill rate is used as it is for returns in any currency, with a notice (a euro or yen investor's own risk-free rate would differ).
 - Without a T-bill quote for part of the dates (none for over 10 days) a Sharpe ratio is blank, never computed with 0.
 - After `fred:` the palette highlights nothing by default while a watchlist or preset is the top row (one more key press to choose).
@@ -117,3 +118,4 @@ All planned tasks in `docs/ROADMAP.md` are complete. Re-run the production stack
 - [x] Task 30 risk-free rate
 - [x] Task 31 small items
 - [x] Task 32 accessibility
+- [x] Review fixes for Tasks 28-32: heatmap Diff, chart load failures for screen readers, 390px strips, small exchange-rate jumps, T-bill fetch lead, hourly currency retry
