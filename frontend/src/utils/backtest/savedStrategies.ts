@@ -33,6 +33,7 @@ export interface SavedStrategy {
   savedAt: string
   /** The user's own script from before it became blocks. Never exported. */
   keptScript?: KeptScript
+  generatedScript?: string
 }
 
 export interface SavedStrategyMutationResult {
@@ -121,6 +122,9 @@ export function sanitizeSavedStrategy(raw: unknown): SavedStrategy | null {
     benchmark,
     savedAt,
     ...(kept ? { keptScript: kept } : {}),
+    ...(typeof rec.generatedScript === 'string' && rec.generatedScript
+      ? { generatedScript: rec.generatedScript.slice(0, MAX_SCRIPT_LENGTH) }
+      : {}),
   }
 }
 
@@ -183,6 +187,7 @@ export function toSavedStrategy(
     benchmark: sanitizeBenchmark(benchmark),
     savedAt: nowIso,
     ...(kept ? { keptScript: kept } : {}),
+    ...(strategy.generatedScript ? { generatedScript: strategy.generatedScript } : {}),
   }
 }
 
@@ -200,6 +205,7 @@ export function savedStrategyToDraft(saved: SavedStrategy): {
       blocks: saved.blocks ? (JSON.parse(JSON.stringify(saved.blocks)) as BlockStrategy) : null,
       params: { ...saved.params },
       ...(saved.keptScript ? { keptScript: saved.keptScript } : {}),
+      ...(saved.generatedScript ? { generatedScript: saved.generatedScript } : {}),
     },
     settings: { ...saved.settings },
     benchmark: saved.benchmark,
@@ -342,7 +348,11 @@ export function exportStrategiesJson(strategies: readonly SavedStrategy[]): stri
       version: 1,
       exportedAt: new Date().toISOString(),
       // These files are for sharing: leave out an earlier script that the page no longer shows.
-      strategies: strategies.map((strategy) => ({ ...strategy, keptScript: undefined })),
+      strategies: strategies.map((strategy) => ({
+        ...strategy,
+        keptScript: undefined,
+        generatedScript: undefined,
+      })),
     },
     null,
     2

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { useBacktestStore } from '../../store/useBacktestStore.ts'
 import type { BacktestSettings } from '../../api/backtestApi.ts'
 import { useSavedStrategiesStore } from '../../hooks/useSavedStrategies.ts'
 import {
@@ -161,7 +162,10 @@ export default function SavedStrategiesBar({
       const res = renameStrategy(id, clean)
       if (res.ok && strategy.id === id) {
         const updated = res.strategies.find((s) => s.id === id)
-        if (updated) onStrategyIdChanged(updated.id, updated.name)
+        // Only the name: other unsaved changes stay unsaved.
+        if (updated) {
+          useBacktestStore.setState((s) => ({ strategy: { ...s.strategy, name: updated.name } }))
+        }
       }
     }
     setRenamingId(null)

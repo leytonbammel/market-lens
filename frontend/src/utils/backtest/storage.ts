@@ -44,6 +44,8 @@ export interface KeptScript {
 
 export interface Strategy {
   keptScript?: KeptScript | null
+  /** The script that "Edit as script" wrote, to tell it from one the user wrote. */
+  generatedScript?: string
   id: string
   name: string
   kind: StrategyKind
@@ -224,6 +226,9 @@ export function sanitizeStrategy(raw: unknown, fallback: Strategy): Strategy {
   const out: Strategy = { id, name, kind, script, blocks: kind === 'blocks' ? blocks : null, params }
   const kept = sanitizeKeptScript(rec.keptScript)
   if (kept) out.keptScript = kept
+  if (typeof rec.generatedScript === 'string' && rec.generatedScript) {
+    out.generatedScript = rec.generatedScript.slice(0, MAX_SCRIPT_LENGTH)
+  }
   return out
 }
 

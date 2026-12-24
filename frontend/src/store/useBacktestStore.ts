@@ -80,6 +80,8 @@ export interface ConvertedScriptUndo {
   params: Record<string, number>
   /** The script the converted blocks compile to; the undo is only valid while it is current. */
   blocksScript: string
+  /** What was kept before the conversion. */
+  keptScript: KeptScript | null
 }
 
 export interface ConvertedFrom {
@@ -95,10 +97,9 @@ function sameParams(a: Record<string, number>, b: Record<string, number>): boole
 
 /** The script to offer back once blocks take over. A script that the blocks themselves wrote is not
  * worth keeping, and must not push out the one the user wrote. */
-function scriptToKeep(cur: Strategy, detached: BlockStrategy | null): KeptScript | null {
+function scriptToKeep(cur: Strategy): KeptScript | null {
   const earlier = cur.keptScript ?? null
-  if (cur.kind !== 'script') return earlier
-  if (earlier && detached && cur.script === compileBlocks(detached)) return earlier
+  if (cur.kind !== 'script' || !cur.script.trim() || cur.script === cur.generatedScript) return earlier
   return { script: cur.script, params: { ...cur.params } }
 }
 
@@ -379,6 +380,7 @@ export const useBacktestStore = create<BacktestState>()(
               kind: 'script',
               blocks: null,
               script: compileBlocks(snapshot),
+              generatedScript: compileBlocks(snapshot),
               params: {},
             },
             lastSliderEdit: null,
@@ -398,7 +400,7 @@ export const useBacktestStore = create<BacktestState>()(
               blocks: restored,
               script: compileBlocks(restored),
               params: {},
-              keptScript: scriptToKeep(cur, state.detachedBlocksUndo),
+              keptScript: scriptToKeep(cur),
             },
             lastSliderEdit: null,
           }
@@ -419,7 +421,7 @@ export const useBacktestStore = create<BacktestState>()(
               blocks: nextBlocks,
               script: compileBlocks(nextBlocks),
               params: {},
-              keptScript: scriptToKeep(cur, state.detachedBlocksUndo),
+              keptScript: scriptToKeep(cur),
             },
             lastSliderEdit: null,
           }
@@ -465,6 +467,7 @@ export const useBacktestStore = create<BacktestState>()(
             script: cur.script,
             params: { ...cur.params },
             blocksScript,
+            keptScript: cur.keptScript ?? null,
           },
           blockHistory: { ...get().blockHistory, [cur.id]: { past: [], future: [] } },
           blockParamBaseline: extractBlockParamValues(next),
@@ -474,7 +477,7 @@ export const useBacktestStore = create<BacktestState>()(
             blocks: next,
             script: blocksScript,
             params: {},
-            keptScript: { script: cur.script, params: { ...cur.params } },
+            keptScript: scriptToKeep(cur),
           },
           lastSliderEdit: null,
         })
@@ -503,7 +506,7 @@ export const useBacktestStore = create<BacktestState>()(
             blocks: null,
             script: undo.script,
             params: { ...undo.params },
-            keptScript: null,
+            keptScript: undo.keptScript,
           },
           blockParamBaseline: {},
           lastSliderEdit: null,

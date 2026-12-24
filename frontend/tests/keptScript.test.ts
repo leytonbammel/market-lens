@@ -93,4 +93,50 @@ describe('the kept script', () => {
     expect(store.getState().strategy).toMatchObject({ script: SCRIPT, params: { Days: 7 } })
     expect(saved.exportStrategiesJson([entry])).not.toContain('# mine')
   })
+
+  const KEPT = { script: SCRIPT, params: { Days: 7 } }
+  const convertCurrent = (store: Awaited<ReturnType<typeof loadStore>>['store']) => {
+    const cur = store.getState().strategy
+    return store
+      .getState()
+      .applyConvertedBlocks({ strategyId: cur.id, script: cur.script, params: { ...cur.params } }, createDefaultBlockStrategy())
+  }
+
+  it('is not replaced when the generated script is converted again', async () => {
+    const { store } = await converted()
+    store.getState().convertBlocksToScript()
+    expect(convertCurrent(store)).toBe(true)
+    expect(store.getState().strategy.keptScript).toEqual(KEPT)
+    store.getState().undoConvertedScript()
+    expect(store.getState().strategy.keptScript).toEqual(KEPT)
+  })
+
+  it('survives a reload between "Edit as script" and fresh blocks', async () => {
+    const first = await converted()
+    first.store.getState().convertBlocksToScript()
+    const { store } = await loadStore(first.saved())
+    store.getState().switchToBlocksFromScript()
+    expect(store.getState().strategy.keptScript).toEqual(KEPT)
+  })
+
+  it('does not offer a generated or an empty script as the user\'s own', async () => {
+    const { store } = await loadStore(null)
+    store.getState().setBlocks(createDefaultBlockStrategy())
+    store.getState().convertBlocksToScript()
+    store.getState().restoreBlocksFromUndo()
+    expect(store.getState().strategy.keptScript ?? null).toBeNull()
+    const second = (await converted()).store
+    second.getState().convertBlocksToScript()
+    second.getState().setScript('  ')
+    second.getState().switchToBlocksFromScript()
+    expect(second.getState().strategy.keptScript).toEqual(KEPT)
+  })
+
+  it('gives every selected asset a share in own weights', async () => {
+    const { getTemplateById, resolveTemplateForTickers } = await import('../src/utils/backtest/templates.ts')
+    const tickers = Array.from({ length: 12 }, (_, i) => `T${i}`)
+    const weights = Object.values(resolveTemplateForTickers(getTemplateById('own-weights')!, tickers).blocks!.mix.weights!)
+    expect(weights).toHaveLength(12)
+    expect(weights.reduce((a, b) => a + b, 0)).toBe(100)
+  })
 })

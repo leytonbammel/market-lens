@@ -157,8 +157,8 @@ export default function HoldUpSection({
     () => defaultSweepGrid(result.params, result.tickers.length),
     [result.params, result.tickers.length]
   )
-  const missingStress = stress === null
-  const missingSweep = sweep === null && defaultGrid !== null
+  const missingStress = stress === null || stress.reason !== null
+  const missingSweep = (sweep === null || sweep.reason !== null) && defaultGrid !== null
 
   const handleRunAll = async () => {
     const round = (allRoundRef.current += 1)
@@ -275,7 +275,7 @@ export default function HoldUpSection({
           {activeTab === 'stress' ? (
             <StressPanel
               stress={stress}
-              isLoading={stressLoading}
+              isLoading={stressLoading || allStep !== null}
               error={stressError}
               onRun={() => void handleRunStress()}
             />
@@ -285,7 +285,7 @@ export default function HoldUpSection({
               currentParams={currentParams}
               selectedAssetCount={result.tickers.length}
               sweep={sweep}
-              isLoading={sweepLoading}
+              isLoading={sweepLoading || allStep !== null}
               error={sweepError}
               canUseParams={useParamsCheck.allowed}
               useParamsDisabledReason={useParamsCheck.reason}

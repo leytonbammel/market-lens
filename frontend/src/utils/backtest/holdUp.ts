@@ -442,7 +442,7 @@ export function summarizeStressGroup(group: StressGroup, base: CompactMetrics): 
   if (group.id === 'assets') {
     const sorted = [...rows].sort((a, b) => (a.ann_return ?? 0) - (b.ann_return ?? 0))
     const worst = sorted[0]
-    if (baseAnn !== null && worst.ann_return !== null && worst.ann_return < baseAnn) {
+    if (baseAnn !== null && worst.ann_return !== null && worst.ann_return < baseAnn && formatBacktestPct(worst.ann_return, 1, false) !== baseText) {
       return `${worst.label} it fell most (from ${baseText} to ${formatBacktestPct(worst.ann_return, 1, false)}).`
     }
     return `Removing any single asset left the lowest yearly return at ${formatBacktestPct(worst.ann_return, 1, true)} (${worst.label}).`

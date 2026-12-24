@@ -633,17 +633,13 @@ export function resolveTemplateForTickers(
     }
   }
   if (template.id === 'own-weights') {
-    const picks = usable.length > 0 ? usable.slice(0, 8) : ['SPY', 'TLT']
+    const picks = usable.length > 0 ? usable : ['SPY', 'TLT']
     const defaults =
       picks.length === 1
         ? [100]
         : picks.length === 2
           ? [60, 40]
-          : picks.map((_, i) =>
-              i === 0
-                ? 100 - Math.floor(100 / picks.length) * (picks.length - 1)
-                : Math.floor(100 / picks.length)
-            )
+          : picks.map((_, i) => Math.floor(100 / picks.length) + (i < 100 % picks.length ? 1 : 0))
     const blocks = makeBlocks({
       style: 'mix',
       mix: {
