@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from services import stats
+from services import backtest_insight, stats
 from services.backtest_lang import Context, Program, ScriptError, Val, bars_of, run
 
 # Days after the end of a period until its value is surely published.
@@ -844,6 +844,10 @@ def report(
         "split": split,
         "calendar": None if sim.bust else stats._calendar_returns(line, None, requested[1]),
         "resampled": None if sim.bust else resample(returns),
+        "falls": backtest_insight.falls(hold, line),
+        "rolling_year": backtest_insight.rolling_year(line, hold),
+        "timing": None if sim.bust
+        else backtest_insight.timing(sim.weights, market.close.data[rows]),
         "risk_free": risk_free.over(index[0], index[-1]),
         "plots": [
             {

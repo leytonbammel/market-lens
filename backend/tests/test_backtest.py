@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 import routers.correlations as correlations_router
 from conftest import walk
 from main import app
-from services import backtest, backtest_checks, stats
+from services import backtest, backtest_checks, backtest_insight, stats
 from services.backtest import Settings
 
 DAYS = pd.bdate_range("2020-01-01", periods=600)
@@ -335,6 +335,40 @@ def test_deposits_are_not_a_return():
 def test_a_wipe_out_is_measured_until_it_happens():
     growth = pd.Series([100.0, 110] * 20 + [0.0] * 200, DAYS[:240])
     assert backtest.measure(growth, stats.RiskFree(None))["end"] == DAYS[40].strftime("%Y-%m-%d")
+
+
+def test_falls_of_the_market():
+    days = DAYS[:8]
+    hold = pd.Series([100, 120, 90, 100, 130, 125, 65, 70.0], days)
+    own = pd.Series([100, 110, 99, 99, 99, 99, 99, 99.0], days)
+    first, second = backtest_insight.falls(hold, own)
+    assert (first["hold"], first["strategy"], first["end"]) == (-0.5, 0, None)
+    assert (second["hold"], second["strategy"]) == (-0.25, -0.1)
+    assert second["end"] == days[4].strftime("%Y-%m-%d")
+    assert backtest_insight.falls(pd.Series(range(1, 9), days), own) == []
+
+
+def test_rolling_years():
+    days = pd.bdate_range("2020-01-01", periods=600)
+    line = pd.Series(1.1 ** ((days - days[0]).days / 365.25), days)
+    out = backtest_insight.rolling_year(line, line * 0 + 1)
+    assert out["ahead_share"] == 1 and out["dates"][-1] == days[-1].strftime("%Y-%m-%d")
+    assert out["summary"]["strategy"]["median"] == pytest.approx(0.1, abs=0.002)
+    assert backtest_insight.rolling_year(line[:200], line[:200]) is None
+
+
+def test_timing_tells_foresight_from_chance():
+    prices = pd.DataFrame({t: walk(DAYS, i) for i, t in enumerate("AB")}).to_numpy()
+    moves = np.vstack([prices[1:] / prices[:-1] - 1, [0, 0]])
+    foresight = (moves > 0) * 0.5
+    assert backtest_insight.timing(foresight, prices)["better_share"] == 0
+    rng = np.random.default_rng(0)
+    shares = [
+        backtest_insight.timing(np.repeat(rng.random((60, 2)) > 0.5, 10, axis=0) * 0.5, prices)[
+            "better_share"] for _ in range(40)
+    ]
+    assert 0.35 < np.mean(shares) < 0.65
+    assert backtest_insight.timing(np.full((600, 2), 0.5), prices) is None
 
 
 # --- routes ----------------------------------------------------------------
