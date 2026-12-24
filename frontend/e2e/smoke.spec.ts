@@ -610,6 +610,50 @@ test.describe('MarketLens smoke suite', () => {
       await expect(page).not.toHaveURL(/[?&]t=/)
     })
 
+    test('the command palette never prefers a watchlist to a typed fred: id', async ({ page }) => {
+      await page.addInitScript(() => {
+        const saved = { id: 'w1', name: 'Macro', tickers: ['FRED:UNRATE', 'GLD'] }
+        localStorage.setItem('marketlens-watchlists-v1', JSON.stringify([saved]))
+      })
+      const release = await mockSlowFred(page, [], [unrate])
+      await page.keyboard.press('Control+k')
+      const input = page.getByRole('combobox', { name: /Type a command/ })
+      const options = page.getByRole('listbox', { name: /palette results/ }).getByRole('option')
+      await input.fill('fred:unrate')
+      await expect(options).toHaveText([/Load watchlist: Macro/])
+      await page.waitForTimeout(400) // past the debounce, when the default row used to be fixed
+      await expect(options.first()).toHaveAttribute('aria-selected', 'false')
+      await input.press('Enter')
+      await expect(page).not.toHaveURL(/[?&]t=/)
+      release()
+      await expect(options.first()).toContainText('Add FRED:UNRATE')
+      await expect(options.first()).toHaveAttribute('aria-selected', 'true')
+      await input.press('Enter')
+      await expect(page).toHaveURL(/[?&]t=FRED(:|%3A)UNRATE&/)
+    })
+
+    test('the command palette leaves the choice open when only a watchlist holds the fred: id', async ({
+      page,
+    }) => {
+      await page.addInitScript(() => {
+        const saved = { id: 'w1', name: 'Macro', tickers: ['FRED:UNRATE', 'GLD'] }
+        localStorage.setItem('marketlens-watchlists-v1', JSON.stringify([saved]))
+      })
+      const release = await mockSlowFred(page, [], [])
+      release()
+      await page.keyboard.press('Control+k')
+      const input = page.getByRole('combobox', { name: /Type a command/ })
+      await input.fill('fred:unrate')
+      const option = page.getByRole('option', { name: /Load watchlist: Macro/ })
+      await expect(option).toBeVisible()
+      await expect(page.getByText('Searching tickers…')).toHaveCount(0)
+      await input.press('Enter')
+      await expect(page).not.toHaveURL(/[?&]t=/)
+      await input.press('ArrowDown')
+      await input.press('Enter')
+      await expect(page).toHaveURL(/[?&]t=FRED(:|%3A)UNRATE,GLD&/)
+    })
+
     test('the command palette waits for a fred: id that a built-in series only starts with', async ({
       page,
     }) => {

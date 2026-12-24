@@ -125,13 +125,16 @@ export default function CommandPalette({
   const orderedItems = useStableList(trimmedQuery, rankedItems, keepIndexRef, keepPaletteItems)
   const sections = useMemo(() => groupPaletteRuns(orderedItems), [orderedItems])
 
-  // A search result that a FRED id typed in full may still outrank is no default for Enter.
+  // A search result that a FRED id typed in full may still outrank is no default for Enter. After
+  // "fred:" only a series is: a watchlist that holds the typed one would replace the basket.
   const topItem = orderedItems[0]
+  const isFredQuery = /^fred:/i.test(trimmedQuery)
   const isTopSettled =
-    !isWaitingForRemote ||
-    topItem?.payload.kind !== 'asset' ||
-    (!/^fred:/i.test(trimmedQuery) && staticItems.some((item) => item.id === topItem.id)) ||
-    isFirstOptionFinal(topItem.payload, trimmedQuery)
+    topItem?.payload.kind === 'asset'
+      ? !isWaitingForRemote ||
+        (!isFredQuery && staticItems.some((item) => item.id === topItem.id)) ||
+        isFirstOptionFinal(topItem.payload, trimmedQuery)
+      : !isFredQuery
   const activeIndex =
     chosenIndex !== null && chosenIndex < orderedItems.length
       ? chosenIndex
