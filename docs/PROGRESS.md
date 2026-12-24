@@ -3,9 +3,10 @@
 ## Status
 Branch `improvements` (local, never pushed, not merged). Tasks 1-32 of `docs/ROADMAP.md` are done.
 Verified 2026-12-23 at `40d331f`: 674 backend tests, 261 frontend tests, 60 Playwright E2E tests, build, production stack.
-Upgrade from `main` last checked at `1e01459` (before FRED search, ingest locks and currency support).
-Not reviewed: `8d36b4d` and `7bea6f8` (last fix round). Not re-run since: PDF pagination sweep.
-Work was stopped here at the user's request.
+Reviewed 2026-12-23: `8d36b4d` and `7bea6f8`; nothing blocking, minor findings under Open items.
+Upgrade from `main` passed at `f528b08` (same code as `40d331f`). Not re-run since: PDF pagination sweep.
+
+Upgrade test: a `main` worktree run as project `mlupgrade` on copies of the old `market-lens-*` images, five tickers loaded, then `git checkout --detach improvements` and `up -d --build -V` without a `down`. Old rows unchanged; schema matches a fresh install; currency, T-bill Sharpe, presets, stress, lead/lag, FRED search, shared jobs, backend restart and a browser smoke test passed; no errors in the logs.
 
 - [x] Task 1 statistics
 - [x] Task 2 ingestion/backend
@@ -77,6 +78,10 @@ Judgment calls (cost if wrong):
 - A stress benchmark outside the basket has no chip; its status shows only in the heatmap card.
 - With monthly data, the portfolio's start notice can name the monthly series for a gap of about a month.
 - `ALLOWED_HOSTS` cannot hold IPv6 addresses (Starlette splits the Host header at the first colon).
+- Heatmap, Stress/Calm view: the screen-reader cell label gives both values but not their difference (the visible readout does).
+- No test keeps a small (5-12%) bad exchange-rate quote that is fully reversed apart from one that is 70-90% reversed; the latter is now kept (see Decisions).
+- A ticker with no rows from the provider gets no `fetch_log` row, so every load queues it again (older behaviour; the hourly currency retry does not cover it).
+- `Plot.tsx` uses the class `ml-plot-inner` on two nested elements; some cases in `test_real_moves_of_exchange_rates_are_kept` expect a drop.
 - `/correlations/leadlag` is the slowest endpoint (about 1.1 s for 25 assets over 5Y when not cached), mostly in the per-lag correlations.
 - 25 new assets load in about 5 s into an empty database. Databases created before Task 18 get one-year chunks for new dates at startup, but keep the weekly `price_data` chunks they already have, so writes to those dates stay slower.
 - Only loads of the same ticker and the same range share a job; overlapping ranges, and the daily refresh, do not.
@@ -90,11 +95,11 @@ Judgment calls (cost if wrong):
 - The branch `improvements` is not pushed and not merged.
 - To upgrade a running install: `docker compose up -d --build -V`.
 - Ports now bind to 127.0.0.1. For LAN access set `BIND_ADDRESS` and `ALLOWED_HOSTS`.
-- Not tested: a database created by an older TimescaleDB image, which the existing `market-lens` volume may be.
+- The existing `market-lens` database was made with the TimescaleDB image the upgrade test used, so no older-image case applies. The test did not use your data: back up before upgrading anyway.
 - Test leftovers safe to remove by hand: `mlverify_pgdata` volume, `mlverify`/`mlfresh`/`mlprod` images, some unlabelled dangling volumes (check before removing; do not `docker volume prune` blindly).
 
 ## Next steps
-None in flight. Before merging: review the two commits above and repeat the upgrade test from `main`.
+None in flight. Merging `improvements` into `main` is the user's call.
 
 - [x] Task 13 fresh-data skip
 - [x] Task 14 rate-kind CSV imports
