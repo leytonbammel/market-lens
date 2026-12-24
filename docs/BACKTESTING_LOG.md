@@ -56,10 +56,8 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
   shown below, full highlighting, and undo of a completion in one step.
 - Portfolio tab: "Test in Backtest" opens the weights set there as a strategy, and says when they were
   fitted to the same prices.
-
-## In progress
-- Blocks: "1.5 times" the right-hand value (`times`) and "on any of the last N bars" (`within`). Script to
-  blocks reads both already; the builder does not write them yet.
+- Blocks can say "1.5 × average volume" and "on any of the last 5 bars"; Volume breakout is a blocks
+  template now. 1,000 random strategies with both came back from script to blocks identical.
 
 ## Ideas, by value
 - Open, high and low prices: intraday stops and fills at the open. Needs a database change.

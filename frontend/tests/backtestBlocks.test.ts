@@ -1591,7 +1591,7 @@ describe('condition times and within (Task 13)', () => {
     expect(items[0].times).toBe(1.5)
     expect(items[0].days).toBe(5)
     expect(items[0].within).toBe(true)
-    expect(items[1].times).toBeUndefined()
+    expect(items[1].times).toBe(1)
     expect(items[1].days).toBeUndefined()
     expect(items[1].within).toBeUndefined()
     expect(items[2].times).toBeUndefined()
