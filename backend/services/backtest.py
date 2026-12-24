@@ -31,6 +31,7 @@ class Settings:
     fixed_fee: float = 0.0  # per trade, in money
     fill: str = "next"  # or "same"
     delay: int = 0  # further bars between a decision and its fill
+    offset: int = 0  # trading days into each period on which a schedule acts
     max_leverage: float = 1.0
     allow_short: bool = False
     borrow_rate: float = 0.03
@@ -149,6 +150,10 @@ def _new_periods(index: pd.DatetimeIndex, every: str) -> np.ndarray:
     period = {"weekly": "W", "monthly": "M", "quarterly": "Q", "yearly": "Y"}[every]
     code = index.to_period(period).asi8
     return np.concatenate([[False], code[1:] != code[:-1]]) if len(code) else np.zeros(0, bool)
+
+
+def schedule_of(program: Program) -> str:
+    return program.rebalance or ("monthly" if program.target is not None else "signal")
 
 
 def _first_known(program: Program, rows: np.ndarray) -> int:
@@ -331,8 +336,10 @@ def simulate(
     if program.allocate == "inverse_volatility":
         volatility = _volatility(market, program.allocate_window)[rows]
 
-    schedule = program.rebalance or ("monthly" if target is not None else "signal")
+    schedule = schedule_of(program)
     resizes = np.zeros(size, bool) if schedule == "signal" else _new_periods(index, schedule)
+    if settings.offset and schedule not in ("signal", "daily"):
+        resizes = np.concatenate([np.zeros(settings.offset, bool), resizes])[:size]
     if target is not None:
         goals = np.nan_to_num(target)
         if not settings.allow_short and (goals < 0).any():

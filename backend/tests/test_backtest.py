@@ -95,6 +95,17 @@ def test_monthly_targets_are_decided_on_the_first_day_of_a_month():
     assert (np.flatnonzero(result.traded) == np.flatnonzero(decided[:-1]) + 1).all()
 
 
+def test_the_day_of_the_month_can_be_moved():
+    columns = {"A": walk(DAYS, 1), "B": walk(DAYS, 2)}
+    result = simulated(columns, "target(0.5)", replace(FREE, offset=5))
+    first = np.flatnonzero(np.diff(result.index.to_period("M").asi8)) + 1
+    assert (np.flatnonzero(result.traded)[1:] == first[: len(np.flatnonzero(result.traded)) - 1] + 6).all()
+    frame = pd.DataFrame(columns)
+    out = backtest_checks.stress(frame, {}, ["A", "B"], [], "target(0.5)", {}, FREE,
+                                 DAYS[0].date(), DAYS[-1].date(), None)
+    assert [len(g["rows"]) for g in out["groups"] if g["id"] == "schedule"] == [3]
+
+
 SCRIPTS = [
     "enter(close > sma(close, 20))",
     "enter(crosses_above(sma(close, 5), sma(close, 20)))\nexit(rsi(close, 5) > 70)\nallocate('held')",

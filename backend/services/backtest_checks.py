@@ -13,7 +13,7 @@ from scipy.stats import norm
 from services import stats
 from services.backtest import (
     HOLD_SCRIPT, MIN_RETURNS, Market, Settings, _line, _trade_summary, build_market, measure,
-    prepare, simulate,
+    prepare, schedule_of, simulate,
 )
 from services.backtest_lang import Context, ScriptError, parse, run
 
@@ -216,6 +216,13 @@ def stress(
     add("delay", [
         (f"{n} day{'s' if n > 1 else ''} later", outcome(market, replace(settings, delay=n), first, last))
         for n in (1, 2, 5)
+    ])
+    every = {"weekly": (1, 2, 3), "monthly": (5, 10, 15), "quarterly": (10, 21, 42),
+             "yearly": (21, 63, 126)}.get(schedule_of(prepared.program), ())
+    add("schedule", [
+        (f"{n} trading day{'s' if n > 1 else ''} into the period",
+         outcome(market, replace(settings, offset=n), first, last))
+        for n in every
     ])
     middle = [int(r) for r in np.linspace(first, last, 4)]
     if (market.index[last] - market.index[first]).days >= 3 * stats.MIN_ANNUALISE_DAYS:
