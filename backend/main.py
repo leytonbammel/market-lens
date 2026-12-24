@@ -1,10 +1,14 @@
 import logging
+import math
 import os
 import re
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import JSONResponse
 from db.timescale import init_db
 from routers import assets, backtest, correlations, pairs, macro, portfolio, uploads
 
@@ -69,6 +73,21 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="MarketLens API", version="0.1.0", lifespan=lifespan)
+
+
+def _finite(value):
+    if isinstance(value, dict):
+        return {k: _finite(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_finite(v) for v in value]
+    return None if isinstance(value, float) and not math.isfinite(value) else value
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_: Request, exc: RequestValidationError) -> JSONResponse:
+    """The usual answer, which repeats the input: a NaN there cannot be written as JSON."""
+    return JSONResponse({"detail": _finite(jsonable_encoder(exc.errors()))}, status_code=422)
+
 
 app.add_middleware(
     CORSMiddleware,

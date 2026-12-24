@@ -257,6 +257,22 @@ def test_a_sweep_that_takes_too_long_to_check_is_stopped(monkeypatch):
         backtest_run.widest('n = param("N", 5, 1, 50)\ntarget(sma(close, n))', {}, {"N": [5, 6]})
 
 
+@pytest.mark.parametrize("body", [
+    '{"script": "target(1)", "tickers": ["SPY"], "start": "2020-01-01", "end": "2021-01-01",'
+    ' "settings": {"fee": NaN}}',
+    '{"script": "target(1)", "tickers": ["SPY"], "start": "2020-01-01", "end": "2021-01-01",'
+    ' "settings": {"asset_costs": {"SPY": Infinity}}}',
+])
+def test_numbers_that_are_not_finite_are_refused(body):
+    from fastapi.testclient import TestClient
+
+    import main
+    client = TestClient(main.app, base_url="http://localhost", raise_server_exceptions=False)
+    answer = client.post("/backtest", content=body, headers={"content-type": "application/json"})
+    assert answer.status_code == 422
+    assert "finite" in json.dumps(answer.json()) or "less than" in json.dumps(answer.json())
+
+
 SCRIPTS = [
     "enter(close > sma(close, 20))",
     "enter(crosses_above(sma(close, 5), sma(close, 20)))\nexit(rsi(close, 5) > 70)\nallocate('held')",

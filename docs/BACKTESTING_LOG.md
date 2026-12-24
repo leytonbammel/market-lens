@@ -38,4 +38,3 @@ Real data for trying things out: containers `mlbt-db` (5442) and `mlbt-redis` (6
 
 ## Known limits
 - A test that ends inside a halt of more than 10 days closes that asset as "no more prices".
-- `NaN` typed into a raw API request returns 500 instead of 422. The page cannot send it.
