@@ -152,3 +152,5 @@ Expiring lock per ticker and range so duplicate loads return the existing job; a
 
 ### Task 27: Small items
 Calendar Returns "Show all" / clear scroll cue (390px hides that more rows exist); printable portfolio report keeping all caveats.
+
+Also in Task 27 (from the search review): FRED HTTP 429 in observation fetch is retryable, not non-retryable; a Yahoo 400 search result is cached for 120 s only (not 24 h); FRED search keeps the successful half if one of its two calls fails; `q` has max_length=100 and a blank query returns [] without calling providers.
