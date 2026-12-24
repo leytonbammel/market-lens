@@ -1,8 +1,8 @@
 # Progress
 
 ## Status
-Branch `improvements` (local, never pushed, not merged). Tasks 1-30 of `docs/ROADMAP.md` are done.
-Verified 2026-12-23 after Task 30: 668 backend tests, 254 frontend tests, 41 Playwright E2E tests, build, live development stack. The production stack was last checked at 83198ac.
+Branch `improvements` (local, never pushed, not merged). Tasks 1-32 of `docs/ROADMAP.md` are done.
+Verified 2026-12-23 after Tasks 31 and 32: 668 backend tests, 261 frontend tests, 57 Playwright E2E tests (including axe accessibility audit across all five views and both themes), build, and Chromium PDF print pagination check. The production stack was last checked at 83198ac.
 Upgrade from `main` last checked at `1e01459` (before FRED search and ingest locks).
 
 - [x] Task 1 statistics
@@ -62,7 +62,6 @@ Judgment calls (cost if wrong):
 - The preset holdout is one 70/30 split plus up to five walk-forward tests (either mix can still win by chance).
 
 ## Open items
-- Printed report: the Calendar Returns heading can land on the page before its table (`styles.css`, `#portfolio-calendar.card`).
 - The currency of an imported CSV series is not asked for, so it is not converted; the notice names it beside a series of known currency.
 - The currency choice appears only when currencies mix or one is chosen; a basket in one currency can be converted with `cur=EUR` in the link.
 - Converted daily figures mix closing times (Tokyo closes hours before the daily exchange rate), which affects same-day correlations and lead/lag most.
@@ -78,13 +77,13 @@ Judgment calls (cost if wrong):
 - `/correlations/leadlag` is the slowest endpoint (about 1.1 s for 25 assets over 5Y when not cached), mostly in the per-lag correlations.
 - 25 new assets load in about 5 s into an empty database. Databases created before Task 18 get one-year chunks for new dates at startup, but keep the weekly `price_data` chunks they already have, so writes to those dates stay slower.
 - Only loads of the same ticker and the same range share a job; overlapping ranges, and the daily refresh, do not.
-- Printed cards never split, so a page can end in white space, and the Calendar Returns heading can print on the page before its table.
+- Printed cards never split, so a page can end in white space (Calendar Returns splits across pages while keeping its heading with the table).
 - Print, like the browser's own Ctrl+P, is laid out for the Portfolio view only.
 - Walk-forward tests share one history and overlap in what they fit to, so they are not independent.
 - Preset messages (what the weights were fitted to) are not kept over a reload; the weights are.
 
 ## Report for the user
-- What changed: all of Tasks 1-30 below (statistics fixes, speed, new views, portfolio tools, FRED search, CSV import, production setup). Details in `docs/NOTES.md`; judgment calls under Decisions.
+- What changed: all of Tasks 1-32 below (statistics fixes, speed, new views, portfolio tools, FRED search, CSV import, accessibility pass, production setup). Details in `docs/NOTES.md`; judgment calls under Decisions.
 - The branch `improvements` is not pushed and not merged.
 - To upgrade a running install: `docker compose up -d --build -V`.
 - Ports now bind to 127.0.0.1. For LAN access set `BIND_ADDRESS` and `ALLOWED_HOSTS`.
@@ -92,7 +91,7 @@ Judgment calls (cost if wrong):
 - Test leftovers safe to remove by hand: `mlverify_pgdata` volume, `mlverify`/`mlfresh`/`mlprod` images, some unlabelled dangling volumes (check before removing; do not `docker volume prune` blindly).
 
 ## Next steps
-Wave 10 in `docs/ROADMAP.md` (small items, accessibility). Re-run the production check after it.
+All planned tasks in `docs/ROADMAP.md` are complete. Re-run the production stack check when ready.
 
 - [x] Task 13 fresh-data skip
 - [x] Task 14 rate-kind CSV imports
@@ -116,5 +115,5 @@ Wave 10 in `docs/ROADMAP.md` (small items, accessibility). Re-run the production
 - [x] Review fixes for Task 28: bad rates at range ends and in short runs, unknown currencies, gauges, failed currency requests
 - [x] Palette: a watchlist is never the default for a typed `fred:` id
 - [x] Task 30 risk-free rate
-- [ ] Task 31 small items
-- [ ] Task 32 accessibility
+- [x] Task 31 small items
+- [x] Task 32 accessibility
