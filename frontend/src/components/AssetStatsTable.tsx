@@ -122,7 +122,7 @@ export default function AssetStatsTable() {
             className="btn btn-sm"
             onClick={handleExportCsv}
             disabled={isPlaceholderData}
-            aria-label="Export asset summary statistics as CSV"
+            aria-label="Export CSV (asset summary statistics)"
           >
             Export CSV
           </button>
@@ -145,7 +145,12 @@ export default function AssetStatsTable() {
         </div>
       )}
 
-      <div className="table-scroll">
+      <div
+        className="table-scroll"
+        role="region"
+        aria-label="Asset summary statistics"
+        tabIndex={0}
+      >
         <table className="stats-table stats-table--sticky-col">
           <thead>
             <tr>

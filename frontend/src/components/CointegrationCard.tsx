@@ -3,9 +3,11 @@ import { useCointegration } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
 import { useAwaitingTickers } from '../hooks/useAwaitingTickers.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
+import { buildSpreadAlt } from '../utils/chartAlt.ts'
 import { formatSigned, formatSmall } from '../utils/numbers.ts'
 import { shouldHideWeekends } from '../utils/pairChart.ts'
 import Card from './Card.tsx'
+import ChartDataTable from './ChartDataTable.tsx'
 import MethodDisclosure from './MethodDisclosure.tsx'
 import Plot from './Plot.tsx'
 
@@ -113,6 +115,11 @@ export default function CointegrationCard() {
     }
   }, [focusPair, data, tokens])
 
+  const spreadAlt = useMemo(
+    () => (focusPair && data && hasSpread ? buildSpreadAlt(focusPair, data) : null),
+    [focusPair, data, hasSpread]
+  )
+
   let status: 'ready' | 'loading' | 'empty' | 'error' = 'ready'
   if (!focusPair) {
     status = 'empty'
@@ -206,8 +213,15 @@ export default function CointegrationCard() {
                 data={spreadPlotData}
                 layout={spreadPlotLayout}
                 className="ml-plot-wrap--spread"
+                ariaLabel={
+                  focusPair
+                    ? `Spread z-score chart for ${focusPair.a} on ${focusPair.b}`
+                    : 'Spread z-score chart'
+                }
+                ariaDescription={spreadAlt?.summary}
                 revision={`spread-${focusPair?.a ?? ''}-${focusPair?.b ?? ''}-${data.spread.dates.length}`}
               />
+              <ChartDataTable alt={spreadAlt} />
               <p className="descriptive-note">
                 In-sample residual; historical statistical measure only, not a trading signal.
               </p>

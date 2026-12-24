@@ -216,7 +216,131 @@ export function moveHeatmapCursor(
       return { row, col: 0 }
     case 'End':
       return { row, col: size - 1 }
+    case 'PageUp':
+      return { row: 0, col }
+    case 'PageDown':
+      return { row: size - 1, col }
     default:
       return current
   }
+}
+
+export interface HeatmapCellDetails {
+  rowTicker: string
+  colTicker: string
+  value: number | null
+  mode: HeatmapViewMode
+  metricLabel: string
+  /** Normal-regime details */
+  observations?: number | null
+  delta?: number | null
+  /** Stress-regime details */
+  stressValue?: number | null
+  calmValue?: number | null
+  stressObs?: number | null
+  calmObs?: number | null
+}
+
+/** Accessible name for a focusable heatmap cell button in the keyboard grid / table. */
+export function formatHeatmapCellAriaLabel(details: HeatmapCellDetails): string {
+  const { rowTicker, colTicker, value, mode, metricLabel } = details
+  const valText =
+    value !== null && Number.isFinite(value) ? formatHeatmapCellText(value, mode) : 'unavailable'
+  if (rowTicker === colTicker) {
+    return `${rowTicker} diagonal cell, ${metricLabel} ${valText}`
+  }
+  const parts: string[] = [`${rowTicker} versus ${colTicker}`, `${metricLabel} ${valText}`]
+  if (details.stressValue !== undefined || details.calmValue !== undefined) {
+    const sStr =
+      details.stressValue !== null && details.stressValue !== undefined
+        ? formatFixed(details.stressValue, 2)
+        : 'n/a'
+    const cStr =
+      details.calmValue !== null && details.calmValue !== undefined
+        ? formatFixed(details.calmValue, 2)
+        : 'n/a'
+    parts.push(`stress ${sStr} (n=${details.stressObs ?? 0})`)
+    parts.push(`calm ${cStr} (n=${details.calmObs ?? 0})`)
+  } else {
+    if (details.delta !== null && details.delta !== undefined && Number.isFinite(details.delta)) {
+      parts.push(`change vs prior ${formatSigned(details.delta, 2)}`)
+    }
+    if (details.observations !== null && details.observations !== undefined) {
+      parts.push(`${details.observations} observations`)
+    }
+  }
+  parts.push('press Enter to inspect pair')
+  return parts.join(', ')
+}
+
+/** Compact visible readout shown below the heatmap when navigating cells by keyboard. */
+export function formatHeatmapCellReadout(details: HeatmapCellDetails): string {
+  const { rowTicker, colTicker, value, mode } = details
+  const valText =
+    value !== null && Number.isFinite(value) ? formatHeatmapCellText(value, mode) : 'n/a'
+  if (rowTicker === colTicker) {
+    return `${rowTicker} × ${colTicker} (diagonal) · ${valText}`
+  }
+  if (details.stressValue !== undefined || details.calmValue !== undefined) {
+    const sStr =
+      details.stressValue !== null && details.stressValue !== undefined
+        ? formatFixed(details.stressValue, 2)
+        : 'n/a'
+    const cStr =
+      details.calmValue !== null && details.calmValue !== undefined
+        ? formatFixed(details.calmValue, 2)
+        : 'n/a'
+    return `${rowTicker} × ${colTicker} · Stress ${sStr} (n=${details.stressObs ?? 0}) · Calm ${cStr} (n=${details.calmObs ?? 0}) · Diff ${valText} · Enter to inspect`
+  }
+  const parts = [`${rowTicker} × ${colTicker}`, `${mode === 'change' ? 'Δ' : 'ρ'} = ${valText}`]
+  if (mode === 'corr' && details.delta !== null && details.delta !== undefined && Number.isFinite(details.delta)) {
+    parts.push(`Δ prior = ${formatSigned(details.delta, 2)}`)
+  }
+  if (details.observations !== null && details.observations !== undefined) {
+    parts.push(`n = ${details.observations}`)
+  }
+  parts.push('Enter to inspect')
+  return parts.join(' · ')
+}
+
+/** Concise plain-English summary of a correlation matrix for screen readers and table caption context. */
+export function describeHeatmapSummary(
+  tickers: readonly string[],
+  values: Record<string, Record<string, number | null>>,
+  mode: HeatmapViewMode,
+  title: string
+): string {
+  if (tickers.length < 2) return `${title}.`
+  let minVal = Infinity
+  let maxVal = -Infinity
+  let minPair: [string, string] | null = null
+  let maxPair: [string, string] | null = null
+  let pairCount = 0
+
+  for (let i = 0; i < tickers.length; i += 1) {
+    for (let j = i + 1; j < tickers.length; j += 1) {
+      const a = tickers[i]
+      const b = tickers[j]
+      const v = values[a]?.[b]
+      if (typeof v !== 'number' || !Number.isFinite(v)) continue
+      pairCount += 1
+      if (v > maxVal) {
+        maxVal = v
+        maxPair = [a, b]
+      }
+      if (v < minVal) {
+        minVal = v
+        minPair = [a, b]
+      }
+    }
+  }
+
+  if (pairCount === 0 || !maxPair || !minPair) {
+    return `${title} across ${tickers.length} assets. No pairwise values available.`
+  }
+  return (
+    `${title} across ${tickers.length} assets (${pairCount} pairs). ` +
+    `Highest: ${maxPair[0]} × ${maxPair[1]} (${formatHeatmapCellText(maxVal, mode)}). ` +
+    `Lowest: ${minPair[0]} × ${minPair[1]} (${formatHeatmapCellText(minVal, mode)}).`
+  )
 }

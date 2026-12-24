@@ -68,8 +68,10 @@ import { formatPrintCurrency } from '../utils/currency.ts'
 import { todayIso } from '../utils/dates.ts'
 import { formatSharpeLabel } from '../utils/riskFree.ts'
 import { getPortfolioSections } from '../utils/sections.ts'
+import { buildPortfolioChartAlt, buildRiskContributionAlt } from '../utils/chartAlt.ts'
 import CalendarReturnsCard from './CalendarReturnsCard.tsx'
 import Card from './Card.tsx'
+import ChartDataTable from './ChartDataTable.tsx'
 import HoldoutCheck from './HoldoutCheck.tsx'
 import MethodDisclosure from './MethodDisclosure.tsx'
 import Plot from './Plot.tsx'
@@ -618,6 +620,16 @@ export default function PortfolioView({
     }
   }, [hasSeries, hasRiskData, riskRows, tokens])
 
+  const valueChartAlt = useMemo(
+    () => (data && hasSeries ? buildPortfolioChartAlt(data, chartMode) : null),
+    [data, hasSeries, chartMode]
+  )
+
+  const riskChartAlt = useMemo(
+    () => (hasSeries && hasRiskData && riskRows.length > 0 ? buildRiskContributionAlt(riskRows) : null),
+    [hasSeries, hasRiskData, riskRows]
+  )
+
   let valueCardStatus: 'ready' | 'loading' | 'empty' | 'error' = 'ready'
   let loadingMessage = 'Computing portfolio history…'
   let valueEmptyMessage = 'Add assets and assign positive weights to view portfolio history.'
@@ -830,7 +842,12 @@ export default function PortfolioView({
                 <span className="notice-banner-tag">
                   {getPresetSampleTag(presetSampleStatus)}
                 </span>
-                <span className="notice-banner-text">{formatPresetBasis(activePreset)}</span>
+                <span className="notice-banner-text">
+                  {formatPresetBasis(
+                    activePreset,
+                    excludedList.filter((item) => !isExclusionPending(item, awaitingTickers))
+                  )}
+                </span>
               </div>
             )}
 
@@ -974,7 +991,10 @@ export default function PortfolioView({
                         )
                       </React.Fragment>
                     ))}
-                    . Remaining weights are renormalised.
+                    .
+                    {Object.keys(data?.weights ?? {}).length > 0
+                      ? ' Remaining weights are renormalised.'
+                      : ''}
                   </span>
                 </div>
               )}
@@ -1216,8 +1236,15 @@ export default function PortfolioView({
                   data={valuePlotData}
                   layout={valuePlotLayout}
                   className="ml-plot-wrap--portfolio"
+                  ariaLabel={
+                    chartMode === 'drawdown'
+                      ? 'Portfolio drawdown chart'
+                      : 'Portfolio growth of 100 chart'
+                  }
+                  ariaDescription={valueChartAlt?.summary}
                   revision={`port-val-${chartMode}-${actualStart}-${actualEnd}-${data.dates.length}-${committedWeights.join(',')}-${hasComparison && comparison ? `${comparison.ticker}:${comparison.dates[0]}:${comparison.dates.length}:${comparison.index[comparison.index.length - 1]}` : ''}`}
                 />
+                <ChartDataTable alt={valueChartAlt} />
 
                 <p className="descriptive-note">
                   Before trading costs, financing, or cash. Analytical summary only, not investment
@@ -1275,9 +1302,12 @@ export default function PortfolioView({
                     data={riskPlotData}
                     layout={riskPlotLayout}
                     className="ml-plot-wrap--risk"
+                    ariaLabel="Risk contribution versus portfolio weight chart"
+                    ariaDescription={riskChartAlt?.summary}
                     revision={`port-risk-${riskRows.map((r) => `${r.ticker}:${r.weightPct.toFixed(2)}:${r.riskPct?.toFixed(2) ?? 'n'}`).join(',')}`}
                   />
                 </div>
+                <ChartDataTable alt={riskChartAlt} />
                 <p className="descriptive-note">Historical observation only.</p>
                 <MethodDisclosure>
                   <p>

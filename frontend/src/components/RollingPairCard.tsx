@@ -3,9 +3,11 @@ import { useRollingPair } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
 import { useAwaitingTickers } from '../hooks/useAwaitingTickers.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
+import { buildRollingPairAlt } from '../utils/chartAlt.ts'
 import { formatSigned, formatSmall } from '../utils/numbers.ts'
 import { shouldHideWeekends } from '../utils/pairChart.ts'
 import Card from './Card.tsx'
+import ChartDataTable from './ChartDataTable.tsx'
 import Plot from './Plot.tsx'
 
 function latestFinite(values: (number | null)[] | undefined): number | null {
@@ -130,6 +132,14 @@ export default function RollingPairCard() {
     }
   }, [focusPair, data, tokens])
 
+  const chartAlt = useMemo(
+    () =>
+      focusPair && data && data.dates.length > 0
+        ? buildRollingPairAlt(focusPair, data, windowDays)
+        : null,
+    [focusPair, data, windowDays]
+  )
+
   let status: 'ready' | 'loading' | 'empty' | 'error' = 'ready'
   let emptyMessage = 'Select a pair to inspect rolling correlation and beta.'
   if (!focusPair) {
@@ -187,6 +197,12 @@ export default function RollingPairCard() {
           data={corrPlotData}
           layout={corrPlotLayout}
           className="ml-plot-wrap--rolling-corr"
+          ariaLabel={
+            focusPair
+              ? `Rolling correlation chart for ${focusPair.a} and ${focusPair.b}`
+              : 'Rolling correlation chart'
+          }
+          ariaDescription={chartAlt?.corrSummary}
           revision={`corr-${focusPair?.a ?? ''}-${focusPair?.b ?? ''}-${windowDays}-${data?.dates.length ?? 0}`}
         />
       </div>
@@ -202,9 +218,16 @@ export default function RollingPairCard() {
           data={betaPlotData}
           layout={betaPlotLayout}
           className="ml-plot-wrap--rolling-beta"
+          ariaLabel={
+            focusPair
+              ? `Rolling beta chart for ${focusPair.a} on ${focusPair.b}`
+              : 'Rolling beta chart'
+          }
+          ariaDescription={chartAlt?.betaSummary}
           revision={`beta-${focusPair?.a ?? ''}-${focusPair?.b ?? ''}-${windowDays}-${data?.dates.length ?? 0}`}
         />
       </div>
+      <ChartDataTable alt={chartAlt} />
     </Card>
   )
 }

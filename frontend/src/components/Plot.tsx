@@ -1,4 +1,4 @@
-import React, { Component, Suspense, lazy, useEffect, useMemo, useRef } from 'react'
+import React, { Component, Suspense, lazy, useEffect, useId, useMemo, useRef } from 'react'
 import { useIsPrinting } from '../hooks/useIsPrinting.ts'
 import { ChartTokens, useChartTokens } from '../hooks/useTheme.ts'
 
@@ -75,6 +75,9 @@ export interface PlotProps {
   layout?: Record<string, unknown>
   config?: Record<string, unknown>
   className?: string
+  ariaLabel?: string
+  ariaDescription?: string
+  decorative?: boolean
   onClick?: (event: unknown) => void
   onGraphDiv?: (div: HTMLElement | null) => void
   revision?: string | number
@@ -107,6 +110,9 @@ export default function Plot({
   layout = EMPTY_LAYOUT,
   config,
   className,
+  ariaLabel,
+  ariaDescription,
+  decorative = false,
   onClick,
   onGraphDiv,
   revision,
@@ -114,11 +120,12 @@ export default function Plot({
   const tokens = useChartTokens()
   const isPrinting = useIsPrinting()
   const dataRevisionRef = useRef(0)
+  const descId = useId()
 
   const dataRevision = useMemo(() => {
     dataRevisionRef.current += 1
     return dataRevisionRef.current
-  }, [data, layout, tokens, revision])
+  }, [data, layout, tokens, revision, isPrinting])
 
   useEffect(() => {
     return () => {
@@ -184,31 +191,46 @@ export default function Plot({
     [config]
   )
 
+  const hasAccessibleImage = Boolean(ariaLabel || ariaDescription)
+  const hideSvgTree = hasAccessibleImage || decorative
+
   return (
-    <div className={className ? `ml-plot-wrap ${className}` : 'ml-plot-wrap'}>
+    <div
+      className={className ? `ml-plot-wrap ${className}` : 'ml-plot-wrap'}
+      role={hasAccessibleImage ? 'img' : undefined}
+      aria-label={ariaLabel}
+      aria-describedby={ariaDescription ? descId : undefined}
+    >
+      {ariaDescription ? (
+        <span id={descId} className="sr-only">
+          {ariaDescription}
+        </span>
+      ) : null}
       <PlotErrorBoundary>
-        <Suspense
-          fallback={
-            <div className="ml-plot-loading" role="status" aria-live="polite">
-              Loading chart…
-            </div>
-          }
-        >
-          <LazyPlotlyChart
-            data={data}
-            layout={mergedLayout}
-            config={mergedConfig}
-            useResizeHandler={true}
-            className="ml-plot"
-            onClick={onClick}
-            onInitialized={(_figure: unknown, graphDiv: HTMLElement) => {
-              onGraphDiv?.(graphDiv)
-            }}
-            onUpdate={(_figure: unknown, graphDiv: HTMLElement) => {
-              onGraphDiv?.(graphDiv)
-            }}
-          />
-        </Suspense>
+        <div className="ml-plot-inner" aria-hidden={hideSvgTree || undefined}>
+          <Suspense
+            fallback={
+              <div className="ml-plot-loading" role="status" aria-live="polite">
+                Loading chart…
+              </div>
+            }
+          >
+            <LazyPlotlyChart
+              data={data}
+              layout={mergedLayout}
+              config={mergedConfig}
+              useResizeHandler={true}
+              className="ml-plot"
+              onClick={onClick}
+              onInitialized={(_figure: unknown, graphDiv: HTMLElement) => {
+                onGraphDiv?.(graphDiv)
+              }}
+              onUpdate={(_figure: unknown, graphDiv: HTMLElement) => {
+                onGraphDiv?.(graphDiv)
+              }}
+            />
+          </Suspense>
+        </div>
       </PlotErrorBoundary>
     </div>
   )

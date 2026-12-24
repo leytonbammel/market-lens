@@ -81,7 +81,7 @@ export default function SummaryCard() {
           key={index}
           type="button"
           className="summary-pair-btn mono"
-          aria-label={`Inspect pair ${seg.a} and ${seg.b}`}
+          aria-label={`${seg.a} × ${seg.b} — inspect pair`}
           onClick={() => selectPair({ a: seg.a, b: seg.b })}
         >
           {seg.a} × {seg.b}

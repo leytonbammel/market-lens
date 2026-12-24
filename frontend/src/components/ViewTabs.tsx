@@ -83,13 +83,13 @@ export default function ViewTabs({
           type="button"
           className="btn btn-sm cmd-trigger"
           onClick={onOpenPalette}
-          aria-label={`Open command palette (${shortcutLabel})`}
           aria-haspopup="dialog"
           aria-expanded={paletteOpen}
           title={`Command palette (${shortcutLabel})`}
         >
           <span className="cmd-trigger-text">Commands</span>
           <kbd className="kbd-key">{shortcutLabel}</kbd>
+          <span className="sr-only"> — open command palette</span>
         </button>
       </div>
     </nav>

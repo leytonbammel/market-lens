@@ -211,7 +211,10 @@ test.describe('MarketLens smoke suite', () => {
     await expect(page.getByLabel('Weight for TLT')).toHaveValue('30')
     await expect(page.getByLabel('Weight for FRED:DGS10')).toHaveValue('0')
     const basis = page.getByText(/Minimum variance, fitted to 105 daily returns, 2025-07-01 to 2025-12-01/)
-    await expect(basis).toContainText('Set to 0: FRED:DGS10')
+    await expect(basis).toBeVisible()
+    // FRED:DGS10 is already listed in the portfolio Excluded banner, so it is not duplicated here.
+    await expect(basis).not.toContainText('Set to 0: FRED:DGS10')
+    await expect(page.getByText(/Omitted from portfolio:.*FRED:DGS10/)).toHaveCount(1)
     await expect(page.getByText(/not investment advice\./i).first()).toBeVisible()
     await expect(page).toHaveURL(/[?&]w_p=70,30,0(?:&|$)/)
 
@@ -986,6 +989,18 @@ test.describe('MarketLens smoke suite', () => {
     expect(box).not.toBeNull()
     expect(box!.x).toBeGreaterThanOrEqual(0)
     expect(box!.x + box!.width).toBeLessThanOrEqual(390)
+
+    // At 390px, ticker chips and section nav stay compact on single scrollable rows without page overflow
+    await page.keyboard.press('Escape')
+    const chipsListBox = await page.locator('.chips-list').boundingBox()
+    expect(chipsListBox).not.toBeNull()
+    expect(chipsListBox!.height).toBeLessThanOrEqual(42)
+    const sectionNavBox = await page.locator('.section-nav').first().boundingBox()
+    expect(sectionNavBox).not.toBeNull()
+    expect(sectionNavBox!.height).toBeLessThanOrEqual(46)
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+    ).toBe(true)
   })
 
   test('calendar returns shows a clear Show all cue at 390px and printable portfolio report keeps all caveats', async ({
@@ -1126,6 +1141,29 @@ test.describe('MarketLens smoke suite', () => {
     // Collapsed calendar rows expand automatically in print
     await expect(calendarCard.locator('tbody tr:visible')).toHaveCount(18)
 
+    await page.emulateMedia({ media: 'screen' })
+  })
+
+  test('print mode hides Retry buttons across cards and notices', async ({ page }) => {
+    await mockAllApiRoutes(page)
+    await page.route('**/api/portfolio?*', (route) =>
+      route.fulfill({ status: 400, json: { detail: 'Portfolio service failed' } })
+    )
+    await page.route('**/api/assets/currencies?*', (route) =>
+      route.fulfill({ status: 400, json: { detail: 'Currency lookup failed' } })
+    )
+    await page.goto('/?t=SPY,GLD&view=portfolio')
+
+    const retryButtons = page.locator('button', { hasText: /^Retry$/ })
+    await expect(retryButtons).toHaveCount(4, { timeout: 10_000 })
+    for (let i = 0; i < 4; i += 1) {
+      await expect(retryButtons.nth(i)).toBeVisible()
+    }
+
+    await page.emulateMedia({ media: 'print' })
+    for (let i = 0; i < 4; i += 1) {
+      await expect(retryButtons.nth(i)).toBeHidden()
+    }
     await page.emulateMedia({ media: 'screen' })
   })
 

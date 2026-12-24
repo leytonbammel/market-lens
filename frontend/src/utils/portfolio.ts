@@ -483,13 +483,18 @@ export function formatPresetReason(preset: WeightPresetResponse): string {
   }
 }
 
-/** What applied weights were fitted to. */
-export function formatPresetBasis(preset: WeightPresetResponse): string {
+/** What applied weights were fitted to. Omits exclusions already listed in the portfolio banner. */
+export function formatPresetBasis(
+  preset: WeightPresetResponse,
+  shownExcluded: readonly PortfolioExcludedAsset[] = []
+): string {
   const label = WEIGHT_PRESETS.find((item) => item.method === preset.method)?.label ?? preset.method
   const start = preset.start ? formatPortfolioDate(preset.start, preset.frequency) : ''
   const end = preset.end ? formatPortfolioDate(preset.end, preset.frequency) : ''
   const limit = preset.limited_by ? ` (start limited by ${preset.limited_by})` : ''
+  const alreadyShown = new Set(shownExcluded.map((item) => `${item.ticker}\u0000${item.reason}`))
   const unused = preset.excluded
+    .filter((item) => !alreadyShown.has(`${item.ticker}\u0000${item.reason}`))
     .map((item) => `${item.ticker} (${formatPortfolioExclusionReason(item.reason)})`)
     .join(', ')
   return (

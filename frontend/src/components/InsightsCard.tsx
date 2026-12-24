@@ -167,7 +167,6 @@ export default function InsightsCard() {
               type="button"
               className={active ? 'insight-tile is-selected' : 'insight-tile'}
               aria-pressed={active}
-              aria-label={`${item.label}: ${item.insight.a} and ${item.insight.b}, ${item.valueText}. Select pair.`}
               onClick={() => selectInsight(item.insight)}
             >
               <span className="insight-label">{item.label}</span>
@@ -178,11 +177,12 @@ export default function InsightsCard() {
               {item.detailText ? (
                 <span className="insight-detail mono">{item.detailText}</span>
               ) : null}
+              <span className="sr-only"> — inspect pair</span>
             </button>
           )
         })}
 
-        <div className="insight-tile insight-tile--stat" aria-label="Portfolio diversification">
+        <div className="insight-tile insight-tile--stat">
           <span className="insight-label">Diversification</span>
           {divLoading ? (
             <span className="insight-empty">Computing effective bets…</span>

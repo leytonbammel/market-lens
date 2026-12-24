@@ -444,7 +444,7 @@ export default function Dashboard() {
               className={mobileRangeOpen ? 'btn btn-active header-range-toggle' : 'btn header-range-toggle'}
               aria-expanded={mobileRangeOpen}
               aria-controls={rangePanelId}
-              aria-label={`Range and window controls (${rangeSummary})`}
+              aria-label={`Range: ${rangeSummary} — date range and window controls`}
               onClick={() => setMobileRangeOpen((prev) => !prev)}
               onKeyDown={closeRangeOnEscape}
             >

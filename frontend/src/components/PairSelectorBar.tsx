@@ -65,8 +65,8 @@ export default function PairSelectorBar() {
             onClick={swapFocusPair}
             aria-label={
               focusPair
-                ? `Swap ${focusPair.a} and ${focusPair.b}`
-                : 'Swap asset A and asset B'
+                ? `Swap A ↔ B (${focusPair.a} and ${focusPair.b})`
+                : 'Swap A ↔ B'
             }
             title="Swap A ↔ B (s)"
           >

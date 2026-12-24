@@ -9,7 +9,9 @@ import {
   formatRegressionAlpha,
   formatRegressionBeta,
 } from '../utils/scatter.ts'
+import { buildScatterAlt } from '../utils/chartAlt.ts'
 import Card from './Card.tsx'
+import ChartDataTable from './ChartDataTable.tsx'
 import Plot from './Plot.tsx'
 
 export default function PairScatterCard() {
@@ -106,6 +108,11 @@ export default function PairScatterCard() {
     }
   }, [focusPair, data, regression, tokens])
 
+  const chartAlt = useMemo(
+    () => (focusPair && data && data.points.length > 0 ? buildScatterAlt(focusPair, data) : null),
+    [focusPair, data]
+  )
+
   let status: 'ready' | 'loading' | 'empty' | 'error' = 'ready'
   let emptyMessage = 'Select a pair to inspect period changes and OLS regression fit.'
   if (!focusPair) {
@@ -148,8 +155,11 @@ export default function PairScatterCard() {
         data={plotData}
         layout={plotLayout}
         className="ml-plot-wrap--scatter"
+        ariaLabel={focusPair ? `Return scatter chart for ${focusPair.a} vs ${focusPair.b}` : 'Return scatter chart'}
+        ariaDescription={chartAlt?.summary}
         revision={`scatter-${focusPair?.a ?? ''}-${focusPair?.b ?? ''}-${data?.n ?? 0}`}
       />
+      <ChartDataTable alt={chartAlt} />
     </Card>
   )
 }

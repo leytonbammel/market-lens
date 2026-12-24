@@ -4,6 +4,9 @@ import { useChartTokens } from '../hooks/useTheme.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
 import { buildMatrixCsv, triggerCsvDownload } from '../utils/csv.ts'
 import {
+  describeHeatmapSummary,
+  formatHeatmapCellAriaLabel,
+  formatHeatmapCellReadout,
   formatHeatmapCellText,
   getHeatmapCellTextColor,
   getHeatmapLabelSpec,
@@ -11,6 +14,7 @@ import {
   getOrderedTickers,
   hasAnyOffDiagonalValue,
   HeatmapCellCoord,
+  HeatmapCellDetails,
   moveHeatmapCursor,
 } from '../utils/heatmap.ts'
 import {
@@ -91,11 +95,13 @@ export default function CorrelationHeatmap({
 
   const [isExportingPng, setIsExportingPng] = useState(false)
   const [pngError, setPngError] = useState<string | null>(null)
+  const [displayMode, setDisplayMode] = useState<'chart' | 'table'>('chart')
   const [cursor, setCursor] = useState<HeatmapCellCoord | null>(null)
   const [hasKeyboardFocus, setHasKeyboardFocus] = useState(false)
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 })
   const containerRef = useRef<HTMLDivElement>(null)
   const graphDivRef = useRef<HTMLElement | null>(null)
+  const cellRefs = useRef<Record<string, HTMLButtonElement | null>>({})
 
   const handleGraphDiv = useCallback((div: HTMLElement | null) => {
     graphDivRef.current = div
@@ -426,19 +432,29 @@ export default function CorrelationHeatmap({
     }
   }
 
-  const handleHeatmapKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+  const handleCellKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    row: number,
+    col: number
+  ) => {
     if (orderedTickers.length < 2) return
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+    if (
+      [
+        'ArrowUp',
+        'ArrowDown',
+        'ArrowLeft',
+        'ArrowRight',
+        'Home',
+        'End',
+        'PageUp',
+        'PageDown',
+      ].includes(event.key)
+    ) {
       event.preventDefault()
-      setCursor((prev) => moveHeatmapCursor(prev, event.key, orderedTickers.length))
-      return
-    }
-    if ((event.key === 'Enter' || event.key === ' ') && cursor) {
-      event.preventDefault()
-      const a = orderedTickers[cursor.row]
-      const b = orderedTickers[cursor.col]
-      if (a && b && a !== b) {
-        selectPair({ a, b })
+      const next = moveHeatmapCursor({ row, col }, event.key, orderedTickers.length)
+      if (next) {
+        setCursor(next)
+        cellRefs.current[`${next.row}-${next.col}`]?.focus()
       }
     }
   }
@@ -497,28 +513,51 @@ export default function CorrelationHeatmap({
       : 'Fewer than 2 selected assets have data in this date range.'
   }
 
-  const cursorAnnouncement =
-    hasKeyboardFocus && cursor && orderedTickers[cursor.row] && orderedTickers[cursor.col]
-      ? (() => {
-          const a = orderedTickers[cursor.row]
-          const b = orderedTickers[cursor.col]
-          const val = activeValues[a]?.[b]
-          const valLabel =
-            val !== null && val !== undefined
-              ? formatHeatmapCellText(val, cellFormatMode)
-              : 'unavailable'
-          const metricName = isStressRegime
-            ? regime === 'stress_diff'
-              ? 'stress minus calm correlation difference'
-              : `${regime}-day correlation`
-            : viewMode === 'change'
-              ? 'change versus prior window'
-              : 'correlation'
-          return a === b
-            ? `${a} diagonal cell. Move to an off-diagonal cell and press Enter to inspect a pair.`
-            : `${a} versus ${b}, ${metricName} ${valLabel}. Press Enter to inspect pair.`
-        })()
-      : ''
+  const metricName = isStressRegime
+    ? regime === 'stress_diff'
+      ? 'stress minus calm correlation difference'
+      : `${regime}-day correlation`
+    : viewMode === 'change'
+      ? 'change versus prior window'
+      : 'correlation'
+
+  const getCellDetails = useCallback(
+    (rowTicker: string, colTicker: string): HeatmapCellDetails => {
+      const value = activeValues[rowTicker]?.[colTicker] ?? null
+      if (isStressRegime && stressData && stressData.stress && stressData.calm) {
+        return {
+          rowTicker,
+          colTicker,
+          value,
+          mode: cellFormatMode,
+          metricLabel: metricName,
+          stressValue: stressData.stress[rowTicker]?.[colTicker] ?? null,
+          calmValue: stressData.calm[rowTicker]?.[colTicker] ?? null,
+          stressObs: stressData.observations?.stress?.[rowTicker]?.[colTicker] ?? 0,
+          calmObs: stressData.observations?.calm?.[rowTicker]?.[colTicker] ?? 0,
+        }
+      }
+      return {
+        rowTicker,
+        colTicker,
+        value,
+        mode: cellFormatMode,
+        metricLabel: metricName,
+        observations: data?.observations?.[rowTicker]?.[colTicker] ?? 0,
+        delta: data?.changes?.[rowTicker]?.[colTicker] ?? null,
+      }
+    },
+    [activeValues, cellFormatMode, data, isStressRegime, metricName, stressData]
+  )
+
+  const activeCoord = cursor ?? (orderedTickers.length >= 2 ? { row: 0, col: 1 } : null)
+  const activeCellDetails =
+    activeCoord && orderedTickers[activeCoord.row] && orderedTickers[activeCoord.col]
+      ? getCellDetails(orderedTickers[activeCoord.row], orderedTickers[activeCoord.col])
+      : null
+
+  const cursorReadout =
+    activeCellDetails ? formatHeatmapCellReadout(activeCellDetails) : ''
 
   const orderLabel = clustered ? 'Clustered order' : 'Selected order'
   const viewLabel = viewMode === 'change' ? 'Δ vs prior window' : 'Correlation (ρ)'
@@ -529,6 +568,11 @@ export default function CorrelationHeatmap({
     : viewMode === 'change'
       ? `Correlation Shift vs Prior ${windowDays}-Day Window`
       : `Rolling ${windowDays}-Day Correlation Matrix`
+
+  const heatmapSummary = useMemo(
+    () => describeHeatmapSummary(orderedTickers, activeValues, cellFormatMode, cardTitle),
+    [orderedTickers, activeValues, cellFormatMode, cardTitle]
+  )
 
   const cardSubtitle = isStressRegime
     ? `${orderLabel} · ${dateRange.start} to ${dateRange.end}${canRenderPlot && !labelSpec.showLabels ? ' · hover cells for values' : ''}`
@@ -598,6 +642,25 @@ export default function CorrelationHeatmap({
               </div>
             )}
 
+            <div className="segmented" role="group" aria-label="Heatmap display format">
+              <button
+                type="button"
+                className="segmented-btn"
+                aria-pressed={displayMode === 'chart'}
+                onClick={() => setDisplayMode('chart')}
+              >
+                Chart
+              </button>
+              <button
+                type="button"
+                className="segmented-btn"
+                aria-pressed={displayMode === 'table'}
+                onClick={() => setDisplayMode('table')}
+              >
+                Table
+              </button>
+            </div>
+
             <div className="heatmap-export-group">
               <button
                 type="button"
@@ -611,7 +674,7 @@ export default function CorrelationHeatmap({
               <button
                 type="button"
                 className="btn btn-sm"
-                disabled={isExportingPng || activePlaceholder || !canRenderPlot}
+                disabled={isExportingPng || activePlaceholder || !canRenderPlot || displayMode === 'table'}
                 onClick={() => void handleExportPng()}
                 aria-label="Export heatmap as PNG image"
               >
@@ -790,31 +853,136 @@ export default function CorrelationHeatmap({
         <div
           ref={containerRef}
           className="heatmap-interactive"
-          tabIndex={0}
-          role="application"
-          aria-label="Correlation matrix heatmap. Use arrow keys to navigate cells and press Enter to select a pair."
           onFocus={() => setHasKeyboardFocus(true)}
-          onBlur={() => setHasKeyboardFocus(false)}
-          onKeyDown={handleHeatmapKeyDown}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setHasKeyboardFocus(false)
+            }
+          }}
         >
-          <Plot
-            data={plotData}
-            layout={plotLayout}
-            className="ml-plot-wrap--heatmap"
-            onGraphDiv={handleGraphDiv}
-            revision={`${orderedTickers.join(',')}-${regime}-${activeBenchmark}-${viewMode}-${clustered}-${focusPair?.a ?? ''}-${focusPair?.b ?? ''}-${labelSpec.showLabels}-${labelSpec.fontSize}-${hasKeyboardFocus ? `${cursor?.row},${cursor?.col}` : ''}`}
-            onClick={(event) => {
-              const pt = (event as { points?: Array<{ x?: unknown; y?: unknown }> })?.points?.[0]
-              if (
-                pt &&
-                typeof pt.x === 'string' &&
-                typeof pt.y === 'string' &&
-                pt.x !== pt.y
-              ) {
-                selectPair({ a: pt.y, b: pt.x })
+          {displayMode === 'chart' ? (
+            <Plot
+              data={plotData}
+              layout={plotLayout}
+              className="ml-plot-wrap--heatmap"
+              decorative={true}
+              onGraphDiv={handleGraphDiv}
+              revision={`${orderedTickers.join(',')}-${regime}-${activeBenchmark}-${viewMode}-${clustered}-${focusPair?.a ?? ''}-${focusPair?.b ?? ''}-${labelSpec.showLabels}-${labelSpec.fontSize}-${hasKeyboardFocus ? `${cursor?.row},${cursor?.col}` : ''}`}
+              onClick={(event) => {
+                const pt = (event as { points?: Array<{ x?: unknown; y?: unknown }> })?.points?.[0]
+                if (
+                  pt &&
+                  typeof pt.x === 'string' &&
+                  typeof pt.y === 'string' &&
+                  pt.x !== pt.y
+                ) {
+                  selectPair({ a: pt.y, b: pt.x })
+                }
+              }}
+            />
+          ) : (
+            <p className="chart-alt-desc">{heatmapSummary}</p>
+          )}
+
+          <div
+            className={
+              displayMode === 'table'
+                ? 'table-scroll heatmap-table-scroll'
+                : 'sr-only'
+            }
+            role={displayMode === 'table' ? 'region' : undefined}
+            aria-label={displayMode === 'table' ? `${cardTitle} table` : undefined}
+            tabIndex={displayMode === 'table' ? 0 : undefined}
+          >
+            <table
+              role="grid"
+              className="stats-table compact-table heatmap-grid-table"
+              aria-label={`${cardTitle}. Use arrow keys to move between cells and Enter to inspect a pair.`}
+            >
+              <caption className="sr-only">{heatmapSummary}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Asset</th>
+                  {orderedTickers.map((colTicker) => (
+                    <th key={colTicker} scope="col" className="is-num mono">
+                      {colTicker}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {orderedTickers.map((rowTicker, r) => (
+                  <tr key={rowTicker}>
+                    <th scope="row" className="mono">
+                      {rowTicker}
+                    </th>
+                    {orderedTickers.map((colTicker, c) => {
+                      const details = getCellDetails(rowTicker, colTicker)
+                      const isDiag = r === c
+                      const isCursor =
+                        activeCoord !== null && activeCoord.row === r && activeCoord.col === c
+                      const isSelected =
+                        selectedCoord !== null && selectedCoord.row === r && selectedCoord.col === c
+                      const val = details.value
+                      const tone =
+                        isDiag || val === null
+                          ? ''
+                          : val >= 0.35
+                            ? 'tone-positive'
+                            : val <= -0.35
+                              ? 'tone-negative'
+                              : ''
+                      const cellText = formatHeatmapCellText(val, cellFormatMode)
+                      const cellKey = `${r}-${c}`
+                      return (
+                        <td key={colTicker} role="gridcell" className="is-num">
+                          <button
+                            ref={(el) => {
+                              cellRefs.current[cellKey] = el
+                            }}
+                            type="button"
+                            tabIndex={isCursor ? 0 : -1}
+                            className={[
+                              'heatmap-grid-cell-btn mono',
+                              tone,
+                              isDiag ? 'is-diagonal' : '',
+                              isSelected ? 'is-selected' : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' ')}
+                            aria-label={formatHeatmapCellAriaLabel(details)}
+                            onFocus={() => setCursor({ row: r, col: c })}
+                            onKeyDown={(e) => handleCellKeyDown(e, r, c)}
+                            onClick={() => {
+                              setCursor({ row: r, col: c })
+                              if (!isDiag) {
+                                selectPair({ a: rowTicker, b: colTicker })
+                              }
+                            }}
+                          >
+                            {cellText}
+                          </button>
+                        </td>
+                      )
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {cursorReadout && (
+            <div
+              className={
+                hasKeyboardFocus
+                  ? 'heatmap-cell-readout is-focused mono'
+                  : 'heatmap-cell-readout mono'
               }
-            }}
-          />
+              aria-live="polite"
+            >
+              {cursorReadout}
+            </div>
+          )}
         </div>
       )}
 
@@ -824,10 +992,6 @@ export default function CorrelationHeatmap({
           <span className="stress-note-text">{stressData.note}</span>
         </div>
       )}
-
-      <span className="sr-only" aria-live="polite">
-        {cursorAnnouncement}
-      </span>
 
       {canRenderPlot && (
         <div className="heatmap-footer">

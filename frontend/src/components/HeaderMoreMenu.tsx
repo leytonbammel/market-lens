@@ -219,7 +219,7 @@ export default function HeaderMoreMenu({
               type="button"
               data-more-item="true"
               className="more-menu-btn"
-              aria-label="Copy shareable link to current view"
+              title="Copy shareable link to current view"
               onClick={onCopyLink}
             >
               <span>
@@ -229,7 +229,7 @@ export default function HeaderMoreMenu({
                     ? 'Copy failed'
                     : 'Copy link'}
               </span>
-              <span className="more-menu-hint">URL</span>
+              <span className="more-menu-hint" aria-hidden="true">URL</span>
             </button>
 
             <button
@@ -241,7 +241,7 @@ export default function HeaderMoreMenu({
               onClick={onToggleTheme}
             >
               <span>{resolvedTheme === 'dark' ? 'Light theme' : 'Dark theme'}</span>
-              <kbd className="kbd-key">t</kbd>
+              <kbd className="kbd-key" aria-hidden="true">t</kbd>
             </button>
 
             <button
@@ -258,7 +258,7 @@ export default function HeaderMoreMenu({
               }}
             >
               <span>Keyboard shortcuts</span>
-              <kbd className="kbd-key">?</kbd>
+              <kbd className="kbd-key" aria-hidden="true">?</kbd>
             </button>
           </div>
 

@@ -3,8 +3,10 @@ import { usePairChart } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
 import { useAwaitingTickers } from '../hooks/useAwaitingTickers.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
+import { buildPairSeriesAlt } from '../utils/chartAlt.ts'
 import { isSingleAxisPair, type SeriesKind, shouldHideWeekends } from '../utils/pairChart.ts'
 import Card from './Card.tsx'
+import ChartDataTable from './ChartDataTable.tsx'
 import Plot from './Plot.tsx'
 
 /** Rates keep significant digits: one stored as a decimal moves by less than 0.01. */
@@ -165,6 +167,11 @@ export default function PairChart() {
     emptyMessage = `No overlapping observations found for ${focusPair.a} and ${focusPair.b} in this range.`
   }
 
+  const chartAlt = useMemo(
+    () => (focusPair && data && data.dates.length > 0 ? buildPairSeriesAlt(focusPair, data) : null),
+    [focusPair, data]
+  )
+
   const subtitle = focusPair
     ? singleAxis
       ? 'Rebased to 100 at first common positive observation'
@@ -193,8 +200,11 @@ export default function PairChart() {
         data={plotData}
         layout={plotLayout}
         className={singleAxis ? 'ml-plot-wrap--pair' : 'ml-plot-wrap--pair-stacked'}
+        ariaLabel={focusPair ? `Pair series chart for ${focusPair.a} and ${focusPair.b}` : 'Pair series chart'}
+        ariaDescription={chartAlt?.summary}
         revision={`${focusPair?.a ?? ''}-${focusPair?.b ?? ''}-${data?.dates.length ?? 0}`}
       />
+      <ChartDataTable alt={chartAlt} />
     </Card>
   )
 }

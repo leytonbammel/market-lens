@@ -3,8 +3,10 @@ import { useCCF, usePairChart } from '../api/marketApi.ts'
 import { useChartTokens } from '../hooks/useTheme.ts'
 import { useAwaitingTickers } from '../hooks/useAwaitingTickers.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
+import { buildCcfAlt } from '../utils/chartAlt.ts'
 import { describeCCFLeadLag, inferLagUnit } from '../utils/ccf.ts'
 import Card from './Card.tsx'
+import ChartDataTable from './ChartDataTable.tsx'
 import Plot from './Plot.tsx'
 
 export default function CCFChart() {
@@ -152,6 +154,12 @@ export default function CCFChart() {
     emptyMessage = `Not enough overlapping changes to compute cross-correlation for ${focusPair.a} and ${focusPair.b}.`
   }
 
+  const chartAlt = useMemo(
+    () =>
+      focusPair && data && data.lags.length > 0 ? buildCcfAlt(focusPair, data, lagUnit) : null,
+    [focusPair, data, lagUnit]
+  )
+
   const subtitle =
     focusPair && data?.bound !== null && data?.bound !== undefined
       ? `Dashed lines: 95% single-lag bound (±${data.bound.toFixed(3)})${
@@ -191,8 +199,11 @@ export default function CCFChart() {
         data={plotData}
         layout={plotLayout}
         className="ml-plot-wrap--ccf"
+        ariaLabel={focusPair ? `Cross-correlation chart for ${focusPair.a} and ${focusPair.b}` : 'Cross-correlation chart'}
+        ariaDescription={chartAlt?.summary}
         revision={`${focusPair?.a ?? ''}-${focusPair?.b ?? ''}-${data?.n ?? 0}`}
       />
+      <ChartDataTable alt={chartAlt} />
     </Card>
   )
 }

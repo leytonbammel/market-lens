@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   contrastRatio,
+  describeHeatmapSummary,
+  formatHeatmapCellAriaLabel,
+  formatHeatmapCellReadout,
   formatHeatmapCellText,
   getHeatmapCellTextColor,
   getHeatmapLabelSpec,
@@ -109,5 +112,77 @@ describe('heatmap utilities', () => {
     expect(moveHeatmapCursor({ row: 1, col: 3 }, 'ArrowRight', 4)).toEqual({ row: 1, col: 3 })
     expect(moveHeatmapCursor({ row: 2, col: 2 }, 'Home', 4)).toEqual({ row: 2, col: 0 })
     expect(moveHeatmapCursor({ row: 2, col: 0 }, 'End', 4)).toEqual({ row: 2, col: 3 })
+    expect(moveHeatmapCursor({ row: 2, col: 1 }, 'PageUp', 4)).toEqual({ row: 0, col: 1 })
+    expect(moveHeatmapCursor({ row: 1, col: 2 }, 'PageDown', 4)).toEqual({ row: 3, col: 2 })
+  })
+
+  it('builds accessible labels, keyboard readouts, and summaries for heatmap cells', () => {
+    const label = formatHeatmapCellAriaLabel({
+      rowTicker: 'SPY',
+      colTicker: 'GLD',
+      value: 0.42,
+      mode: 'corr',
+      metricLabel: 'correlation',
+      delta: 0.12,
+      observations: 90,
+    })
+    expect(label).toContain('SPY versus GLD')
+    expect(label).toContain('correlation 0.42')
+    expect(label).toContain('change vs prior +0.12')
+    expect(label).toContain('90 observations')
+    expect(label).toContain('press Enter to inspect pair')
+
+    const readout = formatHeatmapCellReadout({
+      rowTicker: 'SPY',
+      colTicker: 'GLD',
+      value: 0.42,
+      mode: 'corr',
+      metricLabel: 'correlation',
+      delta: 0.12,
+      observations: 90,
+    })
+    expect(readout).toContain('SPY × GLD')
+    expect(readout).toContain('ρ = 0.42')
+    expect(readout).toContain('Δ prior = +0.12')
+    expect(readout).toContain('n = 90')
+
+    const diag = formatHeatmapCellAriaLabel({
+      rowTicker: 'SPY',
+      colTicker: 'SPY',
+      value: 1,
+      mode: 'corr',
+      metricLabel: 'correlation',
+    })
+    expect(diag).toContain('diagonal cell')
+    expect(diag).not.toContain('press Enter')
+
+    const stressReadout = formatHeatmapCellReadout({
+      rowTicker: 'SPY',
+      colTicker: 'TLT',
+      value: 0.25,
+      mode: 'change',
+      metricLabel: 'stress minus calm correlation difference',
+      stressValue: 0.55,
+      calmValue: 0.3,
+      stressObs: 25,
+      calmObs: 220,
+    })
+    expect(stressReadout).toContain('Stress 0.55 (n=25)')
+    expect(stressReadout).toContain('Calm 0.30 (n=220)')
+    expect(stressReadout).toContain('Diff +0.25')
+
+    const summary = describeHeatmapSummary(
+      ['SPY', 'GLD', 'TLT'],
+      {
+        SPY: { SPY: 1, GLD: 0.42, TLT: -0.35 },
+        GLD: { SPY: 0.42, GLD: 1, TLT: 0.1 },
+        TLT: { SPY: -0.35, GLD: 0.1, TLT: 1 },
+      },
+      'corr',
+      'Rolling 90-Day Correlation Matrix'
+    )
+    expect(summary).toContain('3 assets (3 pairs)')
+    expect(summary).toContain('SPY × GLD (0.42)')
+    expect(summary).toContain('SPY × TLT (-0.35)')
   })
 })

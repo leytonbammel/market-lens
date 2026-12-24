@@ -314,6 +314,31 @@ describe('weight presets', () => {
       'Minimum variance, fitted to 23 monthly returns, Jan 2024 to Dec 2025 (start limited by TLT). ' +
         'Set to 0: FRED:DGS10 (not investable: rate, spread, index, or economic level).'
     )
+    // Omits exclusions already listed in the portfolio Excluded banner
+    expect(
+      formatPresetBasis(preset, [{ ticker: 'FRED:DGS10', reason: 'not_investable' }])
+    ).toBe(
+      'Minimum variance, fitted to 23 monthly returns, Jan 2024 to Dec 2025 (start limited by TLT).'
+    )
+    // Keeps preset-only exclusions (such as no_variation) or different reasons
+    expect(
+      formatPresetBasis(
+        {
+          ...preset,
+          excluded: [
+            { ticker: 'FRED:DGS10', reason: 'not_investable' },
+            { ticker: 'FLAT', reason: 'no_variation' },
+          ],
+        },
+        [{ ticker: 'FRED:DGS10', reason: 'not_investable' }]
+      )
+    ).toBe(
+      'Minimum variance, fitted to 23 monthly returns, Jan 2024 to Dec 2025 (start limited by TLT). ' +
+        'Set to 0: FLAT (price never changed).'
+    )
+    expect(
+      formatPresetBasis(preset, [{ ticker: 'FRED:DGS10', reason: 'no_data' }])
+    ).toContain('Set to 0: FRED:DGS10')
     expect(formatPresetReason({ ...preset, reason: 'too_few_observations' })).toMatch(
       /Only 23 common monthly returns/
     )

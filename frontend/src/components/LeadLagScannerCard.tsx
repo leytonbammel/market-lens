@@ -133,7 +133,12 @@ export default function LeadLagScannerCard() {
           </button>
         </div>
       ) : (
-        <div className="table-scroll scanner-table-scroll">
+        <div
+          className="table-scroll scanner-table-scroll"
+          role="region"
+          aria-label="Lead/lag scanner results"
+          tabIndex={0}
+        >
           <table className="stats-table scanner-table">
             <thead>
               <tr>
@@ -173,7 +178,7 @@ export default function LeadLagScannerCard() {
                         type="button"
                         className="scanner-pair-btn mono"
                         aria-pressed={selected}
-                        aria-label={`Select pair ${row.leader} leading ${row.follower} at lag ${formatLagObs(row.lag)}, correlation ${formatSignedCorr(row.corr)}`}
+                        aria-label={`${row.leader} ${row.follower} — leader to follower at lag ${formatLagObs(row.lag)}, correlation ${formatSignedCorr(row.corr)}`}
                         onClick={(e) => {
                           e.stopPropagation()
                           selectPair({ a: row.leader, b: row.follower })

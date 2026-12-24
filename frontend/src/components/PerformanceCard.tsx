@@ -11,7 +11,9 @@ import {
   shouldHidePerformanceWeekends,
   toDrawdownPercent,
 } from '../utils/performance.ts'
+import { buildPerformanceAlt } from '../utils/chartAlt.ts'
 import Card from './Card.tsx'
+import ChartDataTable from './ChartDataTable.tsx'
 import Plot from './Plot.tsx'
 
 export default function PerformanceCard() {
@@ -166,6 +168,14 @@ export default function PerformanceCard() {
         : `${series.length} price ${series.length === 1 ? 'asset' : 'assets'} rebased to 100 at start · ${dateRange.start} to ${dateRange.end}`
       : undefined
 
+  const chartAlt = useMemo(
+    () =>
+      series.length > 0
+        ? buildPerformanceAlt(series, mode, dateRange.start, dateRange.end)
+        : null,
+    [series, mode, dateRange.start, dateRange.end]
+  )
+
   return (
     <Card
       id="overview-performance"
@@ -226,9 +236,12 @@ export default function PerformanceCard() {
           data={plotData}
           layout={plotLayout}
           className="ml-plot-wrap--performance"
+          ariaLabel={mode === 'drawdown' ? 'Drawdown comparison chart' : 'Normalized performance chart'}
+          ariaDescription={chartAlt?.summary}
           revision={`perf-${mode}-${containerWidth < 520 ? 'sm' : 'lg'}-${series.map((s) => `${s.ticker}:${s.dates.length}`).join(',')}`}
         />
       </div>
+      <ChartDataTable alt={chartAlt} />
     </Card>
   )
 }
