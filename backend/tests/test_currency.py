@@ -177,6 +177,9 @@ def test_isolated_bad_rates_are_dropped_but_steps_are_kept():
     ([0.1884, 0.1801, 0.1467, 0.1438, 0.1569, 0.1679], []),  # and August 2018
     ([0.09643, 0.09277, 0.1293, 0.08503, 0.08713], [2]),  # NOKUSD=X, 2020-03-20
     ([0.05238, 0.05267, 0.06061, 0.05331, 0.06481, 0.05339, 0.05407], [2, 4]),  # ZARUSD=X
+    ([0.47183, 0.45897, 0.41667, 0.46544, 0.44474, 0.47032], []),  # BRLUSD=X, 2008-10-07: -9.7%
+    ([0.11607, 0.11723, 0.13072, 0.11698, 0.11691], [2]),  # NOKUSD=X, 2021-01-01: +10.9%
+    ([1.2774, 1.2717, 1.4918, 1.2926, 1.3014], [2]),  # EURUSD=X, 2008-12-08: 10.2% of it is left
 ])
 def test_real_moves_of_exchange_rates_are_kept(values, dropped):
     rates = pd.Series(values, index=pd.bdate_range("2024-01-01", periods=len(values), tz="UTC"))
@@ -445,18 +448,31 @@ def test_exchange_rates_are_fetched_around_the_range(monkeypatch):
     assert seen[0][1] == today
 
 
-def test_a_database_from_before_currencies_fetches_each_ticker_once_more(monkeypatch):
+def test_a_database_from_before_currencies_fetches_each_ticker_once_more():
     now = datetime(2025, 6, 15, 12, tzinfo=timezone.utc)
-    entries = {t: FetchLogEntry(t, date(2020, 1, 1), now.date(), now, now) for t in ("SPY", "GLD")}
+    then = now - timedelta(minutes=61)
+    entries = {t: FetchLogEntry(t, date(2020, 1, 1), now.date(), then, now) for t in ("SPY", "GLD")}
     args = (["SPY", "GLD"], date(2024, 1, 1), now.date(), entries)
     assert plan_load(*args, now=now) == ([], ["SPY", "GLD"])
     to_fetch, fresh = plan_load(*args, now=now, incomplete={"SPY"})
     assert to_fetch == [("SPY", date(2020, 1, 1), now.date())] and fresh == ["GLD"]
 
 
+def test_a_missing_currency_is_not_asked_for_again_within_an_hour():
+    now = datetime(2025, 6, 15, 12, tzinfo=timezone.utc)
+    then = now - timedelta(minutes=59)
+    entries = {"X": FetchLogEntry("X", date(2020, 1, 1), now.date(), then, now)}
+    args = (["X"], date(2024, 1, 1), now.date(), entries)
+    assert plan_load(*args, now=now, incomplete={"X"}) == ([], ["X"])
+    assert plan_load(*args, now=now, incomplete={"X"}, force=True)[1] == []
+    earlier = (["X"], date(2019, 1, 1), now.date(), entries)  # not covered by the last fetch
+    assert plan_load(*earlier, now=now, incomplete={"X"})[1] == []
+
+
 def test_load_asks_which_currencies_are_missing(monkeypatch):
     now = datetime.now(timezone.utc)
     asked, queued = [], []
+    monkeypatch.setattr("services.fetch_log.QUOTE_RETRY", timedelta(0))  # the log is from now
 
     async def touch(tickers):
         return {t: FetchLogEntry(t, date(2020, 1, 1), now.date(), now, now) for t in tickers}

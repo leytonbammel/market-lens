@@ -10,6 +10,7 @@ from sqlalchemy import text
 from db.timescale import AsyncSessionLocal
 
 FRESH_TTL = timedelta(hours=12)
+QUOTE_RETRY = timedelta(hours=1)  # some tickers never have currency metadata
 REFRESH_ACTIVE_DAYS = 30
 
 
@@ -76,7 +77,8 @@ def plan_load(
 ) -> tuple[list[tuple[str, date, date]], list[str]]:
     """Partition tickers into [(ticker, start, end), ...] to enqueue and [ticker, ...] fresh.
 
-    `incomplete` tickers have prices but lack something that only a fetch can add.
+    `incomplete` tickers have prices but lack something that only a fetch can add. They are
+    fetched again once their last fetch is QUOTE_RETRY old, not on every load.
     """
     now_utc = _as_utc(now or datetime.now(timezone.utc))
     to_fetch: list[tuple[str, date, date]] = []
@@ -84,7 +86,10 @@ def plan_load(
 
     for ticker in tickers:
         entry = entries.get(ticker)
-        if not force and ticker not in incomplete and is_fresh(entry, req_start, req_end, now_utc):
+        retry = ticker in incomplete and (
+            entry is None or now_utc - _as_utc(entry.fetched_at) >= QUOTE_RETRY
+        )
+        if not force and not retry and is_fresh(entry, req_start, req_end, now_utc):
             fresh.append(ticker)
         else:
             start_d, end_d = fetch_range_for(entry, req_start, req_end)

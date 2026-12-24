@@ -1,6 +1,6 @@
 """Sharpe ratios over the 3-month T-bill (FRED:DTB3), checked against plain numpy."""
 import json
-from datetime import timedelta
+from datetime import date, timedelta
 
 import numpy as np
 import pandas as pd
@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 
 from conftest import walk
 from main import app
-from services import stats
+from services import data_fetch, stats
+from workers import tasks
 
 BILL = "FRED:DTB3"
 DAYS = pd.bdate_range("2021-01-04", periods=500)
@@ -206,6 +207,29 @@ def test_the_rate_is_read_from_before_the_range(use_prices, monkeypatch):
     assert ([BILL], "2020-12-25", "2022-12-02") in seen
     early = {**params, "start": "0001-01-01"}
     assert TestClient(app).get("/assets/stats", params=early).status_code == 200
+
+
+@pytest.mark.parametrize("series, first", [(BILL, "2023-12-27"), ("FRED:DGS10", "2024-01-06")])
+def test_the_rate_is_fetched_from_before_the_range(monkeypatch, series, first):
+    """A range can start at a weekend, whose rate is Friday's; the log keeps the range."""
+    fetched, logged = [], []
+
+    async def fetch(series_id, start, end):
+        fetched.append((start.isoformat(), end.isoformat()))
+        return pd.DataFrame({"ticker": [series_id], "ts": [pd.Timestamp("2024-01-08")], "close": [5.0]})
+
+    async def metadata(series_id):
+        return "Percent", "Daily"
+
+    monkeypatch.setattr(data_fetch, "fetch_fred_series", fetch)
+    monkeypatch.setattr(data_fetch, "fetch_fred_metadata", metadata)
+    monkeypatch.setattr(tasks, "_store_fred_metadata", lambda *a: None)
+    monkeypatch.setattr(tasks, "_upsert_rows", lambda rows: None)
+    monkeypatch.setattr(tasks, "bump_ticker_version", lambda t: None)
+    monkeypatch.setattr(tasks, "_record_fetch_log", lambda *a, **k: logged.append(a[:3]))
+    tasks.ingest_fred.run(series, "2024-01-06", "2024-02-01")
+    assert fetched == [(first, "2024-02-01")]
+    assert logged == [(series, date(2024, 1, 6), date(2024, 2, 1))]
 
 
 def test_cache_keys_cover_the_choice_and_the_version_of_the_rate(use_prices, monkeypatch):

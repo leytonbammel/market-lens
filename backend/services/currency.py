@@ -44,6 +44,10 @@ MAX_RATE_AGE_DAYS = 7  # weekends and holidays; an older rate is no rate
 LEAD_DAYS = 10  # rates are needed from before a range that starts at a weekend or holiday
 BAD_RATE = 0.05  # log moves larger than this, to a value and back, mark it as a bad quote
 MAX_UNREVERSED = 0.3  # the share of the first move that may remain afterwards
+# Smaller jumps must be taken back almost entirely: real rates also rebound the next day
+# (BRLUSD=X fell 9.7% on 2008-10-07, and 15% of that remained).
+LARGE_JUMP = 0.12
+MAX_UNREVERSED_SMALL = 0.1
 MAX_BAD_RUN = 3  # bad quotes can last a few days (IDRUSD=X, 2013-11-29 to 12-09)
 # Stricter, since real rates can move for two days and largely recover (AUDUSD=X, October 2008).
 MAX_UNREVERSED_RUN = 0.1
@@ -131,7 +135,8 @@ def clean_rates(rates: pd.Series) -> pd.Series:
     move = np.log(s).diff()
     back = move.shift(-1)
     jump = (move.abs() > BAD_RATE) & (back.abs() > BAD_RATE)
-    s = s[~(jump & ((move + back).abs() < MAX_UNREVERSED * move.abs()))]
+    share = np.where(move.abs() < LARGE_JUMP, MAX_UNREVERSED_SMALL, MAX_UNREVERSED)
+    s = s[~(jump & ((move + back).abs() < share * move.abs()))]
     return s[~_bad_runs(np.log(s).to_numpy())]
 
 

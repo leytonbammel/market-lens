@@ -9,6 +9,7 @@ from services.csv_import import is_csv_ticker
 from services.currency import LEAD_DAYS, LOOKAHEAD_DAYS
 from services.data_fetch import FredNonRetryableError, sanitize_error_detail
 from services.fetch_log import REFRESH_ACTIVE_DAYS
+from services.stats import RISK_FREE_MAX_AGE_DAYS, RISK_FREE_TICKER
 from workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
@@ -230,10 +231,10 @@ def ingest_ticker(self, ticker: str, start: str, end: str):
 
     try:
         # Before the version changes, so nothing is cached with the old currency under the new
-        # one. If it is not stored, the next load fetches the ticker again.
+        # one. If it is not stored, a load an hour later asks again.
         try:
             quote = df.attrs.get("quote", (None, None))
-            if any(quote):  # an empty row would keep the next load from asking again
+            if any(quote):  # an empty row would keep later loads from asking again
                 _store_asset_quote(ticker, *quote)
         except Exception as exc:  # the prices are useful without it
             logger.warning("Currency of %s not stored (%s).", ticker, type(exc).__name__)
@@ -257,8 +258,11 @@ def ingest_fred(self, series_id: str, start: str, end: str):
     start_date = date.fromisoformat(start)
     end_date = date.fromisoformat(end)
 
+    fetch_start = start_date
+    if series_id == RISK_FREE_TICKER:  # a range can start at a weekend, whose rate is Friday's
+        fetch_start -= timedelta(days=RISK_FREE_MAX_AGE_DAYS)
     try:
-        df = asyncio.run(fetch_fred_series(series_id, start_date, end_date))
+        df = asyncio.run(fetch_fred_series(series_id, fetch_start, end_date))
     except FredNonRetryableError:
         raise
     except Exception as exc:
