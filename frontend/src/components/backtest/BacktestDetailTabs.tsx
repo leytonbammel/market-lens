@@ -1,0 +1,486 @@
+import React, { useMemo, useState } from 'react'
+import type { BacktestSuccessResponse, BasePerformanceMetrics, TradeRow } from '../../api/backtestApi.ts'
+import { useChartTokens } from '../../hooks/useTheme.ts'
+import { getSignedTone } from '../../utils/assetStats.ts'
+import {
+  buildMonthlyMatrix,
+  buildTradesCsv,
+  DASH,
+  formatBacktestMoney,
+  formatBacktestNumber,
+  formatBacktestPct,
+  MONTH_LABELS,
+} from '../../utils/backtest/results.ts'
+import { triggerCsvDownload } from '../../utils/csv.ts'
+import Card from '../Card.tsx'
+import Plot from '../Plot.tsx'
+
+type DetailTab = 'trades' | 'months' | 'assets' | 'stats' | 'plots'
+type TradeSortKey = 'entry' | 'exit' | 'ticker' | 'side' | 'days' | 'return' | 'pnl' | 'costs'
+
+export interface BacktestDetailTabsProps {
+  result: BacktestSuccessResponse
+  baseCurrency: string | null
+}
+
+const INITIAL_TRADE_ROWS = 100
+
+function toneClass(val: number | null | undefined): string {
+  return `is-num mono tone-${getSignedTone(val)}`
+}
+
+function monthHeatBg(value: number | null | undefined): string | undefined {
+  if (value === null || value === undefined || !Number.isFinite(value)) return undefined
+  const mag = Math.min(1, Math.abs(value) / 0.12)
+  const alpha = 0.08 + mag * 0.28
+  return value >= 0
+    ? `rgba(10, 172, 35, ${alpha.toFixed(2)})`
+    : `rgba(220, 60, 61, ${alpha.toFixed(2)})`
+}
+
+export default function BacktestDetailTabs({
+  result,
+  baseCurrency,
+}: BacktestDetailTabsProps) {
+  const hasPlots = result.plots.length > 0
+  const [activeTab, setActiveTab] = useState<DetailTab>('trades')
+  const [sortKey, setSortKey] = useState<TradeSortKey>('entry')
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
+  const [showAllTrades, setShowAllTrades] = useState(false)
+  const tokens = useChartTokens()
+
+  const effectiveTab: DetailTab = activeTab === 'plots' && !hasPlots ? 'trades' : activeTab
+
+  const sortedTrades = useMemo(() => {
+    const copy = [...result.trades]
+    copy.sort((a, b) => {
+      let cmp = 0
+      if (sortKey === 'ticker' || sortKey === 'side' || sortKey === 'entry') {
+        cmp = String(a[sortKey]).localeCompare(String(b[sortKey]))
+      } else if (sortKey === 'exit') {
+        cmp = (a.exit ?? '9999-99-99').localeCompare(b.exit ?? '9999-99-99')
+      } else {
+        cmp = (a[sortKey] as number) - (b[sortKey] as number)
+      }
+      return sortDir === 'asc' ? cmp : -cmp
+    })
+    return copy
+  }, [result.trades, sortKey, sortDir])
+
+  const visibleTrades = showAllTrades
+    ? sortedTrades
+    : sortedTrades.slice(0, INITIAL_TRADE_ROWS)
+
+  const monthRows = useMemo(
+    () => buildMonthlyMatrix(result.calendar.monthly, result.calendar.yearly),
+    [result.calendar.monthly, result.calendar.yearly]
+  )
+
+  const toggleSort = (key: TradeSortKey) => {
+    if (sortKey === key) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
+    } else {
+      setSortKey(key)
+      setSortDir(key === 'ticker' || key === 'side' ? 'asc' : 'desc')
+    }
+  }
+
+  const handleExportTrades = () => {
+    const csv = buildTradesCsv(sortedTrades)
+    triggerCsvDownload(`backtest-trades-${result.start}-to-${result.end}.csv`, csv)
+  }
+
+  const tabs: Array<{ id: DetailTab; label: string }> = [
+    { id: 'trades', label: `Trades (${result.trades.length})` },
+    { id: 'months', label: 'Months' },
+    { id: 'assets', label: `Assets (${result.assets.length})` },
+    { id: 'stats', label: 'Statistics' },
+    ...(hasPlots ? [{ id: 'plots' as const, label: `Plots (${result.plots.length})` }] : []),
+  ]
+
+  const statColumns: Array<{ key: string; label: string; metrics: BasePerformanceMetrics | null }> = [
+    { key: 'strategy', label: 'Strategy', metrics: result.metrics },
+    ...result.comparisons.map((c) => ({ key: c.id, label: c.label, metrics: c.metrics })),
+    ...(result.split
+      ? [
+          { key: 'before', label: `Before ${result.split.date}`, metrics: result.split.strategy.before },
+          { key: 'after', label: `After ${result.split.date}`, metrics: result.split.strategy.after },
+        ]
+      : []),
+  ]
+
+  const statRows: Array<{
+    label: string
+    hint: string
+    render: (m: BasePerformanceMetrics | null) => string
+  }> = [
+    {
+      label: 'Total return',
+      hint: 'Cumulative percentage change over the period',
+      render: (m) => formatBacktestPct(m?.total_return, 1, true),
+    },
+    {
+      label: 'Yearly return (CAGR)',
+      hint: 'Compound annualized growth rate',
+      render: (m) => formatBacktestPct(m?.ann_return, 1, true),
+    },
+    {
+      label: 'Yearly volatility',
+      hint: 'Annualized standard deviation of daily returns',
+      render: (m) => formatBacktestPct(m?.ann_vol, 1, false),
+    },
+    {
+      label: 'Sharpe ratio',
+      hint: 'Return per unit of total volatility (higher is steadier)',
+      render: (m) => formatBacktestNumber(m?.sharpe, 2, false),
+    },
+    {
+      label: 'Sortino ratio',
+      hint: 'Return per unit of downside volatility',
+      render: (m) => formatBacktestNumber(m?.sortino, 2, false),
+    },
+    {
+      label: 'Calmar ratio',
+      hint: 'Yearly return divided by worst fall',
+      render: (m) => formatBacktestNumber(m?.calmar, 2, false),
+    },
+    {
+      label: 'Worst fall (max drawdown)',
+      hint: 'Largest peak-to-trough drop',
+      render: (m) => formatBacktestPct(m?.max_drawdown, 1, false),
+    },
+    {
+      label: 'Longest fall (days)',
+      hint: 'Longest calendar stretch below a prior peak',
+      render: (m) => (m?.longest_fall_days !== null && m?.longest_fall_days !== undefined ? `${m.longest_fall_days}d` : DASH),
+    },
+    {
+      label: 'Best day',
+      hint: 'Largest single-day gain',
+      render: (m) => formatBacktestPct(m?.best_day, 2, true),
+    },
+    {
+      label: 'Worst day',
+      hint: 'Largest single-day drop',
+      render: (m) => formatBacktestPct(m?.worst_day, 2, true),
+    },
+  ]
+
+  const sortIndicator = (key: TradeSortKey) =>
+    sortKey === key ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''
+
+  return (
+    <Card
+      title="Details"
+      actions={
+        <div className="segmented" role="tablist" aria-label="Backtest detail sections">
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={effectiveTab === tab.id}
+              className="segmented-btn"
+              onClick={() => setActiveTab(tab.id)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      }
+    >
+      {effectiveTab === 'trades' ? (
+        <div className="bt-tab-pane">
+          <div className="bt-tab-toolbar">
+            <span className="bt-tab-meta">
+              {result.trade_summary.closed} closed, {result.trade_summary.open} open
+              {result.trade_summary.avg_days !== null
+                ? ` · avg hold ${formatBacktestNumber(result.trade_summary.avg_days, 1)} days`
+                : ''}
+            </span>
+            {result.trades.length > 0 ? (
+              <button type="button" className="btn btn-sm" onClick={handleExportTrades}>
+                Export CSV
+              </button>
+            ) : null}
+          </div>
+
+          {result.trades.length === 0 ? (
+            <p className="bt-empty-inline">No trades were taken in this period.</p>
+          ) : (
+            <>
+              <div className="table-scroll" role="region" aria-label="Trades table" tabIndex={0}>
+                <table className="stats-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">
+                        <button type="button" className="bt-sort-btn" onClick={() => toggleSort('ticker')}>
+                          Asset{sortIndicator('ticker')}
+                        </button>
+                      </th>
+                      <th scope="col">
+                        <button type="button" className="bt-sort-btn" onClick={() => toggleSort('side')}>
+                          Side{sortIndicator('side')}
+                        </button>
+                      </th>
+                      <th scope="col">
+                        <button type="button" className="bt-sort-btn" onClick={() => toggleSort('entry')}>
+                          Entered{sortIndicator('entry')}
+                        </button>
+                      </th>
+                      <th scope="col">
+                        <button type="button" className="bt-sort-btn" onClick={() => toggleSort('exit')}>
+                          Exited{sortIndicator('exit')}
+                        </button>
+                      </th>
+                      <th scope="col" className="is-num">
+                        <button type="button" className="bt-sort-btn" onClick={() => toggleSort('days')}>
+                          Days{sortIndicator('days')}
+                        </button>
+                      </th>
+                      <th scope="col" className="is-num">
+                        <button type="button" className="bt-sort-btn" onClick={() => toggleSort('return')}>
+                          Return{sortIndicator('return')}
+                        </button>
+                      </th>
+                      <th scope="col" className="is-num">
+                        <button type="button" className="bt-sort-btn" onClick={() => toggleSort('pnl')}>
+                          Gain / Loss{sortIndicator('pnl')}
+                        </button>
+                      </th>
+                      <th scope="col" className="is-num">
+                        <button type="button" className="bt-sort-btn" onClick={() => toggleSort('costs')}>
+                          Costs{sortIndicator('costs')}
+                        </button>
+                      </th>
+                      <th scope="col">Exit reason</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleTrades.map((t: TradeRow, idx: number) => (
+                      <tr key={`${t.ticker}-${t.entry}-${idx}`}>
+                        <td className="mono">{t.ticker}</td>
+                        <td>{t.side}</td>
+                        <td className="mono">{t.entry}</td>
+                        <td className="mono">{t.exit ?? 'Open'}</td>
+                        <td className="is-num mono">{t.days}</td>
+                        <td className={toneClass(t.return)}>
+                          {formatBacktestPct(t.return, 1, true)}
+                        </td>
+                        <td className={toneClass(t.pnl)}>
+                          {formatBacktestMoney(t.pnl, baseCurrency)}
+                        </td>
+                        <td className="is-num mono">{formatBacktestMoney(t.costs, baseCurrency)}</td>
+                        <td>{t.exit_reason.replace(/_/g, ' ')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {!showAllTrades && sortedTrades.length > INITIAL_TRADE_ROWS ? (
+                <div className="bt-show-more">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setShowAllTrades(true)}
+                  >
+                    Show all {sortedTrades.length} trades
+                  </button>
+                </div>
+              ) : null}
+            </>
+          )}
+        </div>
+      ) : null}
+
+      {effectiveTab === 'months' ? (
+        <div className="bt-tab-pane">
+          {monthRows.length === 0 ? (
+            <p className="bt-empty-inline">Range is too short for monthly returns.</p>
+          ) : (
+            <>
+              <div className="table-scroll" role="region" aria-label="Monthly returns heat table" tabIndex={0}>
+                <table className="stats-table bt-months-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Year</th>
+                      {MONTH_LABELS.map((m) => (
+                        <th key={m} scope="col" className="is-num">
+                          {m}
+                        </th>
+                      ))}
+                      <th scope="col" className="is-num">
+                        Year total
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {monthRows.map((row) => (
+                      <tr key={row.year}>
+                        <th scope="row" className="mono">
+                          {row.year}
+                        </th>
+                        {row.months.map((cell, mIdx) => (
+                          <td
+                            key={mIdx}
+                            className="is-num mono bt-heat-cell"
+                            style={cell ? { backgroundColor: monthHeatBg(cell.return) } : undefined}
+                            title={
+                              cell
+                                ? `${cell.start} to ${cell.end}${cell.partial ? ' (partial month)' : ''}`
+                                : undefined
+                            }
+                          >
+                            {cell ? (
+                              <>
+                                {formatBacktestPct(cell.return, 1, true)}
+                                {cell.partial ? <span className="bt-partial-mark">*</span> : null}
+                              </>
+                            ) : (
+                              DASH
+                            )}
+                          </td>
+                        ))}
+                        <td
+                          className="is-num mono bt-heat-cell bt-year-total"
+                          style={row.yearly ? { backgroundColor: monthHeatBg(row.yearly.return) } : undefined}
+                          title={
+                            row.yearly
+                              ? `${row.yearly.start} to ${row.yearly.end}${row.yearly.partial ? ' (partial year)' : ''}`
+                              : undefined
+                          }
+                        >
+                          {row.yearly ? (
+                            <>
+                              {formatBacktestPct(row.yearly.return, 1, true)}
+                              {row.yearly.partial ? <span className="bt-partial-mark">*</span> : null}
+                            </>
+                          ) : (
+                            DASH
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="bt-footnote">* Partial period (test started or ended mid-period).</p>
+            </>
+          )}
+        </div>
+      ) : null}
+
+      {effectiveTab === 'assets' ? (
+        <div className="bt-tab-pane">
+          <div className="table-scroll" role="region" aria-label="Per-asset contribution table" tabIndex={0}>
+            <table className="stats-table">
+              <thead>
+                <tr>
+                  <th scope="col">Asset</th>
+                  <th scope="col" className="is-num">
+                    Contribution
+                  </th>
+                  <th scope="col" className="is-num">
+                    Gain / Loss
+                  </th>
+                  <th scope="col" className="is-num">
+                    Time held
+                  </th>
+                  <th scope="col" className="is-num">
+                    Avg weight
+                  </th>
+                  <th scope="col" className="is-num">
+                    Trades
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {result.assets.map((asset) => (
+                  <tr key={asset.ticker}>
+                    <td className="mono">{asset.ticker}</td>
+                    <td className={toneClass(asset.contribution)}>
+                      {formatBacktestPct(asset.contribution, 1, true)}
+                    </td>
+                    <td className={toneClass(asset.pnl)}>
+                      {formatBacktestMoney(asset.pnl, baseCurrency)}
+                    </td>
+                    <td className="is-num mono">{formatBacktestPct(asset.held, 1, false)}</td>
+                    <td className="is-num mono">
+                      {formatBacktestPct(asset.average_weight, 1, false)}
+                    </td>
+                    <td className="is-num mono">{asset.trades}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+
+      {effectiveTab === 'stats' ? (
+        <div className="bt-tab-pane">
+          <div className="table-scroll" role="region" aria-label="Full statistics comparison table" tabIndex={0}>
+            <table className="stats-table">
+              <thead>
+                <tr>
+                  <th scope="col">Metric</th>
+                  {statColumns.map((col) => (
+                    <th key={col.key} scope="col" className="is-num">
+                      {col.label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {statRows.map((row) => (
+                  <tr key={row.label}>
+                    <td>
+                      <div className="bt-stat-label">{row.label}</div>
+                      <div className="bt-stat-hint">{row.hint}</div>
+                    </td>
+                    {statColumns.map((col) => (
+                      <td key={col.key} className="is-num mono">
+                        {row.render(col.metrics)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+
+      {effectiveTab === 'plots' && hasPlots ? (
+        <div className="bt-tab-pane bt-plots-stack">
+          {result.plots.map((group) => (
+            <div key={group.name} className="bt-plot-group">
+              <h3 className="bt-section-title">{group.name}</h3>
+              <Plot
+                data={group.lines.map((line, idx) => ({
+                  type: 'scatter',
+                  mode: 'lines',
+                  name: line.ticker,
+                  x: result.dates,
+                  y: line.values,
+                  line: { color: tokens.series[idx % tokens.series.length], width: 2 },
+                }))}
+                layout={{
+                  margin: { l: 54, r: 16, t: 12, b: 36 },
+                  hovermode: 'x unified',
+                  showlegend: group.lines.length >= 2,
+                  legend: { orientation: 'h', y: 1.04, x: 0 },
+                  xaxis: { showgrid: true, zeroline: false },
+                  yaxis: { showgrid: true, zeroline: false },
+                }}
+                className="bt-extra-plot"
+                ariaLabel={`Custom plot ${group.name}`}
+              />
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </Card>
+  )
+}

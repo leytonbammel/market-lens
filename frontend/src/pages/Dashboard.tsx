@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import React, { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useAssetCurrencies } from '../api/marketApi.ts'
 import AssetSearch from '../components/AssetSearch.tsx'
 import AssetStatsTable from '../components/AssetStatsTable.tsx'
@@ -33,7 +33,9 @@ import { useIngestion } from '../hooks/useIngestion.ts'
 import { useMissingNames } from '../hooks/useMissingNames.ts'
 import { useResolvedTheme } from '../hooks/useTheme.ts'
 import { useUrlSync } from '../hooks/useUrlSync.ts'
+import { useBacktestStore } from '../store/useBacktestStore.ts'
 import { useMarketStore, useResolvedDateRange } from '../store/useMarketStore.ts'
+import { getBacktestLoadPlan } from '../utils/backtest/loading.ts'
 import { getRatesToLoad, withRateStatuses } from '../utils/currency.ts'
 import { formatRangeToggleLabel } from '../utils/dates.ts'
 import { isJobTerminal } from '../utils/ingestion.ts'
@@ -42,6 +44,8 @@ import { getRiskFreeTickerToLoad } from '../utils/riskFree.ts'
 import { getOverviewSections, getPairSections } from '../utils/sections.ts'
 import { matchGlobalShortcut } from '../utils/shortcuts.ts'
 import { getStressBenchmarkToLoad } from '../utils/stress.ts'
+
+const BacktestView = lazy(() => import('../components/backtest/BacktestView.tsx'))
 
 export default function Dashboard() {
   const selectedTickers = useMarketStore((s) => s.selectedTickers)
@@ -66,14 +70,33 @@ export default function Dashboard() {
     selectedTickers,
     portfolioBenchmark
   )
+  const backtestBenchmark = useBacktestStore((s) => s.benchmark)
+  const backtestNeeds = useBacktestStore((s) => s.needs)
+  const backtestLoad = useMemo(
+    () =>
+      getBacktestLoadPlan(
+        activeView,
+        selectedTickers,
+        dateRange,
+        backtestNeeds,
+        backtestBenchmark
+      ),
+    [activeView, selectedTickers, dateRange, backtestNeeds, backtestBenchmark]
+  )
+  const outsideBacktestBenchmark =
+    activeView === 'backtest' && backtestBenchmark && !selectedTickers.includes(backtestBenchmark)
+      ? backtestBenchmark
+      : null
   // Benchmarks count too: a yen basket against SPY mixes currencies.
   const compared = useMemo(
     () => [
       ...new Set(
-        [...selectedTickers, outsideStress, outsidePortfolio].filter((t): t is string => Boolean(t))
+        [...selectedTickers, outsideStress, outsidePortfolio, outsideBacktestBenchmark].filter(
+          (t): t is string => Boolean(t)
+        )
       ),
     ],
-    [selectedTickers, outsideStress, outsidePortfolio]
+    [selectedTickers, outsideStress, outsidePortfolio, outsideBacktestBenchmark]
   )
   const {
     data: currencies,
@@ -87,10 +110,11 @@ export default function Dashboard() {
     retryTicker,
     retryAllFailed,
     isAnyLoading: areAssetsLoading,
-  } = useIngestion(selectedTickers, dateRange, [
+  } = useIngestion(selectedTickers, backtestLoad.range, [
     outsideStress,
     outsidePortfolio,
     getRiskFreeTickerToLoad(riskFree, selectedTickers),
+    ...backtestLoad.extras,
     ...rates,
   ])
   // The views wait for exchange rates as they do for prices; the chips show the prices alone.
@@ -251,6 +275,12 @@ export default function Dashboard() {
       if (action === 'view-portfolio') {
         event.preventDefault()
         setActiveView('portfolio')
+        return
+      }
+
+      if (action === 'view-backtest') {
+        event.preventDefault()
+        setActiveView('backtest')
       }
     }
 
@@ -405,6 +435,24 @@ export default function Dashboard() {
       )
     }
 
+    if (activeView === 'backtest') {
+      return (
+        <Suspense
+          fallback={
+            <div className="workspace-stack">
+              <Card
+                title="Backtest"
+                status="loading"
+                loadingMessage="Loading backtest workspace…"
+              />
+            </div>
+          }
+        >
+          <BacktestView statuses={statuses} neededTickers={backtestLoad.neededTickers} />
+        </Suspense>
+      )
+    }
+
     return (
       <div className="workspace-stack">
         <AssetStatsTable />
@@ -502,7 +550,7 @@ export default function Dashboard() {
               onRetry={() => void refetchCurrencies()}
               onRetryTicker={retryTicker}
             />
-            {activeView === 'stats' || activeView === 'portfolio' ? (
+            {activeView === 'stats' || activeView === 'portfolio' || activeView === 'backtest' ? (
               <RiskFreeControl
                 currencies={currencies}
                 statuses={loadStatuses}

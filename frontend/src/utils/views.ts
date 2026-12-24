@@ -1,11 +1,11 @@
-export type DashboardView = 'overview' | 'pair' | 'scanner' | 'stats' | 'portfolio'
+export type DashboardView = 'overview' | 'pair' | 'scanner' | 'stats' | 'portfolio' | 'backtest'
 
 export const DEFAULT_VIEW: DashboardView = 'overview'
 
 export interface ViewTabMeta {
   id: DashboardView
   label: string
-  shortcut: '1' | '2' | '3' | '4' | '5'
+  shortcut: '1' | '2' | '3' | '4' | '5' | '6'
   description: string
 }
 
@@ -39,6 +39,12 @@ export const VIEW_TABS: readonly ViewTabMeta[] = [
     label: 'Portfolio',
     shortcut: '5',
     description: 'Weighted portfolio value, drawdown, and variance risk contributions',
+  },
+  {
+    id: 'backtest',
+    label: 'Backtest',
+    shortcut: '6',
+    description: 'Test rule-based or target-weight strategies on the selected assets',
   },
 ] as const
 

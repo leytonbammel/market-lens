@@ -1,0 +1,343 @@
+import React, { useId, useMemo, useRef, useState } from 'react'
+import type { CheckResponse } from '../../api/backtestApi.ts'
+import {
+  BACKTEST_REFERENCE,
+  filterReferenceItems,
+  type FunctionRefItem,
+} from '../../utils/backtest/reference.ts'
+import {
+  BACKTEST_TEMPLATES,
+  getTemplateById,
+  type BacktestTemplate,
+  type TemplateGroup,
+} from '../../utils/backtest/templates.ts'
+
+export interface StrategyEditorProps {
+  strategyId: string
+  strategyName: string
+  script: string
+  checkResult: CheckResponse | undefined
+  isChecking: boolean
+  onChangeName: (name: string) => void
+  onChangeScript: (script: string) => void
+  onApplyTemplate: (template: BacktestTemplate) => void
+  onRunShortcut: () => void
+}
+
+const TEMPLATE_GROUPS: readonly TemplateGroup[] = [
+  'Baseline',
+  'Trend',
+  'Mean Reversion',
+  'Rotation',
+  'Risk & Sizing',
+  'Macro',
+  'Long / Short',
+]
+
+function getLineStartOffset(text: string, lineNumber: number): number {
+  if (lineNumber <= 1) return 0
+  let line = 1
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === '\n') {
+      line += 1
+      if (line === lineNumber) return i + 1
+    }
+  }
+  return text.length
+}
+
+export default function StrategyEditor({
+  strategyId,
+  strategyName,
+  script,
+  checkResult,
+  isChecking,
+  onChangeName,
+  onChangeScript,
+  onApplyTemplate,
+  onRunShortcut,
+}: StrategyEditorProps) {
+  const templateSelectId = useId()
+  const nameInputId = useId()
+  const scriptInputId = useId()
+  const refSearchId = useId()
+
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const gutterRef = useRef<HTMLDivElement>(null)
+  const escapeNextTabRef = useRef(false)
+
+  const [refOpen, setRefOpen] = useState(false)
+  const [refQuery, setRefQuery] = useState('')
+
+  const activeTemplate = useMemo(() => getTemplateById(strategyId) ?? null, [strategyId])
+
+  const groupedTemplates = useMemo(() => {
+    return TEMPLATE_GROUPS.map((group) => ({
+      group,
+      items: BACKTEST_TEMPLATES.filter((tpl) => tpl.group === group),
+    })).filter((entry) => entry.items.length > 0)
+  }, [])
+
+  const lineCount = useMemo(() => Math.max(8, script.split('\n').length), [script])
+  const errorInfo = checkResult && !checkResult.ok ? checkResult.error : null
+  const errorLine = errorInfo?.line ?? null
+
+  const filteredRef = useMemo(
+    () => filterReferenceItems(BACKTEST_REFERENCE, refQuery),
+    [refQuery]
+  )
+
+  const syncGutterScroll = () => {
+    if (textareaRef.current && gutterRef.current) {
+      gutterRef.current.scrollTop = textareaRef.current.scrollTop
+    }
+  }
+
+  const jumpToLine = (line: number) => {
+    const el = textareaRef.current
+    if (!el) return
+    const offset = getLineStartOffset(script, line)
+    el.focus()
+    el.setSelectionRange(offset, offset)
+    const lineHeight = 20
+    el.scrollTop = Math.max(0, (line - 3) * lineHeight)
+    syncGutterScroll()
+  }
+
+  const insertAtCursor = (snippet: string) => {
+    const el = textareaRef.current
+    if (!el) {
+      onChangeScript(script ? `${script}\n${snippet}` : snippet)
+      return
+    }
+    const start = el.selectionStart ?? script.length
+    const end = el.selectionEnd ?? script.length
+    const next = `${script.slice(0, start)}${snippet}${script.slice(end)}`
+    onChangeScript(next)
+    const caret = start + snippet.length
+    window.requestAnimationFrame(() => {
+      el.focus()
+      el.setSelectionRange(caret, caret)
+    })
+  }
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault()
+      onRunShortcut()
+      return
+    }
+
+    if (event.key === 'Escape') {
+      escapeNextTabRef.current = true
+      return
+    }
+
+    if (event.key === 'Tab') {
+      if (escapeNextTabRef.current) {
+        escapeNextTabRef.current = false
+        return
+      }
+      event.preventDefault()
+      const el = event.currentTarget
+      const start = el.selectionStart
+      const end = el.selectionEnd
+      const next = `${script.slice(0, start)}    ${script.slice(end)}`
+      onChangeScript(next)
+      const caret = start + 4
+      window.requestAnimationFrame(() => {
+        el.setSelectionRange(caret, caret)
+      })
+      return
+    }
+
+    escapeNextTabRef.current = false
+  }
+
+  const handleTemplateSelect = (event: React.ChangeEvent<HTMLSelectElement>) => {
+    const tpl = getTemplateById(event.target.value)
+    if (tpl) onApplyTemplate(tpl)
+  }
+
+  const handleInsertRef = (item: FunctionRefItem) => {
+    insertAtCursor(item.insertText)
+  }
+
+  return (
+    <div className="bt-editor">
+      <div className="bt-editor-top">
+        <div className="bt-field">
+          <label htmlFor={templateSelectId} className="bt-label">
+            Template
+          </label>
+          <select
+            id={templateSelectId}
+            className="bt-select"
+            value={activeTemplate ? activeTemplate.id : ''}
+            onChange={handleTemplateSelect}
+          >
+            {!activeTemplate && <option value="">Custom strategy</option>}
+            {groupedTemplates.map(({ group, items }) => (
+              <optgroup key={group} label={group}>
+                {items.map((tpl) => (
+                  <option key={tpl.id} value={tpl.id}>
+                    {tpl.name}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </div>
+
+        <div className="bt-field">
+          <label htmlFor={nameInputId} className="bt-label">
+            Strategy name
+          </label>
+          <input
+            id={nameInputId}
+            type="text"
+            className="bt-input"
+            value={strategyName}
+            maxLength={80}
+            placeholder="My strategy"
+            onChange={(e) => onChangeName(e.target.value)}
+          />
+        </div>
+      </div>
+
+      {activeTemplate ? (
+        <p className="bt-template-desc">
+          <strong>{activeTemplate.summary}</strong> {activeTemplate.explain}
+        </p>
+      ) : null}
+
+      <div className="bt-code-field">
+        <div className="bt-code-label-row">
+          <label htmlFor={scriptInputId} className="bt-label">
+            Strategy script
+          </label>
+          <span className="bt-check-badge" aria-live="polite">
+            {isChecking
+              ? 'Checking…'
+              : errorInfo
+                ? 'Script has an error'
+                : checkResult?.ok
+                  ? `Valid (${checkResult.style === 'target' ? 'target weights' : 'entry/exit rules'})`
+                  : ''}
+          </span>
+        </div>
+
+        <div className={errorInfo ? 'bt-code-box is-error' : 'bt-code-box'}>
+          <div ref={gutterRef} className="bt-gutter mono" aria-hidden="true">
+            {Array.from({ length: lineCount }, (_, idx) => {
+              const num = idx + 1
+              const isErr = errorLine === num
+              return (
+                <div
+                  key={num}
+                  className={isErr ? 'bt-gutter-line is-error-line' : 'bt-gutter-line'}
+                >
+                  {num}
+                </div>
+              )
+            })}
+          </div>
+          <textarea
+            ref={textareaRef}
+            id={scriptInputId}
+            className="bt-textarea mono"
+            value={script}
+            onChange={(e) => onChangeScript(e.target.value)}
+            onKeyDown={handleKeyDown}
+            onScroll={syncGutterScroll}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            rows={Math.min(18, Math.max(8, lineCount))}
+            aria-invalid={Boolean(errorInfo)}
+            aria-describedby={`${scriptInputId}-hint${errorInfo ? ` ${scriptInputId}-err` : ''}`}
+          />
+        </div>
+
+        <p id={`${scriptInputId}-hint`} className="bt-editor-hint">
+          Tab inserts 4 spaces · Press <kbd className="kbd-key">Esc</kbd> then{' '}
+          <kbd className="kbd-key">Tab</kbd> to leave editor ·{' '}
+          <kbd className="kbd-key">Ctrl/⌘</kbd>+<kbd className="kbd-key">Enter</kbd> to run
+        </p>
+
+        {errorInfo ? (
+          <div id={`${scriptInputId}-err`} className="bt-script-error" role="alert">
+            <span className="status-dot status-dot--critical" aria-hidden="true" />
+            <span className="bt-script-error-text">
+              {errorLine !== null ? `Line ${errorLine}: ` : ''}
+              {errorInfo.message}
+            </span>
+            {errorLine !== null ? (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => jumpToLine(errorLine)}
+              >
+                Jump to line {errorLine}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="bt-ref-box">
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm bt-ref-toggle"
+          aria-expanded={refOpen}
+          onClick={() => setRefOpen((prev) => !prev)}
+        >
+          <span>Function reference ({BACKTEST_REFERENCE.length})</span>
+          <span aria-hidden="true">{refOpen ? '▴' : '▾'}</span>
+        </button>
+
+        {refOpen ? (
+          <div className="bt-ref-panel">
+            <div className="bt-ref-search-row">
+              <label htmlFor={refSearchId} className="sr-only">
+                Search backtest functions
+              </label>
+              <input
+                id={refSearchId}
+                type="search"
+                className="bt-input"
+                placeholder="Search functions (e.g. sma, rsi, top, stop_loss)…"
+                value={refQuery}
+                onChange={(e) => setRefQuery(e.target.value)}
+              />
+            </div>
+
+            {filteredRef.length === 0 ? (
+              <p className="bt-ref-empty">No matching functions.</p>
+            ) : (
+              <div className="bt-ref-list" role="list">
+                {filteredRef.map((item) => (
+                  <button
+                    key={item.name}
+                    type="button"
+                    role="listitem"
+                    className="bt-ref-item"
+                    onClick={() => handleInsertRef(item)}
+                    title={`Insert ${item.insertText}`}
+                  >
+                    <div className="bt-ref-item-head">
+                      <code className="mono bt-ref-sig">{item.signature}</code>
+                      <span className="bt-ref-group">{item.group}</span>
+                    </div>
+                    <div className="bt-ref-summary">{item.summary}</div>
+                    <div className="bt-ref-example mono">e.g. {item.example}</div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  )
+}

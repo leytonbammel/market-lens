@@ -112,7 +112,7 @@ describe('global keyboard shortcuts', () => {
     ).toBe('toggle-help')
   })
 
-  it('matches view keys 1-5 outside inputs and suppresses them in inputs or modals', () => {
+  it('matches view keys 1-6 outside inputs and suppresses them in inputs or modals', () => {
     expect(
       matchGlobalShortcut(
         { key: '1', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: bodyTarget },
@@ -143,6 +143,12 @@ describe('global keyboard shortcuts', () => {
         false
       )
     ).toBe('view-portfolio')
+    expect(
+      matchGlobalShortcut(
+        { key: '6', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: bodyTarget },
+        false
+      )
+    ).toBe('view-backtest')
 
     expect(
       matchGlobalShortcut(

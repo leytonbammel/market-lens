@@ -477,6 +477,239 @@ export async function mockAllApiRoutes(page: Page) {
       })
     }
 
+    if (path === '/backtest/check' && route.request().method() === 'POST') {
+      const body = route.request().postDataJSON() as { script?: string } | null
+      const script = body?.script ?? ''
+      if (script.includes('SYNTAX_ERR') || script.includes('unknown_fn(')) {
+        const lines = script.split('\n')
+        const idx = lines.findIndex((l) => l.includes('SYNTAX_ERR') || l.includes('unknown_fn('))
+        return json({
+          ok: false,
+          error: {
+            message: 'Unknown function or invalid expression.',
+            line: idx >= 0 ? idx + 1 : 1,
+            column: 1,
+          },
+        })
+      }
+      const series = script.includes('FRED:T10Y2Y') ? ['FRED:T10Y2Y'] : []
+      return json({
+        ok: true,
+        error: null,
+        params: [
+          {
+            name: 'Trend days',
+            default: 200,
+            min: 20,
+            max: 300,
+            step: 10,
+            whole: true,
+            value: 200,
+          },
+        ],
+        series,
+        lookback_days: 200,
+        style: script.includes('target(') ? 'target' : 'rules',
+        uses_short: script.includes('enter_short('),
+      })
+    }
+
+    if (path === '/backtest' && route.request().method() === 'POST') {
+      const body = route.request().postDataJSON() as {
+        tickers?: string[]
+        start?: string
+        end?: string
+        benchmark?: string | null
+      } | null
+      const tickers = (body?.tickers ?? ['SPY', 'GLD']).filter(isInvestableTicker)
+      const weights: Record<string, number[]> = {}
+      const w = tickers.length > 0 ? 1 / tickers.length : 0
+      tickers.forEach((t) => {
+        weights[t] = SAMPLE_DATES.map(() => w)
+      })
+      return json({
+        reason: null,
+        start: SAMPLE_DATES[0],
+        end: SAMPLE_DATES[SAMPLE_DATES.length - 1],
+        requested_start: body?.start ?? SAMPLE_DATES[0],
+        late_start: false,
+        bust: false,
+        tickers,
+        excluded: [],
+        params: [
+          {
+            name: 'Trend days',
+            default: 200,
+            min: 20,
+            max: 300,
+            step: 10,
+            whole: true,
+            value: 200,
+          },
+        ],
+        warnings: [],
+        dates: SAMPLE_DATES,
+        equity: [10000, 10250, 10420, 10310, 10740, 11180],
+        gross: [0.5, 1.0, 1.0, 0.5, 1.0, 1.0],
+        weights,
+        metrics: {
+          start: SAMPLE_DATES[0],
+          end: SAMPLE_DATES[SAMPLE_DATES.length - 1],
+          total_return: 0.118,
+          ann_return: 0.285,
+          ann_vol: 0.105,
+          sharpe: 1.85,
+          sortino: 2.4,
+          calmar: 3.1,
+          max_drawdown: -0.028,
+          longest_fall_days: 32,
+          best_day: 0.022,
+          worst_day: -0.014,
+          final_value: 11180,
+          exposure: 0.83,
+          time_in_market: 0.9,
+          turnover: 2.1,
+          costs: 24.5,
+          costs_share: 0.00245,
+        },
+        trade_summary: {
+          closed: 8,
+          open: 1,
+          win_rate: 0.625,
+          profit_factor: 2.1,
+          avg_return: 0.016,
+          avg_gain: 0.032,
+          avg_loss: -0.015,
+          avg_days: 22.4,
+        },
+        trades: [
+          {
+            ticker: tickers[0] ?? 'SPY',
+            side: 'long',
+            entry: SAMPLE_DATES[0],
+            exit: SAMPLE_DATES[3],
+            entry_price: 400,
+            exit_price: 424,
+            days: 92,
+            pnl: 620,
+            return: 0.06,
+            costs: 8.2,
+            exit_reason: 'rule',
+          },
+        ],
+        assets: tickers.map((t) => ({
+          ticker: t,
+          pnl: 590,
+          contribution: 0.059,
+          trades: 4,
+          held: 0.72,
+          average_weight: w,
+          last_weight: w,
+          first: SAMPLE_DATES[0],
+        })),
+        comparisons: [
+          {
+            id: 'hold',
+            label: 'Hold all, equal weights',
+            values: [10000, 10140, 10300, 10180, 10520, 10840],
+            metrics: {
+              start: SAMPLE_DATES[0],
+              end: SAMPLE_DATES[SAMPLE_DATES.length - 1],
+              total_return: 0.084,
+              ann_return: 0.2,
+              ann_vol: 0.132,
+              sharpe: 1.35,
+              sortino: 1.75,
+              calmar: 2.1,
+              max_drawdown: -0.045,
+              longest_fall_days: 45,
+              best_day: 0.026,
+              worst_day: -0.02,
+            },
+            beta: 0.78,
+            correlation: 0.84,
+          },
+        ],
+        split: {
+          date: SAMPLE_DATES[4],
+          strategy: {
+            before: {
+              start: SAMPLE_DATES[0],
+              end: SAMPLE_DATES[4],
+              total_return: 0.074,
+              ann_return: 0.24,
+              ann_vol: 0.102,
+              sharpe: 1.7,
+              sortino: 2.1,
+              calmar: 2.6,
+              max_drawdown: -0.028,
+              longest_fall_days: 32,
+              best_day: 0.022,
+              worst_day: -0.014,
+            },
+            after: {
+              start: SAMPLE_DATES[4],
+              end: SAMPLE_DATES[5],
+              total_return: 0.041,
+              ann_return: 0.35,
+              ann_vol: 0.095,
+              sharpe: 2.1,
+              sortino: 2.8,
+              calmar: 4.0,
+              max_drawdown: -0.01,
+              longest_fall_days: 8,
+              best_day: 0.015,
+              worst_day: -0.008,
+            },
+          },
+          hold: {
+            before: {
+              start: SAMPLE_DATES[0],
+              end: SAMPLE_DATES[4],
+              total_return: 0.052,
+              ann_return: 0.17,
+              ann_vol: 0.13,
+              sharpe: 1.2,
+              sortino: 1.5,
+              calmar: 1.8,
+              max_drawdown: -0.045,
+              longest_fall_days: 45,
+              best_day: 0.026,
+              worst_day: -0.02,
+            },
+            after: {
+              start: SAMPLE_DATES[4],
+              end: SAMPLE_DATES[5],
+              total_return: 0.03,
+              ann_return: 0.25,
+              ann_vol: 0.12,
+              sharpe: 1.6,
+              sortino: 2.0,
+              calmar: 2.8,
+              max_drawdown: -0.015,
+              longest_fall_days: 10,
+              best_day: 0.018,
+              worst_day: -0.01,
+            },
+          },
+        },
+        calendar: sampleCalendarReturns([0.025, 0.0166, -0.0106, 0.0417, 0.041]),
+        resampled: null,
+        risk_free: null,
+        plots: [
+          {
+            name: 'Moving average',
+            lines: [
+              {
+                ticker: tickers[0] ?? 'SPY',
+                values: [395, 402, 410, 412, 418, 425],
+              },
+            ],
+          },
+        ],
+      })
+    }
+
     return json({ detail: `Unmocked endpoint: ${path}` }, 404)
   })
 }

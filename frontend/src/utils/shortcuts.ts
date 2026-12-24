@@ -11,6 +11,7 @@ export type ShortcutAction =
   | 'view-scanner'
   | 'view-stats'
   | 'view-portfolio'
+  | 'view-backtest'
 
 export interface KeyboardEventLike {
   key: string
@@ -104,6 +105,7 @@ export function matchGlobalShortcut(
     if (event.key === '3') return 'view-scanner'
     if (event.key === '4') return 'view-stats'
     if (event.key === '5') return 'view-portfolio'
+    if (event.key === '6') return 'view-backtest'
   }
 
   return null
