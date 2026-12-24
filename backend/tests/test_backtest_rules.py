@@ -18,7 +18,7 @@ def run(script, params=None, frame=None, settings=Settings()):
     assert reason is None
     out = backtest.report(prepared, settings, None, None, span)
     rules = backtest_rules.activity(prepared, script, params or {})
-    return rules, backtest_rules.explain(prepared, rules, len(out["trades"]), out["kept_out"]), out, frame
+    return rules, backtest_rules.explain(prepared, rules, len(out["trades"]), out["kept_out"], settings.allow_short), out, frame
 
 
 def test_how_often_rules_and_their_conditions_were_true():
@@ -61,6 +61,11 @@ def test_an_exit_that_always_comes_first_is_explained_for_shorts():
     assert out["trades"] == [] and "exit comes first" in warnings[0]
     both = "enter(close > 0)\nexit(close > 0)\nenter_short(close < 0)\nexit_short(close > 0)"
     assert "exit comes first" in run(both, settings=Settings(allow_short=True))[1][0]
+
+
+def test_shorts_that_are_off_do_not_hide_the_reason():
+    _, warnings, _, _ = run("enter(close < 0)\nexit(close > 0)\nenter_short(close > 0)\nexit_short(close > 0)")
+    assert "never true" in warnings[0]
 
 
 def test_a_rule_that_was_true_once_is_not_called_never_true():

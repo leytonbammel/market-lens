@@ -93,7 +93,7 @@ async def execute(
         out = backtest.report(prepared, settings, bills, against, (start, known_until))
         out["rules"] = backtest_rules.activity(prepared, script, params)
         out["warnings"] += backtest_rules.explain(
-            prepared, out["rules"], len(out["trades"]), out.pop("kept_out")
+            prepared, out["rules"], len(out["trades"]), out.pop("kept_out"), settings.allow_short
         )
         return out
 

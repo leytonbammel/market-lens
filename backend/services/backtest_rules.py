@@ -57,12 +57,15 @@ def _percent(share: float | None) -> str:
     return "0%" if share == 0 else "under 1%" if share < 0.01 else f"{share:.0%}"
 
 
-def explain(prepared: Prepared, rules: list[dict[str, Any]], trades: int, kept_out: int) -> list[str]:
+def explain(
+    prepared: Prepared, rules: list[dict[str, Any]], trades: int, kept_out: int, allow_short: bool = True
+) -> list[str]:
     """Warnings for a strategy that did nothing, or much less than its rules suggest."""
     market, program = prepared.market, prepared.program
     rows = np.arange(prepared.first, prepared.last + 1)
     traded = market.close.bars.mask[rows]
-    entries = [r for r in rules if r["rule"] in ("enter", "enter_short")]
+    names = ("enter", "enter_short") if allow_short else ("enter",)
+    entries = [r for r in rules if r["rule"] in names]
     if entries and not trades and not any(r["share"] for r in entries):
         text = "The entry rule was never true in this period, so nothing was held."
         for rule in entries:
@@ -74,7 +77,7 @@ def explain(prepared: Prepared, rules: list[dict[str, Any]], trades: int, kept_o
                 text += f" Its conditions were never true together. How often each was true: {each}."
                 break
         return [text]
-    sides = ((program.enter, program.exit), (program.enter_short, program.exit_short))
+    sides = ((program.enter, program.exit), (program.enter_short, program.exit_short))[: len(names)]
     never = []  # for each side with an entry rule, whether its exit rule always came first
     for enter, leave in sides:
         if enter is not None:

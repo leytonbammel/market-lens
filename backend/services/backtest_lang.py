@@ -616,10 +616,12 @@ class _Interpreter:
         if name in self.names or name in ("close", "volume"):
             self.fail(f'"{name}" is a value, not a function.')
         if name not in self.known_names:
+            if name.lower() == "signal":
+                self.fail("signal is not a function. The MACD signal line is macd_signal(close).")
             if name.lower() in REBALANCE:
                 self.fail(
                     f"{name} is not a function: every function counts daily bars, about 5 a week and 21 a "
-                    f'month. To act less often, add rebalance("{name.lower()}").'
+                    "month. A rule can be limited to one day of the week, as in weekday() == 4 (Friday)."
                 )
             self.unknown(name)
         if any(isinstance(a, ast.Starred) for a in node.args) or any(
@@ -648,7 +650,7 @@ class _Interpreter:
             self.fail("range() can only be used in a for loop.")
         function = self.functions[name]
         if name in ("enter", "enter_short") and {"size", "weight", "qty", "quantity", "percent"} & set(named):
-            self.fail(f"{name}() takes only a condition. How much each asset gets is set with allocate() or target().")
+            self.fail(f"{name}() takes only a condition. How much each asset gets is set with allocate(), or with target() in place of rules.")
         if name in _CONDITIONS and node.keywords:
             self.fail("One = gives a name to a value. To compare, write ==, > or <.")
         try:
@@ -1156,9 +1158,9 @@ _HINTS = {
     ),
     **dict.fromkeys(
         ("entry_price", "avg_price", "cost_basis", "position_avg_price"),
-        "Rules that follow the price paid are stop_loss(x), take_profit(x) and trailing_stop(x).",
+        "Exits measured from the entry are stop_loss(x) and take_profit(x). trailing_stop(x) follows the best price since.",
     ),
-    "cooldown": "To wait n bars after something happened, add: and bars_since(condition) > n.",
+    "cooldown": "To wait n bars after something happened, add: and not any_in(condition, n).",
     **dict.fromkeys(
         ("position", "in_position", "holding"),
         "Rules need not check it: enter(condition) does nothing while the asset is held.",

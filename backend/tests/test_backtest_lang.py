@@ -326,6 +326,8 @@ def test_the_number_of_kept_tables_is_limited(script):
     ("enter(adx(14) > 25)", "not stored"), ("enter(close > 1)\nexit(bars_held > 5)", "max_hold(n)"),
     ("enter(month > 10)", "write month()."), ("enter(close > sma)", "write sma"),
     ("enter(close > weekly(sma(close, 10)))", "daily bars"), ("enter(close > 1, size=0.5)", "allocate()"),
+    ("enter(signal(close, 9) > 1)", "macd_signal(close)"),
+    ("enter(close > 1 and cooldown(5))", "not any_in(condition, n)"),
     ("if close > 5:\n    enter(True)", "enter(condition)"),
 ])
 def test_common_mistakes_get_a_hint(script, hint):
