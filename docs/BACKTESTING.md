@@ -45,6 +45,11 @@ negative shift, and `test_backtest_lang.py` checks each one by changing later da
 - Shorts need `allow_short`. If equity reaches 0 the test stops there.
 - Wording: enter, exit, hold, increase, reduce. Never "buy" or "sell".
 
+## How trades ended
+`exits` groups closed trades by exit reason. `after` is the average move over the asset's next 20 bars
+from the side of the trade, only inside the test; `usual` is the average of all 20-bar moves of the same
+assets, weighted by trade. Below 5 such exits both are null.
+
 ## Language
 Python syntax. Every value is a number, a yes/no, or a series per asset and day. `and`, `or`, `not`,
 `a if cond else b`, chained comparisons, `for x in range(n)` / lists of constants, and `#` comments.
