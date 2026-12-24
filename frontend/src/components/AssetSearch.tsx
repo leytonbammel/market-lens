@@ -4,7 +4,12 @@ import { AssetResult, useAssetSearch, useUploadedSeries } from '../api/marketApi
 import { useMarketStore } from '../store/useMarketStore.ts'
 import { findUploads, type UploadedSeries } from '../utils/csvImport.ts'
 import { CSV_SERIES_NAME, FRED_SERIES, MAX_TICKERS } from '../utils/presets.ts'
-import { canAutoAdd, getHighlightedOptionIndex, promoteExactMatch } from '../utils/search.ts'
+import {
+  canAutoAdd,
+  getHighlightedOptionIndex,
+  MAX_SEARCH_LENGTH,
+  promoteExactMatch,
+} from '../utils/search.ts'
 
 function useDebounce<T>(value: T, delay: number): T {
   const [debounced, setDebounced] = useState(value)
@@ -208,6 +213,7 @@ export default function AssetSearch({ inputRef: externalInputRef }: AssetSearchP
     <div ref={containerRef} className="search-box" onBlur={handleContainerBlur}>
       <div className="search-input-wrap">
         <input
+          maxLength={MAX_SEARCH_LENGTH}
           ref={inputRef}
           type="text"
           role="combobox"

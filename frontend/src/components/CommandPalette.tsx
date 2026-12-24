@@ -11,6 +11,7 @@ import {
   PaletteItem,
 } from '../utils/palette.ts'
 import { MAX_TICKERS, THEMED_PRESETS } from '../utils/presets.ts'
+import { MAX_SEARCH_LENGTH } from '../utils/search.ts'
 import type { DashboardView } from '../utils/views.ts'
 import { watchlistToPresetAssets } from '../utils/watchlists.ts'
 
@@ -278,6 +279,7 @@ export default function CommandPalette({
 
         <div className="palette-search-row">
           <input
+            maxLength={MAX_SEARCH_LENGTH}
             ref={inputRef}
             type="text"
             role="combobox"

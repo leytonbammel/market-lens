@@ -1,3 +1,6 @@
+/** The longest query `GET /assets/search` accepts. */
+export const MAX_SEARCH_LENGTH = 100
+
 export function getHighlightedOptionIndex(
   activeIndex: number,
   optionsLength: number,
