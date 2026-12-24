@@ -203,7 +203,7 @@ export interface ResampledSummary {
 
 export interface BacktestAccount {
   values: number[]
-  hold_values: number[]
+  hold_values: (number | null)[]  // null after a wipe-out
   paid_in: number[]
   final_value: number | null
   hold_final_value: number | null
