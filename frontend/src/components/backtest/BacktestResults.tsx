@@ -20,6 +20,7 @@ import { triggerCsvDownload } from '../../utils/csv.ts'
 import Card from '../Card.tsx'
 import BacktestChart from './BacktestChart.tsx'
 import BacktestDetailTabs from './BacktestDetailTabs.tsx'
+import MarketContributionCard from './MarketContributionCard.tsx'
 
 export interface BacktestResultsProps {
   result: BacktestSuccessResponse
@@ -352,6 +353,8 @@ export default function BacktestResults({
           </p>
         </Card>
       ) : null}
+
+      <MarketContributionCard result={result} />
 
       <BacktestChart
         result={result}

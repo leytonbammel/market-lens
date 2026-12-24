@@ -731,6 +731,44 @@ export function useAssetSeries(tickers: string[], start: string, end: string) {
   })
 }
 
+export interface RunAssetPriceData {
+  series: AssetSeriesItem | null
+  statLast: number | null
+  currency: string | null
+}
+
+/**
+ * Fetch an asset's price series and last price for a specific displayed backtest run
+ * (using the run's own dates and base currency, never the draft store).
+ */
+export function useAssetPriceForRun(
+  ticker: string | null,
+  start: string,
+  end: string,
+  base: string | null
+) {
+  return useQuery<RunAssetPriceData>({
+    queryKey: ['backtestAssetPrice', ticker, start, end, base],
+    queryFn: async ({ signal }) => {
+      const qs = `tickers=${encodeURIComponent(ticker!)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}${baseParam(base)}`
+      const [seriesMap, statsRows] = await Promise.all([
+        fetchJson<AssetSeriesResponse>(`${BASE}/assets/series?${qs}`, { signal }),
+        fetchJson<AssetStatRow[]>(`${BASE}/assets/stats?${qs}`, { signal }),
+      ])
+      const series = seriesMap[ticker!] ?? null
+      const stat = statsRows.find((r) => r.ticker === ticker) ?? statsRows[0] ?? null
+      return {
+        series,
+        statLast: stat?.last ?? null,
+        currency: stat?.currency ?? base,
+      }
+    },
+    enabled: Boolean(ticker && start && end),
+    networkMode: 'always',
+    staleTime: 60_000,
+  })
+}
+
 export function useAssetCoverage(tickers: string[]) {
   return useQuery<AssetCoverage[]>({
     queryKey: ['assetCoverage', tickers],

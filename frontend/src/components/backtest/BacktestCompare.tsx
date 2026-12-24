@@ -355,6 +355,36 @@ export default function BacktestCompare({
                         ))}
                       </tr>
                       <tr>
+                        <th scope="row">Beta (vs Holding)</th>
+                        {selectedRuns.map((r) => (
+                          <td key={r.id} className="is-num mono">
+                            {formatBacktestNumber(r.holdAgainst?.beta ?? null, 2, false)}
+                          </td>
+                        ))}
+                      </tr>
+                      <tr>
+                        <th scope="row">Alpha / yr (vs Holding)</th>
+                        {selectedRuns.map((r) => (
+                          <td
+                            key={r.id}
+                            className={`is-num mono tone-${getSignedTone(r.holdAgainst?.alpha ?? null)}`}
+                          >
+                            {formatBacktestPct(r.holdAgainst?.alpha ?? null, 1, true)}
+                          </td>
+                        ))}
+                      </tr>
+                      <tr>
+                        <th scope="row">Holding at same risk</th>
+                        {selectedRuns.map((r) => (
+                          <td
+                            key={r.id}
+                            className={`is-num mono tone-${getSignedTone(r.holdAgainst?.same_risk_return ?? null)}`}
+                          >
+                            {formatBacktestPct(r.holdAgainst?.same_risk_return ?? null, 1, true)}
+                          </td>
+                        ))}
+                      </tr>
+                      <tr>
                         <th scope="row">Time invested</th>
                         {selectedRuns.map((r) => (
                           <td key={r.id} className="is-num mono">

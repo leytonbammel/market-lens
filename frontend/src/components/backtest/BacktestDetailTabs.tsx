@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type {
   BacktestSuccessResponse,
   BasePerformanceMetrics,
@@ -20,6 +20,7 @@ import {
 import { triggerCsvDownload } from '../../utils/csv.ts'
 import Card from '../Card.tsx'
 import Plot from '../Plot.tsx'
+import PricePositionsChart from './PricePositionsChart.tsx'
 
 type DetailTab = 'months' | 'trades' | 'assets' | 'stats' | 'plots'
 type TradeSortKey = 'entry' | 'exit' | 'ticker' | 'side' | 'days' | 'return' | 'pnl' | 'costs'
@@ -53,7 +54,29 @@ export default function BacktestDetailTabs({
   const [sortKey, setSortKey] = useState<TradeSortKey>('entry')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
   const [showAllTrades, setShowAllTrades] = useState(false)
+  const [selectedAsset, setSelectedAsset] = useState<string>(
+    () => result.tickers[0] ?? result.assets[0]?.ticker ?? ''
+  )
+  const [zoomedTrade, setZoomedTrade] = useState<TradeRow | null>(null)
+  const priceChartRef = useRef<HTMLDivElement>(null)
   const tokens = useChartTokens()
+
+  useEffect(() => {
+    setZoomedTrade(null)
+    setSelectedAsset((prev) => {
+      if (prev && result.tickers.includes(prev)) return prev
+      return result.tickers[0] ?? result.assets[0]?.ticker ?? ''
+    })
+  }, [result])
+
+  const openTradeOnChart = (trade: TradeRow) => {
+    setSelectedAsset(trade.ticker)
+    setZoomedTrade(trade)
+    setActiveTab('assets')
+    window.requestAnimationFrame(() => {
+      priceChartRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    })
+  }
 
   const effectiveTab: DetailTab = activeTab === 'plots' && !hasPlots ? 'months' : activeTab
 
@@ -452,7 +475,19 @@ export default function BacktestDetailTabs({
                   </thead>
                   <tbody>
                     {visibleTrades.map((t: TradeRow, idx: number) => (
-                      <tr key={`${t.ticker}-${t.entry}-${idx}`}>
+                      <tr
+                        key={`${t.ticker}-${t.entry}-${idx}`}
+                        className="bt-trade-row is-clickable"
+                        tabIndex={0}
+                        aria-label={`View ${t.ticker} ${t.side} trade entered ${t.entry} on price chart`}
+                        onClick={() => openTradeOnChart(t)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            openTradeOnChart(t)
+                          }
+                        }}
+                      >
                         <td className="mono">{t.ticker}</td>
                         <td>{t.side}</td>
                         <td className="mono">{t.entry}</td>
@@ -477,6 +512,9 @@ export default function BacktestDetailTabs({
                   </tbody>
                 </table>
               </div>
+              <p className="bt-footnote">
+                Click any trade row (or press Enter) to inspect it on the Price and positions chart.
+              </p>
 
               {!showAllTrades && sortedTrades.length > INITIAL_TRADE_ROWS ? (
                 <div className="bt-show-more">
@@ -495,7 +533,18 @@ export default function BacktestDetailTabs({
       ) : null}
 
       {effectiveTab === 'assets' ? (
-        <div className="bt-tab-pane">
+        <div className="bt-tab-pane bt-assets-pane">
+          <div ref={priceChartRef}>
+            <PricePositionsChart
+              result={result}
+              baseCurrency={baseCurrency}
+              selectedAsset={selectedAsset}
+              onSelectAsset={setSelectedAsset}
+              zoomedTrade={zoomedTrade}
+              onClearZoom={() => setZoomedTrade(null)}
+            />
+          </div>
+
           <div
             className="table-scroll"
             role="region"
@@ -525,7 +574,27 @@ export default function BacktestDetailTabs({
               </thead>
               <tbody>
                 {result.assets.map((asset) => (
-                  <tr key={asset.ticker}>
+                  <tr
+                    key={asset.ticker}
+                    className={
+                      asset.ticker === selectedAsset
+                        ? 'bt-asset-row is-clickable is-selected'
+                        : 'bt-asset-row is-clickable'
+                    }
+                    tabIndex={0}
+                    aria-label={`Show ${asset.ticker} on price and positions chart`}
+                    onClick={() => {
+                      setSelectedAsset(asset.ticker)
+                      setZoomedTrade(null)
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        setSelectedAsset(asset.ticker)
+                        setZoomedTrade(null)
+                      }
+                    }}
+                  >
                     <td className="mono">{asset.ticker}</td>
                     <td className={toneClass(asset.contribution)}>
                       {formatBacktestPct(asset.contribution, 1, true)}

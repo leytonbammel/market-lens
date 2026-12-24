@@ -158,6 +158,13 @@ export interface ComparisonSeries {
   metrics: BasePerformanceMetrics
   beta: number | null
   correlation: number | null
+  alpha?: number | null
+  alpha_low?: number | null
+  alpha_high?: number | null
+  same_risk_return?: number | null
+  same_risk_share?: number | null
+  up_capture?: number | null
+  down_capture?: number | null
 }
 
 export interface SplitPeriod {

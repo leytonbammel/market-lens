@@ -2572,9 +2572,256 @@
   }
 }
 
+/* ── How much came from the market ───────────────────────────────────────── */
+
+.bt-market-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.bt-market-block {
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bt-market-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.bt-market-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.bt-market-nums {
+  font-size: 12px;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.bt-market-copy {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.bt-alpha-interval {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0;
+}
+
+.bt-alpha-track {
+  position: relative;
+  height: 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.bt-alpha-zero {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--chart-axis);
+}
+
+.bt-alpha-bar {
+  position: absolute;
+  top: 5px;
+  height: 6px;
+  border-radius: 3px;
+  opacity: 0.7;
+}
+
+.bt-alpha-bar.is-above,
+.bt-alpha-dot.is-above {
+  background: var(--status-good);
+}
+
+.bt-alpha-bar.is-below,
+.bt-alpha-dot.is-below {
+  background: var(--status-critical);
+}
+
+.bt-alpha-bar.is-neutral,
+.bt-alpha-dot.is-neutral {
+  background: var(--text-muted);
+}
+
+.bt-alpha-dot {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  border: 1.5px solid var(--bg-surface);
+}
+
+.bt-alpha-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Clickable trades & Price and positions chart ────────────────────────── */
+
+.bt-trade-row.is-clickable,
+.bt-asset-row.is-clickable {
+  cursor: pointer;
+}
+
+.bt-trade-row.is-clickable:hover,
+.bt-asset-row.is-clickable:hover {
+  background: var(--bg-raised);
+}
+
+.bt-trade-row.is-clickable:focus-visible,
+.bt-asset-row.is-clickable:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.bt-asset-row.is-selected {
+  background: var(--bg-raised);
+}
+
+.bt-assets-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.bt-price-positions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.bt-pp-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.bt-pp-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.bt-pp-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.bt-pp-select {
+  min-width: 110px;
+}
+
+.bt-pp-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.bt-pp-zoom-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.bt-pp-zoom-text {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.bt-pp-state {
+  padding: 20px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-raised);
+  font-size: 13px;
+  color: var(--text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bt-pp-state--error {
+  border-color: var(--status-critical);
+  color: var(--text-primary);
+}
+
+.bt-pp-plot {
+  width: 100%;
+  height: 320px;
+}
+
+.bt-pp-plot.is-tall {
+  height: 410px;
+}
+
+@media (max-width: 720px) {
+  .bt-market-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .bt-pp-select,
+  .bt-pp-toggle {
+    min-height: 44px;
+  }
+
+  .bt-pp-plot {
+    height: 280px;
+  }
+
+  .bt-pp-plot.is-tall {
+    height: 360px;
+  }
+}
+
 @media print {
   .bt-print-only-pane {
     display: block !important;
+  }
+  .bt-market-block {
+    break-inside: avoid;
+  }
+  .bt-alpha-bar,
+  .bt-alpha-dot {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
   }
   .app-header,
   .view-tabs,

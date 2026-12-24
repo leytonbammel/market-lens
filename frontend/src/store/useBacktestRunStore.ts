@@ -26,6 +26,12 @@ export interface BacktestRunSnapshot {
   params: Record<string, number>
 }
 
+export interface RunHoldAgainst {
+  beta: number | null
+  alpha: number | null
+  same_risk_return: number | null
+}
+
 export interface BacktestRunHistoryItem {
   id: string
   name: string
@@ -40,6 +46,7 @@ export interface BacktestRunHistoryItem {
   start: string
   end: string
   metrics: BacktestMetrics
+  holdAgainst?: RunHoldAgainst | null
   tradeSummary: TradeSummary
   dates: string[]
   equity: number[]
@@ -310,6 +317,7 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
             baseName
           )
 
+          const holdComp = response.comparisons.find((c) => c.id === 'hold')
           const histItem: BacktestRunHistoryItem = {
             id: runId,
             name,
@@ -327,6 +335,13 @@ export const useBacktestRunStore = create<BacktestRunStoreState>()((set) => ({
             start: response.start,
             end: response.end,
             metrics: response.metrics,
+            holdAgainst: holdComp
+              ? {
+                  beta: holdComp.beta ?? null,
+                  alpha: holdComp.alpha ?? null,
+                  same_risk_return: holdComp.same_risk_return ?? null,
+                }
+              : null,
             tradeSummary: response.trade_summary,
             dates: response.dates,
             equity: response.equity,

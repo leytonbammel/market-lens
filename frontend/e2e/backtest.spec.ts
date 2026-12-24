@@ -675,4 +675,67 @@ test.describe('Backtest view', () => {
     expect(postedBody?.script).not.toContain('stop_loss(')
     expect(postedBody?.settings?.asset_costs).toEqual({ SPY: 0.0025 })
   })
+
+  test('switches Holding/benchmark in market contribution and opens Price and positions chart from trade row by click and keyboard', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=SPY,GLD&view=backtest')
+
+    // Set a benchmark so both Holding and benchmark appear in the market contribution switch
+    await page.getByRole('button', { name: /Assumptions/i }).click()
+    const benchInput = page.getByLabel('Benchmark ticker (blank for none)')
+    await benchInput.fill('SPY')
+    await benchInput.press('Enter')
+
+    await page.getByRole('button', { name: 'Run backtest' }).click()
+    await expect(page.getByRole('heading', { name: 'How much came from the market' })).toBeVisible()
+
+    const marketSection = page.getByRole('region', { name: 'How much came from the market' })
+    await expect(marketSection.getByText(/A 1% day for Holding was on average a 0\.78% day here/i)).toBeVisible()
+    await expect(marketSection.getByText(/cannot be told apart from chance/i)).toBeVisible()
+    await expect(marketSection.getByText(/Mixing 80% Holding with 20% cash/i)).toBeVisible()
+    await expect(marketSection.getByText(/made 71% of the rise; when it fell, it took 45% of the fall/i)).toBeVisible()
+
+    // Switch to benchmark (SPY)
+    const switchGroup = marketSection.getByRole('group', { name: 'Compare market contribution against' })
+    await switchGroup.getByRole('button', { name: 'SPY' }).click()
+    await expect(switchGroup.getByRole('button', { name: 'SPY' })).toHaveAttribute('aria-pressed', 'true')
+    await expect(marketSection.getByText(/A 1% day for SPY was on average a 0\.62% day here/i)).toBeVisible()
+    await expect(marketSection.getByText(/The 95% range lies above 0%/i)).toBeVisible()
+    await expect(marketSection.getByText(/made 82% of the rise; when it fell, it took 38% of the fall/i)).toBeVisible()
+
+    // Switch back to Holding
+    await switchGroup.getByRole('button', { name: 'Holding' }).click()
+    await expect(switchGroup.getByRole('button', { name: 'Holding' })).toHaveAttribute('aria-pressed', 'true')
+
+    // Open Trades tab and click the SPY trade row
+    await page.getByRole('tab', { name: /Trades/i }).click()
+    const spyTradeRow = page.getByRole('row', { name: /View SPY long trade/i })
+    await expect(spyTradeRow).toBeVisible()
+    await spyTradeRow.click()
+
+    // Switches to Assets tab with Price and positions chart zoomed to SPY trade
+    await expect(page.getByRole('tab', { name: /Assets/i })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('combobox', { name: 'Price and positions' })).toHaveValue('SPY')
+    await expect(page.locator('.bt-pp-plot .js-plotly-plot')).toBeVisible()
+    await expect(page.getByText(/Zoomed: long 2025-07-01/i)).toBeVisible()
+    await expect(page.getByLabel('Weight panel')).toBeChecked()
+
+    // Reset zoom clears the zoom banner
+    await page.getByRole('button', { name: 'Reset zoom' }).click()
+    await expect(page.getByText(/Zoomed:/i)).toHaveCount(0)
+
+    // Return to Trades tab and open the GLD trade row by keyboard (Enter)
+    await page.getByRole('tab', { name: /Trades/i }).click()
+    const gldTradeRow = page.getByRole('row', { name: /View GLD long trade/i })
+    await gldTradeRow.focus()
+    await page.keyboard.press('Enter')
+
+    await expect(page.getByRole('tab', { name: /Assets/i })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('combobox', { name: 'Price and positions' })).toHaveValue('GLD')
+    await expect(page.locator('.bt-pp-plot .js-plotly-plot')).toBeVisible()
+    await expect(page.getByText(/Zoomed: long 2025-11-01 → Still open/i)).toBeVisible()
+  })
 })
