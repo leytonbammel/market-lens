@@ -718,6 +718,27 @@ test.describe('MarketLens smoke suite', () => {
     await expect(rangeToggle).toBeFocused()
     await expect(oneYearBtn).toBeHidden()
 
+    // The panel precedes its toggle in the DOM, so opening it by keyboard moves focus into it
+    const rangePanel = page.locator('.header-range-panel')
+    for (const key of ['Enter', 'Space']) {
+      await page.keyboard.press(key)
+      await expect(rangeToggle).toHaveAttribute('aria-expanded', 'true')
+      await expect(rangePanel).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(rangePanel.locator('.segmented-btn').first()).toBeFocused()
+      await expect(rangeToggle).toContainText('1Y · 90d')
+
+      // Escape also closes it from the toggle, which Tab reaches after the last control
+      for (let i = 0; i < 25; i += 1) {
+        if (await rangeToggle.evaluate((el) => el === document.activeElement)) break
+        await page.keyboard.press('Tab')
+      }
+      await expect(rangeToggle).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(rangeToggle).toHaveAttribute('aria-expanded', 'false')
+      await expect(rangeToggle).toBeFocused()
+    }
+
     // More menu popover stays inside the 390px viewport
     await page.getByRole('button', { name: 'More actions' }).click()
     const popover = page.locator('.more-menu-popover')

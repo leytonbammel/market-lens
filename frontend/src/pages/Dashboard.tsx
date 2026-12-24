@@ -74,10 +74,24 @@ export default function Dashboard() {
   const [importOpen, setImportOpen] = useState(false)
   const [mobileRangeOpen, setMobileRangeOpen] = useState(false)
   const rangeToggleRef = useRef<HTMLButtonElement>(null)
+  const rangePanelRef = useRef<HTMLDivElement>(null)
   const rangePanelId = useId()
   const openImport = useCallback(() => setImportOpen(true), [])
   const closeImport = useCallback(() => setImportOpen(false), [])
   const rangeSummary = formatRangeToggleLabel(datePreset, dateRange, windowDays)
+
+  // The panel comes before its toggle in the DOM, so Tab would not reach it from there.
+  // The panel itself takes focus: a held Enter would press a control inside it.
+  useEffect(() => {
+    if (mobileRangeOpen) rangePanelRef.current?.focus()
+  }, [mobileRangeOpen])
+
+  const closeRangeOnEscape = (event: React.KeyboardEvent) => {
+    if (event.key !== 'Escape' || !mobileRangeOpen) return
+    event.preventDefault()
+    setMobileRangeOpen(false)
+    rangeToggleRef.current?.focus()
+  }
 
   // After a selection-triggered view switch (e.g. clicking a heatmap cell, insight tile,
   // or scanner row), the originating control unmounts and focus drops to document.body.
@@ -367,15 +381,13 @@ export default function Dashboard() {
           <div className="header-controls">
             <AssetSearch inputRef={searchInputRef} />
             <div
+              ref={rangePanelRef}
               id={rangePanelId}
+              role="group"
+              aria-label="Range and window"
+              tabIndex={-1}
               className={mobileRangeOpen ? 'header-range-panel is-open' : 'header-range-panel'}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape' && mobileRangeOpen) {
-                  e.preventDefault()
-                  setMobileRangeOpen(false)
-                  rangeToggleRef.current?.focus()
-                }
-              }}
+              onKeyDown={closeRangeOnEscape}
             >
               <DateRangePicker />
               <WindowSelector />
@@ -391,6 +403,7 @@ export default function Dashboard() {
               aria-controls={rangePanelId}
               aria-label={`Range and window controls (${rangeSummary})`}
               onClick={() => setMobileRangeOpen((prev) => !prev)}
+              onKeyDown={closeRangeOnEscape}
             >
               <span>Range:</span>
               <span className="mono">{rangeSummary}</span>
