@@ -30,8 +30,9 @@ def search(monkeypatch):
             run.requests.append(request.url)
             is_fred = request.url.host == "api.stlouisfed.org"
             answer = fred if is_fred else yahoo
-            if is_fred and request.url.params["search_type"] == "series_id":
-                answer = ids if isinstance(fred, (list, tuple)) else fred
+            if is_fred and request.url.path == "/fred/series" and isinstance(fred, (list, tuple)):
+                # FRED answers 400 for an id that does not exist.
+                answer = ids or httpx.Response(400, json={"error_message": "does not exist"})
             if isinstance(answer, Exception):
                 raise type(answer)(f"cannot reach {request.url}")
             if isinstance(answer, httpx.Response):
@@ -65,8 +66,7 @@ def test_fred_series_are_found_and_come_after_yahoo_tickers(search):
         {"ticker": "UNEM", "name": "UNEM", "type": "stock"},
         {"ticker": "FRED:UNRATE", "name": "Unemployment Rate", "type": "macro"},
     ]
-    (request,) = [u for u in _fred_requests(search) if u.params["search_type"] == "full_text"]
-    assert request.path == "/fred/series/search"
+    (request,) = [u for u in _fred_requests(search) if u.path == "/fred/series/search"]
     assert request.params["search_text"] == "unemployment"
 
 
@@ -87,7 +87,9 @@ def test_a_built_in_series_is_listed_once_with_its_short_name(search):
 def test_the_fred_prefix_searches_fred_only(search):
     assert _tickers(search("fred:unrate", yahoo=["JUNK"], ids=[UNRATE])) == ["FRED:UNRATE"]
     assert {u.host for u in search.requests} == {"api.stlouisfed.org"}
-    assert {u.params["search_text"].lower() for u in search.requests} == {"unrate"}
+    assert {(u.path, u.params.get("search_text") or u.params["series_id"])
+            for u in search.requests} == {
+        ("/fred/series", "UNRATE"), ("/fred/series/search", "unrate")}
 
 
 def test_series_that_could_not_be_loaded_are_left_out(search):

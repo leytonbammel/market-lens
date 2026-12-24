@@ -55,6 +55,7 @@ Judgment calls (cost if wrong):
 ## Open items
 - Scanner returns the top 25 rows (`significant_total` counts all).
 - A FRED series whose metadata request keeps failing gets no `fetch_log` row: each load fetches it again, and the daily refresh skips it until it has been classified.
+- Search waits for FRED as well as Yahoo: a broad word can take up to 8 s the first time.
 - A Yahoo error inside a successful timezone response ends as `no_data` (chip Retry covers it).
 - Aborted browser requests do not stop backend computation, but an identical request that overlaps joins it.
 - A stress benchmark outside the basket has no chip; its status shows only in the heatmap card.

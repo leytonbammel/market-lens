@@ -25,8 +25,9 @@ FRED_BASE_URL = "https://api.stlouisfed.org/fred/series/observations"
 FRED_SERIES_URL = "https://api.stlouisfed.org/fred/series"
 FRED_SEARCH_URL = "https://api.stlouisfed.org/fred/series/search"
 FRED_SEARCH_LIMIT = 10
-# Yahoo's tickers wait for this answer, so do not wait long.
-FRED_SEARCH_TIMEOUT_SECONDS = 4
+# Yahoo's tickers wait for this answer, but FRED needs up to 7 s for a broad word ("housing")
+# that nobody searched for lately, and under 1 s otherwise.
+FRED_SEARCH_TIMEOUT_SECONDS = 8
 
 # Yahoo's explanations for a symbol or range it has no prices for. Any other reason
 # (server error, throttling, ...) is treated as transient.
@@ -276,21 +277,12 @@ def has_fred_key() -> bool:
 
 async def search_fred_series(query: str) -> list[tuple[str, str]] | None:
     """(id, title) of the FRED series matching `query`, or None if FRED could not be asked."""
-    searches = [("full_text", query)]
-    if re.fullmatch(r"[A-Za-z0-9_]+", query):  # the text search does not cover ids
-        searches.insert(0, ("series_id", query.upper()))
 
-    async def ask(client: httpx.AsyncClient, search_type: str, text: str) -> list[tuple[str, str]]:
-        resp = await client.get(
-            FRED_SEARCH_URL,
-            params={
-                "search_text": text,
-                "search_type": search_type,
-                "limit": FRED_SEARCH_LIMIT,
-                "api_key": os.getenv("FRED_API_KEY", "").strip(),
-                "file_type": "json",
-            },
-        )
+    async def ask(client: httpx.AsyncClient, url: str, **params) -> list[tuple[str, str]]:
+        key = os.getenv("FRED_API_KEY", "").strip()
+        resp = await client.get(url, params={**params, "api_key": key, "file_type": "json"})
+        if resp.status_code == 400 and url == FRED_SERIES_URL:
+            return []  # no such id; if the key is wrong, the text search fails too
         if resp.status_code != 200:
             logger.warning("FRED search answered HTTP %d.", resp.status_code)
             raise RuntimeError("FRED search")
@@ -302,7 +294,12 @@ async def search_fred_series(query: str) -> list[tuple[str, str]] | None:
 
     try:
         async with httpx.AsyncClient(timeout=FRED_SEARCH_TIMEOUT_SECONDS) as client:
-            answers = await asyncio.gather(*(ask(client, *search) for search in searches))
+            requests = [ask(client, FRED_SEARCH_URL, search_text=query, limit=FRED_SEARCH_LIMIT)]
+            # FRED's own id search matches any part of an id, in alphabetical order, so the
+            # id that was typed can be missing from it. Look that one up instead.
+            if re.fullmatch(r"[A-Za-z0-9_]+", query):
+                requests.append(ask(client, FRED_SERIES_URL, series_id=query.upper()))
+            answers = await asyncio.gather(*requests)
         return list(dict.fromkeys(match for answer in answers for match in answer))
     except Exception as exc:  # its message may hold the URL, and so the API key
         logger.warning("FRED search failed (%s).", type(exc).__name__)
