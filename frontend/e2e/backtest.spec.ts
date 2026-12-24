@@ -1377,4 +1377,85 @@ test.describe('Backtest view', () => {
     )
     expect(overflow, '390px viewport must not scroll sideways with exits table').toBeLessThanOrEqual(1)
   })
+
+  test('script editor assists while typing: autocomplete, Tab/Enter/Escape, Ctrl+Z undo, signature bar, comments, and axe', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await mockAllApiRoutes(page)
+    await page.goto('/?t=SPY,GLD&view=backtest')
+    await expect(page.getByRole('heading', { name: 'Backtest Strategy' })).toBeVisible()
+
+    await switchToEditableScript(page)
+    const editor = page.getByLabel('Strategy script')
+    await expect(editor).toHaveAttribute('aria-autocomplete', 'list')
+
+    // Clear editor and focus
+    await editor.fill('')
+    await editor.click()
+
+    // Type "sm" -> suggestion list opens with sma, focus stays in textarea
+    await page.keyboard.type('sm')
+    const listbox = page.getByRole('listbox', { name: 'Script suggestions' })
+    await expect(listbox).toBeVisible()
+    await expect(listbox.getByRole('option', { name: /sma/ })).toBeVisible()
+    await expect(editor).toBeFocused()
+    await expect(editor).toHaveAttribute('aria-controls', /.+/)
+    await expect(editor).toHaveAttribute('aria-activedescendant', /.+/)
+
+    // Run axe while suggestion list is open in both dark and light themes
+    for (const theme of ['dark', 'light'] as const) {
+      await page.evaluate((t) => {
+        document.documentElement.setAttribute('data-theme', t)
+      }, theme)
+      const results = await new AxeBuilder({ page }).analyze()
+      const failing = results.violations.filter(
+        (v) => v.impact === 'serious' || v.impact === 'critical'
+      )
+      expect(failing, `axe violations with open suggestion list in ${theme} theme`).toEqual([])
+    }
+
+    // Tab accepts sma -> sma() with caret inside and signature line showing sma(x, n)
+    await page.keyboard.press('Tab')
+    await expect(listbox).toHaveCount(0)
+    await expect(editor).toHaveValue('sma()')
+    const caretAfterTab = await editor.evaluate((el: HTMLTextAreaElement) => el.selectionStart)
+    expect(caretAfterTab).toBe(4)
+    await expect(page.locator('.bt-sig-bar')).toContainText('sma(x, n)')
+    await expect(page.locator('.bt-sig-arg')).toHaveText('x')
+
+    // Ctrl+Z undoes the accepted suggestion in one step back to "sm"
+    await page.keyboard.press('Control+z')
+    await expect(editor).toHaveValue('sm')
+
+    // Enter with an untouched list makes a new line (does not accept)
+    await editor.fill('')
+    await editor.click()
+    await page.keyboard.type('sm')
+    await expect(listbox).toBeVisible()
+    await page.keyboard.press('Enter')
+    await expect(listbox).toHaveCount(0)
+    await expect(editor).toHaveValue('sm\n')
+
+    // Escape closes the list and nothing else
+    await page.keyboard.type('sm')
+    await expect(listbox).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(listbox).toHaveCount(0)
+    await expect(editor).toBeFocused()
+
+    // Nothing opens inside a comment
+    await editor.fill('')
+    await editor.click()
+    await page.keyboard.type('# sm')
+    await expect(listbox).toHaveCount(0)
+
+    // Ctrl+Space opens suggestions even with 0 characters
+    await editor.fill('')
+    await editor.click()
+    await page.keyboard.press('Control+Space')
+    await expect(listbox).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(listbox).toHaveCount(0)
+  })
 })

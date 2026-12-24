@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { CheckResponse } from '../../api/backtestApi.ts'
 import { useMarketStore } from '../../store/useMarketStore.ts'
 import type { BlockStrategy, BlockValidationIssue } from '../../utils/backtest/blocks.ts'
@@ -7,7 +7,7 @@ import {
   filterReferenceItems,
   type FunctionRefItem,
 } from '../../utils/backtest/reference.ts'
-import { MAX_SCRIPT_LENGTH, type StrategyKind } from '../../utils/backtest/storage.ts'
+import type { StrategyKind } from '../../utils/backtest/storage.ts'
 import {
   BACKTEST_TEMPLATES,
   getTemplateById,
@@ -16,6 +16,7 @@ import {
   type TemplateGroup,
 } from '../../utils/backtest/templates.ts'
 import BlocksBuilder from './builder/BlocksBuilder.tsx'
+import ScriptCodeEditor, { type ScriptCodeEditorHandle } from './ScriptCodeEditor.tsx'
 
 export interface StrategyEditorProps {
   strategyId: string
@@ -74,49 +75,6 @@ export const TEMPLATE_GROUPS: readonly TemplateGroup[] = [
   'Long / Short',
 ]
 
-function getLineStartOffset(text: string, lineNumber: number): number {
-  if (lineNumber <= 1) return 0
-  let line = 1
-  for (let i = 0; i < text.length; i += 1) {
-    if (text[i] === '\n') {
-      line += 1
-      if (line === lineNumber) return i + 1
-    }
-  }
-  return text.length
-}
-
-/** Highlight top-level function keywords (`def`, `return`) outside comments and string literals. */
-function highlightScriptKeywords(text: string): React.ReactNode[] {
-  const nodes: React.ReactNode[] = []
-  const tokenRe = /(#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:def|return)\b)/g
-  let last = 0
-  let match: RegExpExecArray | null
-  let key = 0
-  while ((match = tokenRe.exec(text)) !== null) {
-    if (match.index > last) {
-      nodes.push(text.slice(last, match.index))
-    }
-    const tok = match[0]
-    if (tok === 'def' || tok === 'return') {
-      nodes.push(
-        <span key={key++} className="bt-kw">
-          {tok}
-        </span>
-      )
-    } else {
-      nodes.push(tok)
-    }
-    last = match.index + tok.length
-  }
-  if (last < text.length) {
-    nodes.push(text.slice(last))
-  }
-  // Trailing newline keeps pre height synced with textarea
-  if (text.endsWith('\n')) nodes.push('\n')
-  return nodes
-}
-
 export default function StrategyEditor({
   strategyId,
   strategyName,
@@ -150,10 +108,7 @@ export default function StrategyEditor({
   const scriptInputId = useId()
   const refSearchId = useId()
 
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const gutterRef = useRef<HTMLDivElement>(null)
-  const highlightRef = useRef<HTMLPreElement>(null)
-  const escapeNextTabRef = useRef(false)
+  const codeEditorRef = useRef<ScriptCodeEditorHandle>(null)
 
   const [viewMode, setViewMode] = useState<'blocks' | 'script'>(strategyKind)
   const [convert, setConvert] = useState<ConvertState>({ kind: 'idle' })
@@ -217,7 +172,6 @@ export default function StrategyEditor({
     })).filter((entry) => entry.items.length > 0)
   }, [])
 
-  const lineCount = useMemo(() => Math.max(8, script.split('\n').length), [script])
   const errorInfo = checkResult && !checkResult.ok ? checkResult.error : null
   const errorLine = errorInfo?.line ?? null
 
@@ -226,90 +180,16 @@ export default function StrategyEditor({
     [refQuery]
   )
 
-  const syncEditorLayers = useCallback(() => {
-    const ta = textareaRef.current
-    if (!ta) return
-    if (gutterRef.current) {
-      gutterRef.current.style.height = `${ta.clientHeight}px`
-      gutterRef.current.scrollTop = ta.scrollTop
-    }
-    if (highlightRef.current) {
-      highlightRef.current.style.width = `${ta.clientWidth}px`
-      highlightRef.current.style.height = `${ta.clientHeight}px`
-      highlightRef.current.scrollTop = ta.scrollTop
-      highlightRef.current.scrollLeft = ta.scrollLeft
-    }
-  }, [])
-
-  useLayoutEffect(() => {
-    syncEditorLayers()
-    const ta = textareaRef.current
-    if (!ta || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => {
-      syncEditorLayers()
-    })
-    observer.observe(ta)
-    return () => observer.disconnect()
-  }, [syncEditorLayers, script, viewMode, strategyKind])
-
-  const highlightedScript = useMemo(() => highlightScriptKeywords(script), [script])
-
   const jumpToLine = (line: number) => {
-    const el = textareaRef.current
-    if (!el) return
-    const offset = getLineStartOffset(script, line)
-    el.focus()
-    el.setSelectionRange(offset, offset)
-    const lineHeight = 20
-    el.scrollTop = Math.max(0, (line - 3) * lineHeight)
-    syncEditorLayers()
+    codeEditorRef.current?.jumpToLine(line)
   }
 
   const insertAtCursor = (snippet: string) => {
-    const el = textareaRef.current
-    if (!el) {
+    if (codeEditorRef.current) {
+      codeEditorRef.current.insertAtCursor(snippet)
+    } else {
       onChangeScript(script ? `${script}\n${snippet}` : snippet)
-      return
     }
-    const start = el.selectionStart ?? script.length
-    const end = el.selectionEnd ?? script.length
-    const next = `${script.slice(0, start)}${snippet}${script.slice(end)}`
-    onChangeScript(next)
-    const caret = start + snippet.length
-    window.requestAnimationFrame(() => {
-      el.focus()
-      el.setSelectionRange(caret, caret)
-    })
-  }
-
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-      event.preventDefault()
-      onRunShortcut()
-      return
-    }
-    if (event.key === 'Escape') {
-      escapeNextTabRef.current = true
-      return
-    }
-    if (event.key === 'Tab') {
-      if (event.shiftKey || escapeNextTabRef.current) {
-        escapeNextTabRef.current = false
-        return
-      }
-      event.preventDefault()
-      const el = event.currentTarget
-      const start = el.selectionStart
-      const end = el.selectionEnd
-      const next = `${script.slice(0, start)}    ${script.slice(end)}`
-      onChangeScript(next)
-      const caret = start + 4
-      window.requestAnimationFrame(() => {
-        el.setSelectionRange(caret, caret)
-      })
-      return
-    }
-    escapeNextTabRef.current = false
   }
 
   const handleTemplateSelect = (event: React.ChangeEvent<HTMLSelectElement>) => {
@@ -580,46 +460,19 @@ export default function StrategyEditor({
               </label>
             </div>
 
-            <div className={errorInfo ? 'bt-code-box is-error' : 'bt-code-box'}>
-              <div ref={gutterRef} className="bt-gutter mono" aria-hidden="true">
-                {Array.from({ length: lineCount }, (_, idx) => {
-                  const num = idx + 1
-                  const isErr = errorLine === num
-                  return (
-                    <div
-                      key={num}
-                      className={isErr ? 'bt-gutter-line is-error-line' : 'bt-gutter-line'}
-                    >
-                      {num}
-                    </div>
-                  )
-                })}
-              </div>
-              <div className="bt-code-editor-wrap">
-                <pre ref={highlightRef} className="bt-code-highlight mono" aria-hidden="true">
-                  <code>{highlightedScript}</code>
-                </pre>
-                <textarea
-                  ref={textareaRef}
-                  id={scriptInputId}
-                  className="bt-textarea mono"
-                  value={script}
-                  maxLength={MAX_SCRIPT_LENGTH}
-                  onChange={(e) => onChangeScript(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  onScroll={syncEditorLayers}
-                  spellCheck={false}
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  rows={Math.min(18, Math.max(8, lineCount))}
-                  aria-invalid={Boolean(errorInfo)}
-                  aria-describedby={`${scriptInputId}-hint${errorInfo ? ` ${scriptInputId}-err` : ''}`}
-                />
-              </div>
-            </div>
+            <ScriptCodeEditor
+              ref={codeEditorRef}
+              inputId={scriptInputId}
+              script={script}
+              errorLine={errorLine}
+              hasError={Boolean(errorInfo)}
+              onChangeScript={onChangeScript}
+              onRunShortcut={onRunShortcut}
+            />
 
             <p id={`${scriptInputId}-hint`} className="bt-editor-hint">
-              Tab inserts 4 spaces · Press <kbd className="kbd-key">Esc</kbd> then{' '}
+              <kbd className="kbd-key">Ctrl</kbd>+<kbd className="kbd-key">Space</kbd> for
+              suggestions · Tab inserts 4 spaces · Press <kbd className="kbd-key">Esc</kbd> then{' '}
               <kbd className="kbd-key">Tab</kbd> to leave editor ·{' '}
               <kbd className="kbd-key">Ctrl/⌘</kbd>+<kbd className="kbd-key">Enter</kbd> to run
             </p>
